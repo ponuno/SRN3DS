@@ -215,6 +215,63 @@ static void addref(CPU *c){Obj *o=obj(A(0),0);if(!o)RET(0,1);retain(o);RET(o->re
 static void release_fn(CPU *c){Obj *o=obj(A(0),0);if(!o)RET(0,1);
     if(o->refs==1&&o->lock_guest)rt_unimpl(c,A(0),"last Release while resource locked");
     unsigned n=o->refs-1;release(o);RET(n,1);}
+/* Host-ABI entry points used by the D3DX texture shims.  They share the
+ * validated COM resource path: the same usage/pool/layout checks, D9Device
+ * texture creation and lock/upload/unlock sequencing. */
+uint32_t d9_com_host_create_texture(uint32_t device,unsigned w,unsigned h,
+                                    unsigned levels,unsigned usage,unsigned format,
+                                    unsigned pool,uint32_t *out_texture){
+    if(out_texture)*out_texture=0;
+    if(!g.mem||!g.device||!out_texture||g.phase)return INVALID;
+    if(!obj(device,DEVICE)){d3d_fail("CreateTexture","invalid device object",INVALID);return INVALID;}
+    if(usage&~0x00220200u){d3d_fail("CreateTexture",
+        "autogen, render-target, depth-stencil and non-DYNAMIC texture usages are not implemented",UNAVAILABLE);return UNAVAILABLE;}
+    if(pool>2){d3d_fail("CreateTexture","invalid pool",UNAVAILABLE);return UNAVAILABLE;}
+    size_t pitch,bytes;
+    if(d9_texture_layout(w,h,format,&pitch,&bytes)){
+        d3d_fail("CreateTexture",
+            "texture format/dimensions are not implemented by the D3D9 bridge",INVALID);return INVALID;}
+    if(g.next>=MAX_OBJECTS)return OUTMEM;
+    D9Handle handle;int rc=d9_create_texture_ex(g.device,w,h,format,levels,pool,usage,0,&handle);
+    if(rc){
+        snprintf(g.last_diagnostic,sizeof g.last_diagnostic,
+            "CreateTexture: %s",d9_last_draw_diagnostic(g.device));
+        return hr(rc);
+    }
+    Obj *o=new_obj(TEX);
+    if(!o){d9_release_texture(g.device,handle);return OUTMEM;}
+    o->handle=handle;o->width=w;o->height=h;o->bytes=(unsigned)bytes;o->pitch=(unsigned)pitch;
+    o->format=format;o->usage=usage;o->pool=pool;retain(g.dev);
+    *out_texture=o->guest;g.last_diagnostic[0]=0;return OK;
+}
+uint32_t d9_com_host_upload_texture_level(uint32_t texture,unsigned level,
+                                          const void *src,size_t src_pitch,
+                                          size_t src_bytes){
+    Obj *o=obj(texture,TEX);
+    if(!o||!g.device||!src||!src_pitch||g.phase)return INVALID;
+    unsigned w,h;size_t pitch,bytes;
+    if(d9_texture_level_info(g.device,o->handle,level,&w,&h,&pitch,&bytes))return INVALID;
+    unsigned bb=d9_bc_block_bytes(o->format);
+    size_t rows=bb?(size_t)((h+3u)/4u):(size_t)h;
+    size_t row=bb?(size_t)((w+3u)/4u)*bb:(size_t)w*4u;
+    if(!rows||src_pitch<row)return INVALID;
+    if(src_bytes&&((rows-1u)>((SIZE_MAX-row)/src_pitch)||
+       (rows-1u)*src_pitch+row>src_bytes))return INVALID;
+    if((rows-1u)>(SIZE_MAX-row)/pitch||(rows-1u)*pitch+row>bytes)return INVALID;
+    void *dst=NULL;size_t unlocked_pitch=0;
+    int rc=d9_texture_lock_level_ex(g.device,o->handle,level,&dst,&unlocked_pitch,0);
+    if(rc)return hr(rc);
+    for(size_t y=0;y<rows;++y)
+        memcpy((uint8_t *)dst+y*pitch,(const uint8_t *)src+y*src_pitch,row);
+    rc=d9_texture_unlock_level(g.device,o->handle,level);
+    if(rc)return hr(rc);
+    g.last_diagnostic[0]=0;return OK;
+}
+uint32_t d9_com_host_release(uint32_t object){
+    Obj *o=obj(object,0);
+    if(!o)return INVALID;
+    release(o);return OK;
+}
 /* IUnknown, requested concrete interface, plus resource/base-texture ancestors. */
 static const uint8_t guids[][16]={
     {0,0,0,0,0,0,0,0,0xc0,0,0,0,0,0,0,0x46},

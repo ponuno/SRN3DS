@@ -8,6 +8,7 @@
 #include "rt_prof.h"
 #include "d3d9_com.h"
 #include "d3d9_null.h"
+#include "d3dx_texture_shims.h"
 #include "ir_core.h"
 #include "win32_audio_3ds.h"
 #include "win32_audio.h"
@@ -75,8 +76,8 @@ static int run(const char *exe, const char *root, unsigned steps, size_t budget,
     add_dll(&b, "X3DAudio1_7.dll", 0x0a000000u, root, "C:/Windows/SysWOW64");
     add_dll(&b, "steam_api.dll", 0x0b000000u, root, "E:/SteamLibrary/steamapps/common/Skyrim");
 #endif
-    FnModule tables[3] = {{"tesv", g_fn_table_tesv, g_fn_count_tesv}, {"d3d9", NULL, 0},
-                          {"d3dx", NULL, 0}};
+    FnModule tables[4] = {{"tesv", g_fn_table_tesv, g_fn_count_tesv}, {"d3d9", NULL, 0},
+                          {"d3dx", NULL, 0}, {"d3dx-host", NULL, 0}};
     unsigned table_count = 1;
     /* The D3D9 bridge answers the guest's renderer queries truthfully even in a
      * headless diagnostic build: one 400x240x32 adapter, SM2-only caps. */
@@ -98,6 +99,13 @@ static int run(const char *exe, const char *root, unsigned steps, size_t budget,
     if (&g_fn_table_pilot && g_fn_count_pilot) {
         tables[table_count++] = (FnModule){"d3dx", g_fn_table_pilot, g_fn_count_pilot};
         printf("d3dx: %u lifted function(s) registered\n", g_fn_count_pilot);
+    }
+    /* Plain D3DX9_42 texture exports are host thunks: before this they bound
+     * to unlifted guest bodies inside the staged DLL.  The resolver is an
+     * extra one, so the D3D9 bridge resolver stays primary. */
+    if (d3dx_texture_shims_install(&b.memory) == 0) {
+        tables[table_count++] = d3dx_texture_shims_module();
+        printf("d3dx: DDS image-info and texture shims registered\n");
     }
     n3ds_boot_set_unresolved_traps(&b, 1);
     if (n3ds_boot_prepare(&b, tables, table_count, 0x80000, 0x200000, root)) {
@@ -153,6 +161,7 @@ out:
         }
     }
     win32_memory_report(stderr);
+    d3dx_texture_shims_uninstall();
     d9_com_shutdown();
     n3ds_boot_destroy(&b);
     return rc;

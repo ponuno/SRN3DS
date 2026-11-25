@@ -31,3 +31,15 @@ const char *d9_com_last_stretch_reject(void);
 const char *d9_com_last_diagnostic(void);
 uint32_t d9_com_resolve(const PeImport *entry,void *ctx);
 FnModule d9_com_module(void);
+/* Host-ABI texture creation for the D3DX shims.  These run the same validated
+ * CreateTexture/LockRect path as the COM slots but take a guest object address
+ * directly, so a non-COM thunk can create and fill an IDirect3DTexture9.
+ * Return S_OK or the D3D9 HRESULT of the first rejected step; named causes also
+ * land in d9_com_last_diagnostic(). */
+uint32_t d9_com_host_create_texture(uint32_t device,unsigned w,unsigned h,
+                                    unsigned levels,unsigned usage,unsigned format,
+                                    unsigned pool,uint32_t *out_texture);
+uint32_t d9_com_host_upload_texture_level(uint32_t texture,unsigned level,
+                                          const void *src,size_t src_pitch,
+                                          size_t src_bytes);
+uint32_t d9_com_host_release(uint32_t object);
