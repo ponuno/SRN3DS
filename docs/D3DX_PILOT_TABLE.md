@@ -17,6 +17,7 @@ slice expects the combined table in:
 | `pilot_05.c` | `f_803306A` | `D3DXVec3TransformNormal` (real body) | `pilot_vec3normal` |
 | `pilot_06.c` | `f_8032CBF` | `D3DXVec3Normalize` (real body) | `pilot_vec3normalize` |
 | `pilot_07.c` | `f_802FFFD` | `D3DXMatrixInverse` (real body) | `pilot_matrixinverse` |
+| `pilot_00.c` (own dir) | `f_8032000` | `D3DXPlaneNormalize` (real body) | `pilot_planenormalize` |
 | `pilot_shims.c` | `f_081A65EC` | `_CIsqrt` CRT thunk for Vec3Normalize | part of `pilot_vec3normalize` |
 | `pilot_shims.c` | `f_081A6694` | `_finite` CRT thunk for MatrixInverse | part of `pilot_matrixinverse` |
 
@@ -32,6 +33,8 @@ used by `pilot_real`; the other tests have their own directories:
 - `pilot_out_mult/D3DXVec3TransformNormal/gen`
 - `pilot_out_mult/D3DXVec3Normalize/gen`
 - `pilot_out_mult/D3DXMatrixInverse/gen`
+- `pilot_out_mult/D3DXPlaneNormalize/gen` (single export, not part of the
+  combined table yet)
 
 ## Generate from the exact DLL
 
@@ -56,6 +59,8 @@ Use the DLL whose SHA-256 is
   C:\Windows\SysWOW64\D3DX9_42.dll staged <scratch-vec3normalize> --export D3DXVec3Normalize
 .venv\Scripts\python.exe tools\prepare_pilot.py `
   C:\Windows\SysWOW64\D3DX9_42.dll staged <scratch-matrixinverse> --export D3DXMatrixInverse
+.venv\Scripts\python.exe tools\prepare_pilot.py `
+  C:\Windows\SysWOW64\D3DX9_42.dll staged <scratch-planenormalize> --export D3DXPlaneNormalize
 ```
 
 Each run prints the generated directory as `Use PILOT_GEN=...`. The tool
@@ -65,6 +70,14 @@ wrapper. It also recognises direct calls to `jmp [IAT]` CRT thunks and emits
 `pilot_shims.c` for `_CIsqrt` (x87 ST(0) sqrt) and `_finite` (an 8-byte guest
 double at `[esp+4]`). `D3DXVec3TransformCoord` has two generated functions:
 the entry plus its internal helper `f_802E9DB`.
+
+Every generated direct call pushes a guest return address before spilling
+(`call_direct` in the staged lifter), so each host shim must consume it with
+`c->r[4] += 4`, exactly like the `source/win32_*.c` shims. A body that restores
+`esp` from its frame (`mov esp, ebp`) hides a missing pop; a frameless epilogue
+such as `D3DXPlaneNormalize` (`pop esi; pop ebp; ret 8`) does not and fails
+with `status -1` and final ESP `base+8`. Keep the pop in the shim rather than
+compensating at the call site.
 
 ## Merge the combined table
 
@@ -102,7 +115,8 @@ directory is ignored; this tracked file is the durable reference.
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\run_host_tests.ps1 `
   -Only pilot_real,pilot_transpose,pilot_multranspose,pilot_planetransform,`
-        pilot_vec3coord,pilot_vec3normal,pilot_vec3normalize,pilot_matrixinverse
+        pilot_vec3coord,pilot_vec3normal,pilot_vec3normalize,pilot_planenormalize,`
+        pilot_matrixinverse
 ```
 
 Each test must print `PASS (3/3)`. A TESV slice built with the combined table
@@ -111,10 +125,11 @@ Vec3TransformCoord helper and the two CRT shims).
 
 `pilot_vec3coord`/`pilot_vec3normal`/`pilot_vec3normalize` use a three-float
 output; the shared pilot runner selects that by case 6/7/8.
-`pilot_planetransform` uses four floats (case 11). `pilot_matrixinverse` uses a
-fixed invertible source matrix, compares all 16 output floats and checks the
-determinant written through the second argument. The surrounding canaries are
-still checked.
+`pilot_planenormalize` uses four floats (case 10): all four plane components
+are divided by the length of `(a,b,c)`. `pilot_planetransform` uses four floats
+(case 11). `pilot_matrixinverse` uses a fixed invertible source matrix,
+compares all 16 output floats and checks the determinant written through the
+second argument. The surrounding canaries are still checked.
 
 ## Loader resolution
 
@@ -130,13 +145,16 @@ table entry negative case.
 
 ## Remaining imported bodies
 
-Not lifted yet: `D3DXMatrixInverse` `0x0802fffd`,
-`D3DXPlaneNormalize` `0x08032000`, and the plain-export
-`D3DXLoadSurfaceFromSurface` `0x080bcc2d` /
-`D3DXLoadSurfaceFromMemory` `0x080ba613` / `D3DXCompileShader` `0x080d95b3`.
-The `_CIsqrt` shim is integrated for `Vec3Normalize`. `PlaneNormalize` uses the
-same shim but its generated early-copy path/helper interaction misbalances the
-guest stack in the pilot (`status -1`, final ESP `base+8`); it is generated but
-not shipped. `MatrixInverse` needs the `_finite` shim and a determinant-output
-test before it can be integrated. The plain exports still need lifting or
-shims. A call to any of them still fails explicitly at its body address.
+`D3DXPlaneNormalize` `0x08032000` passes its own 3/3 pilot
+(`pilot_planenormalize`) and is generated into
+`pilot_out_mult/D3DXPlaneNormalize/gen`, but it is not part of the combined
+shipped table yet. It shares the Vec3Normalize `_CIsqrt` shim and the internal
+`f_802E9DB` helper; only the body itself and its `pilot_config.h`/table entry
+still need to be merged into the combined directory (see "Merge the combined
+table"; the combined `g_fn_count_pilot` becomes 12 and the sorted address list
+gains `0x8032000`).
+
+The plain-export `D3DXLoadSurfaceFromSurface` `0x080bcc2d` /
+`D3DXLoadSurfaceFromMemory` `0x080ba613` / `D3DXCompileShader` `0x080d95b3`
+still need lifting or host shims, and a call to any of them still fails
+explicitly at its body address.

@@ -321,6 +321,12 @@ if ((Test-Path (Join-Path $vec3normalizeGen "pilot_config.h")) -and (Test-Path $
     Add-Test "pilot_vec3normalize" ($liftCommon + @("-I`"$vec3normalizeGen`"")) ($legacySources + @("source/guest_process.c", "source/n3ds_pilot.c", "tests/pilot_host.c") + $vec3normalizeSrc) @($PilotDll)
     Write-Log "Vec3Normalize pilot test uses $vec3normalizeGen"
 }
+$planenormalizeGen = Join-Path $root "pilot_out_mult\D3DXPlaneNormalize\gen"
+if ((Test-Path (Join-Path $planenormalizeGen "pilot_config.h")) -and (Test-Path $PilotDll)) {
+    $planenormalizeSrc = Get-ChildItem -Path $planenormalizeGen -Filter "*.c" | ForEach-Object { $_.FullName }
+    Add-Test "pilot_planenormalize" ($liftCommon + @("-I`"$planenormalizeGen`"")) ($legacySources + @("source/guest_process.c", "source/n3ds_pilot.c", "tests/pilot_host.c") + $planenormalizeSrc) @($PilotDll)
+    Write-Log "PlaneNormalize pilot test uses $planenormalizeGen"
+}
 $matrixinverseGen = Join-Path $root "pilot_out_mult\D3DXMatrixInverse\gen"
 if ((Test-Path (Join-Path $matrixinverseGen "pilot_config.h")) -and (Test-Path $PilotDll)) {
     $matrixinverseSrc = Get-ChildItem -Path $matrixinverseGen -Filter "*.c" | ForEach-Object { $_.FullName }
