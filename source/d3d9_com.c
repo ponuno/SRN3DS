@@ -44,6 +44,7 @@ static void capture_present_event(void);
 #define USAGE_DYNAMIC 0x0200u
 #define USAGE_VB_MASK (USAGE_WRITEONLY|USAGE_DYNAMIC)
 #define SURFACE_FORMAT(f) ((f)==D9_X8R8G8B8||(f)==D9_A8R8G8B8)
+#define D9_COM_RESOLVER_MAX 4u
 enum {FACTORY=1,DEVICE,VB,IB,TEX,VS,PS,DECL,SURFACE,KIND_COUNT};
 typedef struct {uint32_t x,y,width,height,minz,maxz;} D9Viewport9;
 typedef struct Obj {
@@ -69,6 +70,7 @@ static struct {
     char last_diagnostic[224];
     char last_stretch_rejection[192];
     void (*handlers[KIND_COUNT][MAX_SLOTS])(CPU *c);
+    PeImportResolve extra_resolvers[D9_COM_RESOLVER_MAX];unsigned extra_resolver_count;
     int trace;const char *trace_method;unsigned trace_kind,trace_slot;uint32_t trace_this;
 } g;
 static uint32_t arg(CPU *c,unsigned n){return M32(c->r[4]+4+n*4);}
@@ -847,14 +849,13 @@ static void surface_container(CPU *c){Obj *o=obj(A(0),SURFACE);uint32_t out=A(2)
     }
     RET(NOINTERFACE,3);
 }
-static int lock_surface(Obj *o,uint32_t locked,uint32_t rect,unsigned flags){
-    if(!o||o->kind!=SURFACE||!ptr(locked,8))return D9_INVALID;
+static int lock_surface_rect(Obj *o,const int32_t r[4],unsigned flags,
+                             unsigned *pitch_out,uint32_t *address_out,unsigned *rows_out){
+    if(!o||o->kind!=SURFACE||!g.mem||!r||!pitch_out||!address_out||!rows_out)return D9_INVALID;
     if(o==g.back&&(!pp_probe()||!o->pixels))return D9_BACKEND;
-    if(o->lock_guest||g.phase||(rect&&(flags&0x2000)))return D9_INVALID;
+    if(o->lock_guest||g.phase)return D9_INVALID;
     if(o->handle&&(!o->lockable||!(flags&0x10u)||(flags&~0x8010u)))return D9_INVALID; /* explicit targets are read-only */
     if(!o->handle&&(flags&~0xc810u))return D9_INVALID;
-    int32_t r[4]={0,0,(int32_t)o->width,(int32_t)o->height};
-    if(rect){if(!ptr(rect,16))return D9_INVALID;memcpy(r,ptr(rect,16),16);}
     if(r[0]<0||r[1]<0||r[2]<=r[0]||r[3]<=r[1]||(uint64_t)r[2]>o->width||(uint64_t)r[3]>o->height)return D9_INVALID;
     unsigned x=(unsigned)r[0],y=(unsigned)r[1],row_bytes=((unsigned)r[2]-x)*4,rows=(unsigned)r[3]-y;
     size_t offset=(size_t)y*o->pitch+x*4,span=(size_t)(rows-1)*o->pitch+row_bytes;
@@ -871,7 +872,17 @@ static int lock_surface(Obj *o,uint32_t locked,uint32_t rect,unsigned flags){
     }
     o->lock_guest=address;o->lock_bytes=(unsigned)span;o->readonly=!!(flags&0x10);
     o->lock_rows=rows;o->lock_pitch=o->pitch;o->lock_row_bytes=row_bytes;
-    M32(locked)=o->pitch;M32(locked+4)=address;return D9_OK;
+    *pitch_out=o->pitch;*address_out=address;*rows_out=rows;return D9_OK;
+}
+static int lock_surface(Obj *o,uint32_t locked,uint32_t rect,unsigned flags){
+    if(!o||o->kind!=SURFACE||!ptr(locked,8))return D9_INVALID;
+    if(rect&&(flags&0x2000))return D9_INVALID;
+    int32_t r[4]={0,0,(int32_t)o->width,(int32_t)o->height};
+    if(rect){if(!ptr(rect,16))return D9_INVALID;memcpy(r,ptr(rect,16),16);}
+    uint32_t address=0;unsigned pitch=0,rows=0;
+    int rc=lock_surface_rect(o,r,flags,&pitch,&address,&rows);
+    if(!rc){M32(locked)=pitch;M32(locked+4)=address;}
+    return rc;
 }
 static int unlock_surface(Obj *o){
     if(!o||o->kind!=SURFACE||!o->lock_guest)return D9_INVALID;
@@ -893,6 +904,28 @@ static void surface_lock(CPU *c){Obj *o=obj(A(0),SURFACE);uint32_t out=A(1);
     RET(hr(rc),4);
 }
 static void surface_unlock(CPU *c){Obj *o=obj(A(0),SURFACE);if(!o)RET(INVALID,1);RET(hr(unlock_surface(o)),1);}
+/* Host-facing surface access used by d3dx_surface_shims.c.  Rectangles arrive
+ * as host int32_t[4] and no guest stack slot is involved. */
+GuestMemory *d9_com_memory(void){return g.mem;}
+int d9_com_surface_info(uint32_t surface,D9ComSurfaceInfo *out){
+    Obj *o=obj(surface,SURFACE);
+    if(!o||!out)return -1;
+    out->width=o->width;out->height=o->height;out->format=o->format;
+    out->pool=o->pool;out->usage=o->usage;out->pitch=o->pitch;
+    out->render_target=o->handle!=0;out->lockable=o->lockable!=0;
+    return 0;
+}
+int d9_com_surface_lock(uint32_t surface,const int32_t rect[4],unsigned flags,
+                        unsigned *pitch,uint32_t *address,unsigned *rows){
+    Obj *o=obj(surface,SURFACE);
+    if(!o||!pitch||!address||!rows)return D9_INVALID;
+    int32_t whole[4]={0,0,(int32_t)o->width,(int32_t)o->height};
+    return lock_surface_rect(o,rect?rect:whole,flags,pitch,address,rows);
+}
+int d9_com_surface_unlock(uint32_t surface){
+    Obj *o=obj(surface,SURFACE);
+    return o?unlock_surface(o):D9_INVALID;
+}
 static void surface_dc(CPU *c){Obj *o=obj(A(0),SURFACE);uint32_t out=A(1);
     if(!o||!ptr(out,4))RET(INVALID,2);M32(out)=0;
     d3d_log("GetDC","GDI device contexts are not implemented for D3D9 surfaces");RET(UNAVAILABLE,2);
@@ -1445,12 +1478,22 @@ const char *d9_com_last_shader_rejection(void){return g.last_shader_rejection;}
 const char *d9_com_last_stretch_reject(void){return g.last_stretch_rejection;}
 static int dll_name(const char *s){static const char name[]="d3d9.dll";if(!s)return 0;for(unsigned i=0;i<sizeof name;++i){unsigned a=(unsigned char)s[i];if(a>='A'&&a<='Z')a+=32;if(a!=(unsigned char)name[i])return 0;if(!a)return 1;}return 0;}
 uint32_t d9_com_resolve(const PeImport *e,void *ctx){(void)ctx;
-    if(!g.mem||!e||!dll_name(e->dll)||!e->name)return 0;
-    if(!strcmp(e->name,"Direct3DCreate9"))return THUNK+I_direct_create*4;
-    if(!strcmp(e->name,"D3DPERF_SetOptions"))return THUNK+I_d3dperf_set_options*4;
-    if(!strcmp(e->name,"D3DPERF_BeginEvent"))return THUNK+I_d3dperf_begin*4;
-    if(!strcmp(e->name,"D3DPERF_EndEvent"))return THUNK+I_d3dperf_end*4;
-    if(!strcmp(e->name,"D3DPERF_GetStatus"))return THUNK+I_d3dperf_status*4;
+    if(g.mem&&e&&e->name&&dll_name(e->dll)){
+        if(!strcmp(e->name,"Direct3DCreate9"))return THUNK+I_direct_create*4;
+        if(!strcmp(e->name,"D3DPERF_SetOptions"))return THUNK+I_d3dperf_set_options*4;
+        if(!strcmp(e->name,"D3DPERF_BeginEvent"))return THUNK+I_d3dperf_begin*4;
+        if(!strcmp(e->name,"D3DPERF_EndEvent"))return THUNK+I_d3dperf_end*4;
+        if(!strcmp(e->name,"D3DPERF_GetStatus"))return THUNK+I_d3dperf_status*4;
+    }
+    if(e)for(unsigned i=0;i<g.extra_resolver_count;++i){
+        uint32_t address=g.extra_resolvers[i](e,NULL);
+        if(address)return address;
+    }
     return 0;
+}
+int d9_com_add_resolver(PeImportResolve resolver){
+    if(!resolver||g.extra_resolver_count>=D9_COM_RESOLVER_MAX)return -1;
+    for(unsigned i=0;i<g.extra_resolver_count;++i)if(g.extra_resolvers[i]==resolver)return 0;
+    g.extra_resolvers[g.extra_resolver_count++]=resolver;return 0;
 }
 FnModule d9_com_module(void){return (FnModule){"d3d9-host",all_entries,I_COUNT+I_COM_COUNT};}
