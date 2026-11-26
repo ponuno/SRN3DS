@@ -67,6 +67,29 @@ $cacheRoot = [System.IO.Path]::GetFullPath($cacheRoot)
 New-Item -ItemType Directory -Force -Path $cacheRoot | Out-Null
 $script:objCache = $cacheRoot
 $script:clangId = "{0}|{1}|{2}" -f $clang, (Get-Item $clang).Length, (Get-Item $clang).LastWriteTimeUtc.Ticks
+# Header contents are part of every object key: editing d3d9_core.h (or any
+# other included header) must invalidate every cached object, not only the
+# translation units whose .c file changed.  One digest per run is enough.
+$script:headerDigest = (& {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $files = @()
+        foreach ($dir in @('source','staged','tests')) {
+            $path = Join-Path $root $dir
+            if (Test-Path -LiteralPath $path) {
+                $files += Get-ChildItem -LiteralPath $path -Recurse -File -Filter *.h -ErrorAction SilentlyContinue
+            }
+        }
+        foreach ($f in ($files | Sort-Object FullName)) {
+            $name = [System.Text.Encoding]::UTF8.GetBytes(($f.FullName -replace '\\','/') + "`n")
+            $null = $sha.TransformBlock($name, 0, $name.Length, $null, 0)
+            $bytes = [System.IO.File]::ReadAllBytes($f.FullName)
+            $null = $sha.TransformBlock($bytes, 0, $bytes.Length, $null, 0)
+        }
+        $null = $sha.TransformFinalBlock([byte[]]@(), 0, 0)
+        -join ($sha.Hash | ForEach-Object { $_.ToString('x2') })
+    } finally { $sha.Dispose() }
+})
 
 $outDir = if ($OutDir) { $OutDir } else { Join-Path $root "build_host" }
 # TEMP/TMP must be absolute: relative paths break the CRT's tmpfile_s in the
@@ -123,7 +146,7 @@ function Get-ObjectKey([string]$src, [string]$flagText, [string]$clangId) {
     $rel = ($src -replace '\\', '/')
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try {
-        $head = [System.Text.Encoding]::UTF8.GetBytes("$rel`n$flagText`n$clangId`n")
+        $head = [System.Text.Encoding]::UTF8.GetBytes("$rel`n$flagText`n$clangId`n$script:headerDigest`n")
         $body = [System.IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $src).Path)
         $buf = New-Object byte[] ($head.Length + $body.Length)
         [Array]::Copy($head, 0, $buf, 0, $head.Length)
@@ -282,6 +305,8 @@ Add-Test "uicopy_host" $liftCommon ($legacySources + @("source/d3d9_core.c", "so
 Add-Test "com" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_demo_scene.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3d9_com_demo.c") + $picaSources + @("tests/com_smoke.c")) @()
 Add-Test "com_object_table" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_demo_scene.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3d9_com_demo.c") + $picaSources + @("tests/com_object_table_smoke.c")) @()
 Add-Test "device_extra_methods" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_demo_scene.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3d9_com_demo.c") + $picaSources + @("tests/device_extra_methods_smoke.c")) @()
+# D3DSAMPLERSTATETYPE int/float/dword values, named refusals and 16-stage texture clears.
+Add-Test "sampler_state" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_demo_scene.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3d9_com_demo.c") + $picaSources + @("tests/sampler_state_smoke.c")) @()
 Add-Test "patch_process_refusals" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_demo_scene.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3d9_com_demo.c") + $picaSources + @("tests/patch_process_refusals_smoke.c")) @()
 Add-Test "device_ps_constants" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_demo_scene.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3d9_com_demo.c") + $picaSources + @("tests/device_ps_constants_smoke.c")) @()
 Add-Test "device_vs_constants" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_demo_scene.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3d9_com_demo.c") + $picaSources + @("tests/device_vs_constants_smoke.c")) @()
