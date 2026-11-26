@@ -1,10 +1,9 @@
 /* Certified menu-text TEV plan and its PICA descriptor.
  *
- * The plan is one stage: MODULATE(TEXTURE0, PRIMARY) for colour and alpha,
- * one 2D sampler at texcoord0, vertex COLOR0, no constants and one stage only.
- * Sampler POINT/CLAMP is supplied by the menu-text draw state.  The builder
- * refuses a pixel shader, a second texture or a non-A8 texture unit by name.
- */
+ * The plan is one stage: RGB REPLACE(PRIMARY), alpha MODULATE(TEXTURE0.a,
+ * PRIMARY.a), one 2D sampler at texcoord0, vertex COLOR0, no constants and one
+ * stage only.  A8 is treated as an alpha mask; its undefined/zero RGB is never
+ * used as a colour source. */
 #include "d3d9_adapter.h"
 #include "d3d9_pica_tev.h"
 #include "d3d9_tev.h"
@@ -30,9 +29,9 @@ int main(void) {
     assert(plan.input[0].usage == D9TEV_USAGE_COLOR);
     assert(plan.input[0].usage_index == 0 && plan.input[0].reg_index == 1);
     assert(plan.input[0].tev_source == D9TEV_SRC_PRIMARY);
-    assert(plan.stage[0].func_rgb == D9TEV_FUNC_MODULATE);
+    assert(plan.stage[0].func_rgb == D9TEV_FUNC_REPLACE);
     assert(plan.stage[0].func_a == D9TEV_FUNC_MODULATE);
-    assert(plan.stage[0].src_rgb[0] == D9TEV_SRC_TEX0);
+    assert(plan.stage[0].src_rgb[0] == D9TEV_SRC_PRIMARY);
     assert(plan.stage[0].src_rgb[1] == D9TEV_SRC_PRIMARY);
     assert(plan.stage[0].src_a[0] == D9TEV_SRC_TEX0);
     assert(plan.stage[0].src_a[1] == D9TEV_SRC_PRIMARY);
@@ -50,9 +49,9 @@ int main(void) {
     assert(desc.uses_primary_color == 1);
     assert(desc.uses_ambient_fold == 0);
     assert(desc.constant_count == 0);
-    assert(desc.stage[0].func_rgb == D9TEV_FUNC_MODULATE);
+    assert(desc.stage[0].func_rgb == D9TEV_FUNC_REPLACE);
     assert(desc.stage[0].func_a == D9TEV_FUNC_MODULATE);
-    assert(desc.stage[0].src_rgb[0] == D9TEV_SRC_TEX0 &&
+    assert(desc.stage[0].src_rgb[0] == D9TEV_SRC_PRIMARY &&
            desc.stage[0].src_rgb[1] == D9TEV_SRC_PRIMARY);
     assert(desc.stage[0].src_a[0] == D9TEV_SRC_TEX0 &&
            desc.stage[0].src_a[1] == D9TEV_SRC_PRIMARY);
@@ -73,6 +72,6 @@ int main(void) {
 
     assert(!d9_adapter_caps(0, 1, &caps_after));
     assert(!memcmp(&caps_before, &caps_after, sizeof caps_before));
-    puts("TEV text plan: MODULATE(TEXTURE0,PRIMARY), one stage and named refusals PASS");
+    puts("TEV text plan: RGB REPLACE(PRIMARY), alpha MODULATE(TEX0,PRIMARY), one stage PASS");
     return 0;
 }

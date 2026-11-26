@@ -270,14 +270,20 @@ int d9_tev_text_plan(D9TevProgram *out, int has_a8_unit,
     out->uses_vertex_color = 1u;
 
     D9TevStage *s = &out->stage[0];
-    s->func_rgb = s->func_a = D9TEV_FUNC_MODULATE;
-    s->src_rgb[0] = s->src_a[0] = D9TEV_SRC_TEX0;
+    /* A8 is an alpha mask: its RGB payload is not a colour source.  Take RGB
+     * from the per-vertex colour and multiply the texture coverage into alpha. */
+    s->func_rgb = D9TEV_FUNC_REPLACE;
+    s->func_a = D9TEV_FUNC_MODULATE;
+    s->src_rgb[0] = D9TEV_SRC_PRIMARY;
+    s->src_rgb[1] = D9TEV_SRC_PRIMARY;
+    s->src_rgb[2] = D9TEV_SRC_PRIMARY;
+    s->src_a[0] = D9TEV_SRC_TEX0;
+    s->src_a[1] = D9TEV_SRC_PRIMARY;
+    s->src_a[2] = D9TEV_SRC_PRIMARY;
     s->op_rgb[0] = D9TEV_RGB_COLOR;
     s->op_a[0] = D9TEV_A_ALPHA;
-    s->src_rgb[1] = s->src_a[1] = D9TEV_SRC_PRIMARY;
     s->op_rgb[1] = D9TEV_RGB_COLOR;
     s->op_a[1] = D9TEV_A_ALPHA;
-    s->src_rgb[2] = s->src_a[2] = D9TEV_SRC_PRIMARY;
     s->op_rgb[2] = D9TEV_RGB_COLOR;
     s->op_a[2] = D9TEV_A_ALPHA;
     s->const_reg = 0xFFu;

@@ -1347,59 +1347,68 @@ background are not bitmap characters in this asset. Synthetic coverage is in
 `tests/menu_swf_bitmap_smoke.c` (23 checks) plus 27 real-data checks.
 
 
-## 21. Real StartMenu PICA runner (build-only, 2026-11-26)
+## 21. Real StartMenu PICA runner (build-only, 2026-11-27)
 
 `source/menu_frame_main.c` is an isolated ARM diagnostic, built by
 `tools/build.ps1 -Mode menu`. It reads the winning SWF at runtime from
 `sdmc:/Skyrim/Data/Update.bsa!interface/startmenu.swf` (60,284 B, CRC32
-`0x6910248f`), rebuilds the same 216-record / 53-shape / 57-text first frame,
-rasterises the local 243-glyph Font3 `!` control, and packs it beside one white
-texel in a 64x64 A8 atlas. Imported font ids 34/41 remain named refusals, so the
-retail text contributes zero glyphs; no local/name font is substituted.
+`0x6910248f`), rebuilds the 216-record / 53-shape first frame, and uses the
+local 243-glyph Font3 `!` as the A8 atlas control. The main tree now also
+resolves imported ids 34/41 through `fontconfig.txt` to 72 real glyphs in its
+separate resolved-text geometry; the frame runner still draws only the fixed
+shape batch plus the local control, so its claim remains shapes plus `!`.
 
-The resulting **57,484 vertices / 86,160 indices / 28,720 triangles** go through
-`d3d9_menu_text` -> x86 COM stdcall -> `d3d9_core` -> the real Citro3D backend.
-The runner sets a 400x240 orthographic transform, disables depth/culling, enables
-SRCALPHA/INVSRCALPHA blending, binds `GPU_A8`, selects the certified one-stage
-`MODULATE(TEXTURE0,PRIMARY)` menu-text TEV plan, and issues one unsigned-short
-`C3D_DrawElements` followed by COM EndScene/Present. The PICA menu-colour arena
-is 65,536 vertices (the 16-bit indexed range); the index arena is 262,144
-entries, so the real batch fits without expansion or index rewriting. Ordinary
-and cube colour draws keep their previous 16,384-vertex policy.
+The runner projects the **1280x720** StartMenu stage onto the 400x240 LCD,
+disables depth/culling, enables SRCALPHA/INVSRCALPHA blending, binds the 64x64
+`GPU_A8` atlas, and issues one unsigned-short `C3D_DrawElements` for
+**57,484 vertices / 86,160 indices / 28,720 triangles**, followed by COM
+EndScene/Present. `BATCH_BOUNDS` and `STAGE_FIT` log the pre-projection batch and
+how many vertices fall inside 1280x720; `VB` prints the first vertices,
+indices and colours; `menu_debug_red.flag` forces every vertex to opaque red.
 
-The adapter is included only to count the production calls. Every counter
-wrapper invokes the real `C3D_TexBind`, `d9_pica_citro3d_apply_tev_ex`, or
-`C3D_DrawElements`. The log checks one apply, one indexed draw, A8 64x64/2D,
-TEV stage-0 MODULATE, exact index count/type/hash, compact vertex/index cursors,
-and `DevCaps=0x00082000`.
+A8 is treated as an alpha mask. The TEV plan is one stage with RGB
+`REPLACE(PRIMARY)` and alpha `MODULATE(TEXT0.a, PRIMARY.a)`. A8 is never used as
+an RGB source, so an alpha-only texture returning zero RGB cannot blacken the
+shape colours. The PICA menu-colour arena is 65,536 vertices; the index arena is
+262,144 entries. Ordinary and cube colour draws keep their previous 16,384
+vertex policy.
 
-Build evidence:
+The adapter is included only to count production calls. Every wrapper invokes
+the real `C3D_TexBind`, `d9_pica_citro3d_apply_tev_ex`, or
+`C3D_DrawElements`. The stage-0 environment is read after apply and checked as
+sources `TEXTURE0,PRIMARY,PRIMARY`, RGB `REPLACE`, alpha `MODULATE`; this
+replaces the earlier false FAIL that expected `PREVIOUS` sources. The runner
+also checks the A8 64x64/2D native, exact index count/type/hash, compact
+cursors and `DevCaps=0x00082000`.
+
+Build evidence (`diag12`):
 
 ```text
--mode menu -Isolated menu_frame -Jobs 8
-.text=1,030,544 B  data=7,312 B  bss=11,431,852 B
-.3dsx=1,049,640 B
-sha256=a305d0902ea178ff08d88a906bcdd8bb39ca59a6523795e8cb1cdd6ed684082a
-artifact=E:\azahar_run\Skyrim_N3DS_menu_frame.3dsx
+-mode menu -Isolated menu_frame -NoClean -Jobs 8
+.text=1,041,792 B  data=7,312 B  bss=12,181,436 B
+.3dsx=1,060,956 B
+sha256=48b38833b15f6b9676573dd17a5c99cb0337430a878981ee360a50dedba937cb
+artifact=E:\azahar_run\Skyrim_N3DS_menu_frame_diag12.3dsx
 ```
 
-Host regression evidence: targeted **6 passed, 0 diagnostic, 0 failed**;
-`menu_pipeline_e2e` **60 checks, 0 failures**, with the recording backend now
-requiring the A8 64x64 native and `D9TEV_PLAN_MENU_TEXT` one-stage plan. ASan
-`menu_pipeline_e2e,menu_indexed_draw` **2 passed, 0 failures**. Full real-data
-suite with the generated slice: **135 passed, 1 diagnostic, 0 failed**; the
-diagnostic is the known TESV startup memory gate. ARM `-Mode com` also links in
-an isolated directory.
+Host regression evidence: targeted **6 passed, 0 diagnostic, 0 failed**
+(`tev_text_plan`, `menu_text_plan_draw`, `menu_indexed_draw`,
+`menu_pipeline_e2e`, `com`, `pica_tev`); real e2e **74 checks, 0 failures**,
+one indexed draw, `expanded_vertices=0`, A8 64x64 and RGB
+`REPLACE(PRIMARY)` / alpha `MODULATE(TEX0,PRIMARY)`. ASan targeted **4 passed,
+0 failed**. Full real-data suite with the generated slice: **142 passed, 1
+diagnostic, 0 failed**; the diagnostic is the known TESV startup memory gate.
 
 Manual Azahar step (not performed by the build agent):
 
-1. Launch `E:\azahar_run\Skyrim_N3DS_menu_frame.3dsx` in Azahar.
-2. Wait for `MENU_FRAME_STATUS`, then save a screenshot, for example
-   `E:\azahar_run\shot_menu_frame.png`.
-3. Archive `%APPDATA%\Azahar\sdmc\Skyrim_N3DS_stderr.log`; expected markers are
-   `MENU_INPUT`, `MENU_CPU`, `DEVCAPS=00082000`, `PICA_DRAW`, and
-   `MENU_FRAME_STATUS=SUBMISSION_PASS_FRAME_NOT_CLAIMED` when submission works.
+1. Launch `E:\azahar_run\Skyrim_N3DS_menu_frame_diag12.3dsx` in Azahar.
+2. Wait for `MENU_FRAME_STATUS`, then save the top-screen screenshot, for
+   example `E:\azahar_run\shot_menu_frame_diag12.png`.
+3. Archive `%APPDATA%\Azahar\sdmc\Skyrim_N3DS_stderr.log`; send
+   `MENU_INPUT`, `MENU_CPU`, `BATCH_BOUNDS`, `STAGE_FIT`, `VB`, `DEVCAPS`,
+   `PICA_DRAW` and `MENU_FRAME_STATUS`.
 
 Until that screenshot/log exists this section is **build-only; frame not
-claimed**. The next possible blocker is actual Azahar `GPU_A8` sampling or
-visible rasterisation, not host geometry or index counts.
+claimed**. If red geometry is still absent, the next check is viewport/clip
+state from `STAGE_FIT`/`PICA_DRAW`; if red geometry is visible but normal colours
+are not, compare the `env_src`/texture format line against this alpha-mask plan.

@@ -138,9 +138,10 @@ suite is **116 passed, 1 diagnostic, 0 failed**.  ARM `-Mode com` builds `Skyrim
 ### Menu text TEV plan
 
 `d9_tev_text_plan()` certifies the menu-text quad as one TEV stage:
-`MODULATE(TEXTURE0, PRIMARY)` for both RGB and alpha, one 2D sampler at
-`texcoord0`, vertex COLOR0, no constants and no second stage.  The core routes
-an A8 texture with fixed-function stage 0 `MODULATE(TEXTURE,DIFFUSE)` to
+`RGB = REPLACE(PRIMARY)` and `alpha = MODULATE(TEXTURE0.a, PRIMARY.a)`, one 2D
+sampler at `texcoord0`, vertex COLOR0, no constants and no second stage.  A8 is
+an alpha mask, so its RGB is never used as a colour source.  The core routes an
+A8 texture with fixed-function stage 0 `MODULATE(TEXTURE,DIFFUSE)` to
 `draw_menu` with that plan; the PICA adapter verifies the native texture really
 is A8, forces POINT/CLAMP sampling, binds texture unit 0, applies stage 0 and
 leaves stage 1 off before `C3D_DrawArrays`.  A non-A8 unit, a second texture or
@@ -1434,55 +1435,46 @@ PICA-shaped backend without `draw_volume`.
   an explicit named refusal at the buffer/device boundary.  No frame is
   claimed.
 
-## 5.10 Real StartMenu indexed PICA runner (build-only, 2026-11-26)
+## 5.10 Real StartMenu indexed PICA runner (build-only, 2026-11-27)
 
-The real StartMenu batch now has an isolated ARM path to the production PICA
-backend. `source/menu_frame_main.c` reads
-`sdmc:/Skyrim/Data/Update.bsa!interface/startmenu.swf`, rebuilds the bounded
-CPU batch, creates/uploads the 64x64 `D3DFMT_A8` atlas through COM, sets the
-400x240 orthographic/alpha-blended 2D state, and submits
+The isolated ARM runner reads
+`sdmc:/Skyrim/Data/Update.bsa!interface/startmenu.swf`, rebuilds the shape batch,
+creates/uploads the 64x64 `D3DFMT_A8` atlas through COM and submits
 **57,484 vertices / 86,160 indices / 28,720 triangles** as one unsigned-short
-`C3D_DrawElements`. The selected plan is the certified one-stage menu-text TEV
-`MODULATE(TEXTURE0,PRIMARY)`; it is a 2D/menu TEV path, not SM3 or a hardware
-T&L claim. `DevCaps` remains exactly `0x00082000`.
+`C3D_DrawElements`. It projects the **1280x720** StartMenu stage onto the
+400x240 LCD, sets alpha-blended 2D state and keeps `DevCaps=0x00082000`. This is
+a 2D/menu TEV path, not SM3 or hardware T&L.
 
-The previous color arena was 16,384 vertices even though the core/index path
-accepted 65,536. `d3d9_citro3d.c` now gives only the menu-color arena
-`FRAME_MENU_VERTICES=65536`; ordinary and cube colour draws retain
-`FRAME_VERTICES=16384`. The existing index arena remains 262,144 entries. The
-real 86,160-index batch therefore fits without UP expansion, index rewriting or
-chunking. Core still names the 65,536-vertex / 262,144-index limits for larger
-requests.
+The menu-text TEV plan now treats A8 as an alpha mask:
+`RGB = REPLACE(PRIMARY)`, `alpha = MODULATE(TEXTURE0.a, PRIMARY.a)`. This avoids
+using the alpha-only texture's RGB as a colour source. The runner captures the
+real stage-0 environment after apply and checks sources
+`TEXTURE0,PRIMARY,PRIMARY`, RGB `REPLACE`, alpha `MODULATE`; the previous
+`PREVIOUS` expectation was a false FAIL in the runner, not a GPU mismatch.
 
-The isolated runner includes the production adapter solely to count real
-`C3D_TexBind`, TEV apply and `C3D_DrawElements` calls; each wrapper calls the
-real implementation. It verifies one apply/draw, the bound texture is 64x64
-`GPU_A8` 2D, stage 0 is MODULATE for RGB/alpha, the PICA index count/type/hash
-matches the CPU batch, and the compact cursors are 57,484/86,160. It writes
-`sdmc:/Skyrim_N3DS_stderr.log`; `tools/run_azahar.ps1` now archives that file as
-well as the older application logs.
+The menu-colour arena is `FRAME_MENU_VERTICES=65536`; ordinary/cube draws keep
+16,384 and the index arena remains 262,144. The 1280x720 stage, `BATCH_BOUNDS`,
+`STAGE_FIT`, first `VB`, index hash, A8 native and compact cursors are logged.
+Red vertices can be forced with `sdmc:/menu_debug_red.flag`.
 
 Evidence:
 
-* host targeted PICA/menu/COM set: **6 passed, 0 diagnostic, 0 failed**;
-* real `menu_pipeline_e2e`: **60 checks, 0 failures**, one indexed draw,
-  `expanded_vertices=0`, A8 64x64 and `menu_text` TEV asserted by the recording
-  backend; `menu_indexed_draw` rechecks `DevCaps=0x00082000`;
-* ASan `menu_pipeline_e2e,menu_indexed_draw`: **2 passed, 0 failures**;
-* full real-data host suite: **135 passed, 1 diagnostic, 0 failed** (known TESV
+* targeted `tev_text_plan,menu_text_plan_draw,menu_indexed_draw,
+  menu_pipeline_e2e,com,pica_tev`: **6 passed, 0 diagnostic, 0 failed**;
+* real `menu_pipeline_e2e`: **74 checks, 0 failures**, one indexed draw,
+  `expanded_vertices=0`, A8 64x64 and the alpha-mask plan asserted;
+* ASan targeted: **4 passed, 0 failed**;
+* full real-data host suite: **142 passed, 1 diagnostic, 0 failed** (known TESV
   startup memory gate);
-* ARM `-Mode com -Isolated com_frame -Jobs 8`: `.text` 917,468 B, `.3dsx`
-  936,180 B, SHA256
-  `b2d030cf2a50948fb68af9cd6d05731a6ac929614dcfedef034dfef99f95bbd4`;
-* ARM `-Mode menu -Isolated menu_frame -Jobs 8`: `.text` 1,030,544 B, `.bss`
-  11,431,852 B, `.3dsx` 1,049,640 B, SHA256
-  `a305d0902ea178ff08d88a906bcdd8bb39ca59a6523795e8cb1cdd6ed684082a`, copied
-  to `E:\azahar_run\Skyrim_N3DS_menu_frame.3dsx`.
+* ARM `-Mode menu -Isolated menu_frame -NoClean -Jobs 8` (`diag12`): `.text`
+  1,041,792 B, `.bss` 12,181,436 B, `.3dsx` 1,060,956 B, SHA256
+  `48b38833b15f6b9676573dd17a5c99cb0337430a878981ee360a50dedba937cb`, at
+  `E:\azahar_run\Skyrim_N3DS_menu_frame_diag12.3dsx`.
 
 No Azahar run was performed by the build agent. This is **build-only; frame not
-claimed**. The user must launch the artifact manually and archive a screenshot
-plus `Skyrim_N3DS_stderr.log`; actual `GPU_A8` sampling/visible pixels are the
-next blocker.
+claimed**. The user must launch `diag12` and archive the screenshot plus
+`Skyrim_N3DS_stderr.log`. `STAGE_FIT`/`PICA_DRAW` decide whether the remaining
+issue is viewport/rasterisation or the A8/colour path.
 
 ## 5.11 Complete sampler-state surface (2026-11-26)
 

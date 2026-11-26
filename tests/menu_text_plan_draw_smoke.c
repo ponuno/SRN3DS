@@ -1,9 +1,8 @@
 /* Menu text through the core draw_menu route, with a recording backend.
  *
  * An A8 texture + FVF/declaration COLOR0 + stage-0 MODULATE(TEXTURE,DIFFUSE)
- * must reach draw_menu with the certified MENU_TEXT plan, one texture unit,
- * texcoord0 and point/clamped sampler state.  A non-A8 texture or a second
- * texture on the same plan is a named refusal before the backend.
+ * must reach draw_menu with the certified MENU_TEXT plan.  RGB is taken from
+ * PRIMARY (A8 is not a colour source); alpha is TEX0.a * PRIMARY.a.
  */
 #include "d3d9_core.h"
 #include "d3d9_null.h"
@@ -28,9 +27,11 @@ static int record_menu(void *ctx, const D9ColorVertex *vertices, size_t count,
     assert(state->pixel_shader->stages == 1);
     assert(state->pixel_shader->textures == 1);
     assert(state->pixel_shader->uses_vertex_color == 1);
-    assert(state->pixel_shader->stage[0].func_rgb == D9TEV_FUNC_MODULATE);
-    assert(state->pixel_shader->stage[0].src_rgb[0] == D9TEV_SRC_TEX0);
-    assert(state->pixel_shader->stage[0].src_rgb[1] == D9TEV_SRC_PRIMARY);
+    assert(state->pixel_shader->stage[0].func_rgb == D9TEV_FUNC_REPLACE);
+    assert(state->pixel_shader->stage[0].func_a == D9TEV_FUNC_MODULATE);
+    assert(state->pixel_shader->stage[0].src_rgb[0] == D9TEV_SRC_PRIMARY);
+    assert(state->pixel_shader->stage[0].src_a[0] == D9TEV_SRC_TEX0);
+    assert(state->pixel_shader->stage[0].src_a[1] == D9TEV_SRC_PRIMARY);
     assert(state->address_u == 3 && state->address_v == 3);
     assert(state->mag_filter == 1 && state->min_filter == 1 &&
            state->mip_filter == 0);
@@ -131,6 +132,6 @@ int main(void) {
 
     assert(!d9_end_scene(d));
     d9_destroy_device(d);
-    puts("menu text draw plan: A8 unit, one texture, point/clamp, named refusals PASS");
+    puts("menu text draw plan: A8 alpha mask, one texture, point/clamp, named refusals PASS");
     return 0;
 }

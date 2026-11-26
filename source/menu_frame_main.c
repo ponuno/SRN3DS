@@ -73,6 +73,8 @@ static void stage(const char *name) {
 #define TEXT_INDEX_CAP 12288u
 #define ATLAS_SIZE 64u
 #define RASTER_SIZE 64u
+#define STAGE_WIDTH 1280u
+#define STAGE_HEIGHT 720u
 #define CONTROL_CODE 33u
 #define WHITE_GLYPH 0xffffu
 #define SCRATCH_ADDR 0x10100000u
@@ -354,7 +356,8 @@ static int build_menu(const uint8_t *swf, size_t swf_size, MenuSwfAtlasTarget *a
     PHASE("shape_loop");
     for (uint32_t i = 0; i < list.record_count; ++i) {
         const MenuSwfDisplayListRecord *record = &g_records[i];
-        fprintf(stderr, "REC %u/%u id=%u sprite=%u clip=%u\n", i, list.record_count,
+        fprintf(stderr, "REC %u/%u id=%u sprite=%u clip=%u\n",
+                (unsigned)i, (unsigned)list.record_count,
                 record->character_id, record->is_sprite, record->has_clip_depth);
         fflush(stderr);
         if (record->is_sprite) { ++stats->sprite_records; continue; }
@@ -374,7 +377,7 @@ static int build_menu(const uint8_t *swf, size_t swf_size, MenuSwfAtlasTarget *a
                 free(shapes); free(display); return -1;
             }
             fprintf(stderr, "TESS %u done v=%u t=%u\n", record->character_id,
-                    mesh.vertex_count, mesh.triangle_count);
+                    (unsigned)mesh.vertex_count, (unsigned)mesh.triangle_count);
             fflush(stderr);
             stats->tess_vertices += mesh.vertex_count;
             stats->tess_triangles += mesh.triangle_count;
@@ -387,7 +390,7 @@ static int build_menu(const uint8_t *swf, size_t swf_size, MenuSwfAtlasTarget *a
                 free(shapes); free(display); return -1;
             }
             fprintf(stderr, "APPEND %u done total=%u/%u\n", record->character_id,
-                    vertex_count, index_count);
+                    (unsigned)vertex_count, (unsigned)index_count);
             fflush(stderr);
         } else if (menu_swf_display_find_edit_text(&edits, record->character_id)) {
             ++stats->text_records;
@@ -554,7 +557,7 @@ static int set_menu_transforms(D9Device *device) {
      * rect: 25600x14400 twips).  The earlier 400x240 projection left almost
      * every shape outside the NDC cube; the PICA viewport now scales the whole
      * stage down to the 400x240 LCD. */
-    const float stage_w = 1280.0f, stage_h = 720.0f;
+    const float stage_w = (float)STAGE_WIDTH, stage_h = (float)STAGE_HEIGHT;
     D9Matrix world, view, projection;
     d9_matrix_identity(&world);
     d9_matrix_identity(&view);
@@ -622,9 +625,11 @@ int main(void) {
     int cpu_ok = swf && !build_menu(swf, swf_size, &atlas, &vertex_count,
                                     &index_count, &stats, reason, sizeof reason);
     stage(cpu_ok ? "build_menu_done" : "build_menu_failed");
-    fprintf(stderr, "MENU_BUILD vertices=%u indices=%u\n", vertex_count, index_count);
+    fprintf(stderr, "MENU_BUILD vertices=%u indices=%u\n",
+            (unsigned)vertex_count, (unsigned)index_count);
     if (cpu_ok) {
         int32_t xmin = 0, xmax = 0, ymin = 0, ymax = 0;
+        uint32_t inside_stage = 0;
         for (uint32_t i = 0; i < vertex_count; ++i) {
             int32_t x = g_batch_vertices[i].x, y = g_batch_vertices[i].y;
             if (!i) { xmin = xmax = x; ymin = ymax = y; }
@@ -632,11 +637,16 @@ int main(void) {
             if (x > xmax) xmax = x;
             if (y < ymin) ymin = y;
             if (y > ymax) ymax = y;
+            if (x >= 0 && x < (int32_t)STAGE_WIDTH &&
+                y >= 0 && y < (int32_t)STAGE_HEIGHT) ++inside_stage;
         }
         fprintf(stderr, "BATCH_BOUNDS x=%ld..%ld y=%ld..%ld\n",
                 (long)xmin, (long)xmax, (long)ymin, (long)ymax);
+        fprintf(stderr, "STAGE_FIT %ux%u inside_vertices=%u/%u\n",
+                (unsigned)STAGE_WIDTH, (unsigned)STAGE_HEIGHT,
+                (unsigned)inside_stage, (unsigned)vertex_count);
         for (uint32_t i = 0; i < 3 && i < vertex_count; ++i)
-            fprintf(stderr, "VB %u x=%ld y=%ld u=%lu v=%lu color=%08lx\n", i,
+            fprintf(stderr, "VB %u x=%ld y=%ld u=%lu v=%lu color=%08lx\n", (unsigned)i,
                     (long)g_batch_vertices[i].x, (long)g_batch_vertices[i].y,
                     (unsigned long)g_batch_vertices[i].u,
                     (unsigned long)g_batch_vertices[i].v,
@@ -747,34 +757,30 @@ int main(void) {
         CHECK(g_last_program_valid && g_last_program.stages == 1 &&
                   g_last_program.textures == 1 &&
                   (g_last_program.backend_flags & D9TEV_PLAN_MENU_TEXT) &&
-                  g_last_program.stage[0].func_rgb == D9TEV_FUNC_MODULATE &&
+                  g_last_program.stage[0].func_rgb == D9TEV_FUNC_REPLACE &&
                   g_last_program.stage[0].func_a == D9TEV_FUNC_MODULATE &&
-                  g_last_program.stage[0].src_rgb[0] == D9TEV_SRC_TEX0 &&
-                  g_last_program.stage[0].src_rgb[1] == D9TEV_SRC_PRIMARY,
-              "TEV plan is one-stage MODULATE(TEXTURE0,PRIMARY)");
-        if (g_env_sources) {
-            CHECK(g_env_sources == GPU_TEVSOURCES(GPU_TEXTURE0, GPU_PREVIOUS, GPU_PREVIOUS) &&
-                      g_env_rgb == GPU_MODULATE && g_env_alpha == GPU_MODULATE,
-                  "C3D_TexEnv stage 0 is MODULATE(TEXTURE0,PREVIOUS,PREVIOUS)");
-        } else {
-            /* apply_tev_ex lives in d3d9_pica_tev.c and is not textually
-             * included here, so its C3D_TexEnvSrc call cannot be wrapped. */
-            fprintf(stderr, "NOTE: TEV env applied inside d3d9_pica_tev.c "
-                            "(not instrumented in this runner)\n");
-        }
+                  g_last_program.stage[0].src_rgb[0] == D9TEV_SRC_PRIMARY &&
+                  g_last_program.stage[0].src_a[0] == D9TEV_SRC_TEX0 &&
+                  g_last_program.stage[0].src_a[1] == D9TEV_SRC_PRIMARY,
+              "TEV plan is RGB REPLACE(PRIMARY), alpha MODULATE(TEX0,PRIMARY)");
+        CHECK(g_env_sources == GPU_TEVSOURCES(GPU_TEXTURE0, GPU_PRIMARY_COLOR,
+                                             GPU_PRIMARY_COLOR) &&
+                  g_env_rgb == GPU_REPLACE && g_env_alpha == GPU_MODULATE,
+              "C3D_TexEnv is RGB REPLACE(PRIMARY), alpha MODULATE(TEX0,PRIMARY)");
         CHECK(g_last_bound && g_last_bound->fmt == GPU_A8 &&
                   g_last_bound->width == 64 && g_last_bound->height == 64 &&
                   C3D_TexGetType(g_last_bound) == GPU_TEX_2D,
               "bound PICA texture is the 64x64 GPU_A8 atlas");
         fprintf(stderr, "PICA_DRAW apply=%u draw_elements=%u bind=%u indices=%u type=%u "
                         "index_hash=%08lx expected_hash=%08lx vertices=%u cursor_indices=%u "
-                        "plan=menu_text stages=1 textures=1 env_rgb=%u env_a=%u "
+                        "plan=menu_text stages=1 textures=1 env_src=%04x env_rgb=%u env_a=%u "
                         "texture=%ux%u format=%u\n",
                 g_apply_calls, g_draw_calls, g_bind_calls, g_draw_index_count,
                 g_draw_index_type, (unsigned long)g_draw_index_hash,
                 (unsigned long)expected_index_hash,
                 gpu ? (unsigned)gpu->cursor_color : 0u,
                 gpu ? (unsigned)gpu->cursor_index : 0u,
+                (unsigned)g_env_sources,
                 (unsigned)g_env_rgb, (unsigned)g_env_alpha,
                 g_last_bound ? g_last_bound->width : 0u,
                 g_last_bound ? g_last_bound->height : 0u,
