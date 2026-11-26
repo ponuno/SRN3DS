@@ -17,6 +17,7 @@
 #include "ir_core.h"
 #include "win32_audio_3ds.h"
 #include "win32_audio.h"
+#include "bink_bkr.h"
 #include <stdio.h>
 #include <stdlib.h>
 #ifdef __3DS__
@@ -229,13 +230,124 @@ out:
 }
 
 #ifdef __3DS__
+static int boot_splash_wanted(void) {
+    const char *env = getenv("N3DS_BOOT_SPLASH");
+    if (env && *env && strcmp(env, "0")) return 1;
+    return access("sdmc:/Skyrim/tesv_boot_splash.flag", F_OK) == 0;
+}
+
+/* Optional diagnostic-only boot splash. It is honestly a splash: it runs
+ * before the engine, uses the BKR1 transcode and keyboard/START can skip it.
+ * It is never enabled on a shipping card and does not pretend to be the
+ * engine's intro. */
+static void boot_splash(void) {
+    BinkBkr b;
+    const char *path = "sdmc:/Skyrim/Data/Video/BGS_Logo.bkr";
+    unsigned limit, i;
+    u64 start;
+    u16 width = 0, height = 0;
+    int rc;
+
+    rc = bink_bkr_open(&b, path);
+    if (rc) {
+        fprintf(stderr, "[boot-splash] cannot open %s (rc=%d)\n", path, rc);
+        return;
+    }
+    limit = b.frame_count;
+    {
+        const char *e = getenv("N3DS_BOOT_SPLASH_FRAMES");
+        if (e && *e) {
+            unsigned long n = strtoul(e, NULL, 10);
+            if (n && n < limit) limit = (unsigned)n;
+        }
+    }
+    fprintf(stderr, "[boot-splash] %s: %ux%u, %u frames, %u/%u fps, showing %u\n",
+            path, (unsigned)b.width, (unsigned)b.height,
+            (unsigned)b.frame_count, (unsigned)b.fps_num, (unsigned)b.fps_den,
+            limit);
+    /* consoleInit() disables double buffering and keeps its own front-buffer
+     * pointer. Re-enable it so gfxGetFramebuffer() is the back buffer and
+     * gfxSwapBuffers() actually presents the splash. */
+    gfxSet3D(false);
+    gfxSetScreenFormat(GFX_TOP, GSP_BGR8_OES);
+    gfxSetDoubleBuffering(GFX_TOP, true);
+    /* Clear the whole top screen once; the console text underneath is not part
+     * of the splash. */
+    {
+        u8 *fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &width, &height);
+        if (fb) {
+            memset(fb, 0, (size_t)width * height * 3u);
+            gfxFlushBuffers();
+            gfxSwapBuffers();
+        }
+    }
+    start = osGetTime();
+    for (i = 0; i < limit; ++i) {
+        u8 *fb;
+        unsigned y, x;
+        u32 h = 0;
+        if (i && bink_bkr_next(&b)) break;
+        fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &width, &height);
+        if (!fb) break;
+        for (y = 0; y < b.height; ++y) {
+            unsigned sy = y + (240u - b.height) / 2u;
+            const uint16_t *src = b.frame + (size_t)y * b.width;
+            for (x = 0; x < b.width && x < 400u; ++x) {
+                uint16_t v = src[x];
+                uint8_t r = (uint8_t)((v >> 11) & 31);
+                uint8_t g = (uint8_t)((v >> 5) & 63);
+                uint8_t bl = (uint8_t)(v & 31);
+                size_t idx;
+                r = (uint8_t)((r << 3) | (r >> 2));
+                g = (uint8_t)((g << 2) | (g >> 4));
+                bl = (uint8_t)((bl << 3) | (bl >> 2));
+                idx = (width == 240u)
+                    ? ((size_t)x * 240u + (239u - sy)) * 3u
+                    : ((size_t)sy * width + x) * 3u;
+                fb[idx + 0] = bl;
+                fb[idx + 1] = g;
+                fb[idx + 2] = r;
+            }
+        }
+        {
+            const uint8_t *bytes = (const uint8_t *)b.frame;
+            size_t n = (size_t)b.width * b.height * 2u;
+            h = 2166136261u;
+            while (n--) { h ^= *bytes++; h *= 16777619u; }
+        }
+        gfxFlushBuffers();
+        gfxSwapBuffers();
+        fprintf(stderr, "[boot-splash] frame=%u pts_ms=%llu fnv=%08x\n",
+                i, (unsigned long long)((u64)i * 1001u * 1000u / 24000u),
+                (unsigned)h);
+        {
+            u64 due = start + (u64)i * 1001u / 24u;
+            while (osGetTime() < due) {
+                hidScanInput();
+                if (hidKeysDown() & (KEY_START | KEY_A | KEY_B)) {
+                    i = limit;
+                    break;
+                }
+                svcSleepThread(1000000LL);
+            }
+            if (i == limit) break;
+        }
+        gspWaitForVBlank();
+    }
+    fprintf(stderr, "[boot-splash] done after %u frame(s)\n", i);
+    bink_bkr_close(&b);
+    consoleInit(GFX_TOP, NULL);
+}
+
 int main(void) {
     gfxInitDefault();
-    D9Citro *gpu=d9_citro_open();
     consoleInit(GFX_TOP, NULL); osSetSpeedupEnable(true);
     /* Keep the complete stderr trace on SD so emulator runs can be read
      * from the host after the console scrolls or the engine exits. */
     (void)freopen("sdmc:/Skyrim_N3DS_stderr.log", "w", stderr);
+    if (boot_splash_wanted()) boot_splash();
+    D9Citro *gpu=d9_citro_open();
+    consoleInit(GFX_TOP, NULL);
     printf("Skyrim N3DS - TESV startup slice\nNot a playable build.\n\n");
     printf("D3D9 backend: %s\n",gpu?"PICA200":"null fallback (PICA init failed)");
     printf("Hold X at start: memory probe (measurement only)\n\n");
