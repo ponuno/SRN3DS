@@ -10,6 +10,7 @@
 #include "win32_input.h"
 #include "win32_steam.h"
 #include "win32_registry.h"
+#include "win32_bink.h"
 #include "guest_heap.h"
 #include "guest_process.h"
 #include "n3ds_lift_runtime.h"
@@ -253,6 +254,7 @@ int win32_init(GuestMemory *m,uint32_t bytes,const char *game_root) {
         root[--root_len]=0;
     }
     strcpy(cwd,root);last_error=0;start_tick=tick();
+    win32_bink_init(m,&heap);
     memset(tls_used,0,sizeof tls_used);memset(tls_values,0,sizeof tls_values);
     if(win32_user_init(m)){mem=NULL;return -1;}
     if(win32_thread_init(m)){win32_user_shutdown();mem=NULL;return -1;}
@@ -280,6 +282,7 @@ int win32_init(GuestMemory *m,uint32_t bytes,const char *game_root) {
 }
 void win32_shutdown(void) {
     if(!mem)return;
+    win32_bink_shutdown();
     win32_registry_shutdown();
     win32_steam_shutdown();
     win32_input_shutdown();
@@ -2827,51 +2830,19 @@ static void s_RtlUnwind(CPU *c){
 }
 
 /* ---- Bink video / sound middleware -----------------------------------------
- * binkw32.dll is mapped at 0x09000000 and its exports are real x86 bodies, but
- * it is not lifted or predecoded: a call into 0x0900d630 (_BinkSetSoundSystem)
- * was the first post-thread blocker.  Bink video has no 3DS implementation, so
- * the open/sound entry points return a documented NULL instead of executing
- * unlifted code; frame/close operations on a handle that BinkOpen never
- * produced are explicit named refusals.  This is middleware skipping, not a
- * faked render: nothing is decoded, copied or presented. */
-static int bink_logged;
-static void bink_skip(const char *what){
-    if(bink_logged)return;
-    bink_logged=1;
-    fprintf(stderr,"[bink] %s: Bink video/sound is not implemented; returning NULL "
-                   "(middleware skipped, no frame decoded)\n",what);
-}
-static void s_BinkOpen(CPU *c){
-    bink_skip("_BinkOpen@8");
-    RET(0,2);
-}
-static void s_BinkOpenDirectSound(CPU *c){
-    bink_skip("_BinkOpenDirectSound@4");
-    RET(0,1);
-}
-static void s_BinkSetSoundSystem(CPU *c){
-    bink_skip("_BinkSetSoundSystem@8");
-    RET(0,2); /* no previous sound system */
-}
-static void s_BinkClose(CPU *c){
-    if(A(0))rt_unimpl(c,A(0),"_BinkClose@4: Bink video is not implemented (no Bink handle exists)");
-    RET(0,1);
-}
-static void s_BinkDoFrame(CPU *c){
-    rt_unimpl(c,A(0),"_BinkDoFrame@4: Bink video is not implemented (no Bink handle exists)");
-}
-static void s_BinkNextFrame(CPU *c){
-    rt_unimpl(c,A(0),"_BinkNextFrame@4: Bink video is not implemented (no Bink handle exists)");
-}
-static void s_BinkWait(CPU *c){
-    rt_unimpl(c,A(0),"_BinkWait@4: Bink video is not implemented (no Bink handle exists)");
-}
-static void s_BinkPause(CPU *c){
-    rt_unimpl(c,A(0),"_BinkPause@8: Bink video is not implemented (no Bink handle exists)");
-}
-static void s_BinkCopyToBufferRect(CPU *c){
-    rt_unimpl(c,A(0),"_BinkCopyToBufferRect@44: Bink video is not implemented (no Bink handle exists)");
-}
+ * TESV.exe imports exactly nine binkw32.dll entries.  The retail .bik is never
+ * decoded in the guest: BinkOpen maps Data\Video\NAME.bik to the offline BKR1
+ * transcode (Data\Video\NAME.bkr) and the shim returns real frames through
+ * BinkDoFrame/BinkCopyToBufferRect.  See docs/BINK.md. */
+static void s_BinkOpen(CPU *c){ win32_bink_open(c); }
+static void s_BinkOpenDirectSound(CPU *c){ win32_bink_open_direct_sound(c); }
+static void s_BinkSetSoundSystem(CPU *c){ win32_bink_set_sound_system(c); }
+static void s_BinkClose(CPU *c){ win32_bink_close(c); }
+static void s_BinkDoFrame(CPU *c){ win32_bink_do_frame(c); }
+static void s_BinkNextFrame(CPU *c){ win32_bink_next_frame(c); }
+static void s_BinkWait(CPU *c){ win32_bink_wait(c); }
+static void s_BinkPause(CPU *c){ win32_bink_pause(c); }
+static void s_BinkCopyToBufferRect(CPU *c){ win32_bink_copy_to_buffer_rect(c); }
 
 #define BINK(X) \
  X("binkw32.dll","_BinkOpen@8",BinkOpen) X("binkw32.dll","_BinkOpenDirectSound@4",BinkOpenDirectSound) \

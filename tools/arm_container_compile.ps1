@@ -34,6 +34,8 @@ $files = @(
     "source/n3ds_pilot.c",
     "source/rt_prof.c",
     "source/win32_shims.c",
+    "source/win32_bink.c",
+    "source/bink_bkr.c",
     "source/win32_sync.c",
     "source/win32_user.c",
     "source/win32_steam.c",
