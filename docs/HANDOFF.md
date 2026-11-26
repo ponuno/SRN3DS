@@ -62,11 +62,40 @@ links from it.
   loop (most of the rest is the one-time vcvars import).
 - Do not run the full suite per iteration. Use `-Only a,b,c` (optionally
   `-SkipPython`); run the full suite once before the final commit of a layer.
+- **Parallel suite (measured 2026-11-26, 126 C tests because pilot/closure
+  fixtures were absent, Python venv passed explicitly):**
+  `tools\run_host_tests_parallel.ps1 -Jobs 4` runs the fixed-path serial shard
+  first, then shards the remaining C targets and runs the Python block once
+  alongside them. `tesv_slice`/`tesv_slice_cube_probe` stay serial (fixed
+  `E:\skyr\TESV.exe` and `%APPDATA%` INI seeds); the serial phase does not
+  overlap anything.
+  - `-Jobs 1`: **109.6 s** total (C 109.5 s, Python 38.5 s overlapped);
+    wall **117.2 s**.
+  - `-Jobs 4`: serial 6.6 s, shards 40.3-43.0 s, Python 43.2 s overlapped,
+    total **50.5 s**; wall **56.3 s**.
+  - End-to-end **2.2x**; C-only **109.5 s -> 49.6 s** (~2.2x).
+  - `run_host_tests.ps1 -ListTests` prints `TEST <name>` lines without building;
+    the parallel script also caches per-test seconds in
+    `E:\host_objcache\host_test_times.json` for the next balance.
+  - `-SkipPython` still wins for a single layer; it now also drops the
+    conditional `ir_container_growth_test.py` (that test previously ran even
+    with the switch and wrote the fixed `build_ir_container`).
+- **Landing an agent branch:** `tools\land_agent.ps1 -Branch <b> -Worktree <wt>`
+  cherry-picks commits in order. A conflict confined to `docs/PORT_LOG.md` is
+  auto-resolved by `tools/resolve_port_log.py` (agent rows appended after the
+  last numbered row, renumbered, all existing lines/EOL kept); any other
+  conflicted file aborts the pick and prints the paths. It pushes only with
+  `-Push` (`-NoPush` forces it off). Add `-Tests a,b` or `-Full` to gate the
+  landing on the host suite.
 - ARM: `-NoClean -Jobs 8` is safe (shader/bin2s dependencies are explicit in
   the Makefile). Measured full `-Mode com -Jobs 8` build: **12 s** (was ~2 min).
   Full clean only when flags or generated inputs change.
 - The cache is content-addressed and safe to share between worktrees. Delete
   `E:\host_objcache` to force a clean rebuild.
+- A fresh worktree does not get the gitignored `staged/` headers; copy them
+  from the main tree or every lift/COM target fails on `rt_table.h`. If the
+  worktree has no `.venv`, pass `-Python <main-tree>\.venv\Scripts\python.exe`
+  to the parallel/landing scripts.
 - Triage a census log with **`python tools/census_report.py <log>`** instead of
   grepping megabytes of trace: it prints the first fault with context, per-method
   call/result counts, common diagnostics, depth binds, the last trace lines and

@@ -11,6 +11,9 @@
   Restrict to one or more test names (comma separated).
 .PARAMETER Sanitize
   Add -fsanitize=address,undefined where supported.
+.PARAMETER ListTests
+  Print one "TEST <name>" line per discovered test and exit without building
+  or running anything.  Used by tools/run_host_tests_parallel.ps1.
 #>
 param(
     [string[]]$Only = @(),
@@ -24,6 +27,8 @@ param(
     [string]$TesvExe = "E:\skyr\TESV.exe",
     [switch]$AllowDiagnosticFault,
     [switch]$SkipPython,
+    [switch]$ListTests,
+    [switch]$PythonOnly,
     [int]$TestTimeoutSec = 300
 )
 
@@ -110,6 +115,13 @@ function Write-Log([string]$text) {
     $line = "[{0}] {1}" -f (Get-Date -Format "HH:mm:ss"), $text
     Write-Host $line
     Add-Content -Path $log -Value $line
+}
+
+# Machine-readable per-test wall time for tools/run_host_tests_parallel.ps1's
+# shard balancer.  It is informational only and does not affect PASS/FAIL/DIAG.
+function Write-TestTime([string]$name, [datetime]$start) {
+    $sec = ((Get-Date) - $start).TotalSeconds
+    Write-Log ("TIME {0} {1}" -f $name, $sec.ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture))
 }
 
 function Invoke-TestProcess([string]$file, [string[]]$argv, [string]$workDir, [int]$timeoutSec) {
@@ -563,11 +575,20 @@ if ($Only.Count -gt 0) {
     $tests = $filtered
 }
 
+if ($ListTests) {
+    foreach ($name in $tests.Keys) { Write-Output "TEST $name" }
+    exit 0
+}
+
 $failed = @()
 $passed = @()
 $diagnosed = @()
+# -PythonOnly skips every C target and still runs the Python block below with
+# the exact same environment (vcvars, Python resolution, container probe).
+if ($PythonOnly) { $tests = [ordered]@{} }
 foreach ($name in $tests.Keys) {
     $spec = $tests[$name]
+    $testStart = Get-Date
     $runDir = Join-Path $outDir "run_${name}_$PID"
     $exe = Join-Path $runDir "$name.exe"
     Remove-Item -Recurse -Force $runDir -ErrorAction SilentlyContinue
@@ -597,6 +618,7 @@ foreach ($name in $tests.Keys) {
     $buildOut | Out-File -FilePath $compileLog -Encoding utf8
     if ($buildCode -ne 0 -or -not (Test-Path $exe)) {
         Write-Log "COMPILE FAIL: $name (see $compileLog)"
+        Write-TestTime $name $testStart
         $failed += $name
         continue
     }
@@ -614,6 +636,7 @@ foreach ($name in $tests.Keys) {
     $runOut | ForEach-Object { Write-Log "  $($_)" }
     if ($run.TimedOut) {
         Write-Log "HOST FAIL: $name timed out after ${TestTimeoutSec}s"
+        Write-TestTime $name $testStart
         $failed += $name
         continue
     }
@@ -633,6 +656,7 @@ foreach ($name in $tests.Keys) {
             Write-Log "HOST FAIL: tesv_slice ended without a diagnosable guest fault (exit $rc)"
             $failed += $name
         }
+        Write-TestTime $name $testStart
         continue
     }
     if ($rc -eq 0) {
@@ -642,6 +666,7 @@ foreach ($name in $tests.Keys) {
         Write-Log "HOST FAIL: $name (exit $rc)"
         $failed += $name
     }
+    Write-TestTime $name $testStart
 }
 
 Write-Log "PYTHON tests"
