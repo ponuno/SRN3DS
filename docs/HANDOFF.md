@@ -62,31 +62,50 @@ links from it.
   loop (most of the rest is the one-time vcvars import).
 - Do not run the full suite per iteration. Use `-Only a,b,c` (optionally
   `-SkipPython`); run the full suite once before the final commit of a layer.
-- **Parallel suite (measured 2026-11-26, 126 C tests because pilot/closure
-  fixtures were absent, Python venv passed explicitly):**
+- **Parallel suite (measured 2026-11-27 on main `12b2b9e`; 130 `Add-Test`
+  registrations -> 133 C targets because the menu_closure/ir_equiv/pilot
+  fixtures are absent here, plus 10 Python tests; Python venv passed
+  explicitly):**
   `tools\run_host_tests_parallel.ps1 -Jobs 4` runs the fixed-path serial shard
   first, then shards the remaining C targets and runs the Python block once
   alongside them. `tesv_slice`/`tesv_slice_cube_probe` stay serial (fixed
   `E:\skyr\TESV.exe` and `%APPDATA%` INI seeds); the serial phase does not
   overlap anything.
-  - `-Jobs 1`: **109.6 s** total (C 109.5 s, Python 38.5 s overlapped);
-    wall **117.2 s**.
-  - `-Jobs 4`: serial 6.6 s, shards 40.3-43.0 s, Python 43.2 s overlapped,
-    total **50.5 s**; wall **56.3 s**.
-  - End-to-end **2.2x**; C-only **109.5 s -> 49.6 s** (~2.2x).
+  - Sequential `run_host_tests.ps1` (Python after C): 142 passed, 1 diagnostic,
+    0 failed; wall **97.3 s**.
+  - `-Jobs 1`: 142 passed, 1 diagnostic, 0 failed; one C shard **85.0 s**,
+    Python 24.7 s overlapped; wall **89.2 s**.
+  - `-Jobs 4`: same totals; serial 4.7 s, shards 36.9-39.3 s, Python 37.7 s
+    overlapped, total **44.3 s**; wall **48.0 s**.
+  - C-only **85.0 s -> 44.0 s** (~1.9x); end-to-end ~1.9-2.0x. On a quieter
+    machine the same tip pair was **72.0 s -> 34.6 s** (2.1x): other worktree
+    builds change the wall time, the pass/diagnostic counts never do. After the
+    final rebase onto `dddd3f7`, `-Jobs 4` was **37.5 s** (41.4 s wall), same
+    142+1/0.
   - `run_host_tests.ps1 -ListTests` prints `TEST <name>` lines without building;
     the parallel script also caches per-test seconds in
     `E:\host_objcache\host_test_times.json` for the next balance.
   - `-SkipPython` still wins for a single layer; it now also drops the
     conditional `ir_container_growth_test.py` (that test previously ran even
     with the switch and wrote the fixed `build_ir_container`).
+  - Child logs are read with `FileShare.ReadWrite` plus a retry: `Start-Process
+    -RedirectStandardOutput` keeps its handle open a moment after `HasExited`,
+    and reading too early aborted a 4-shard run with "file in use". Children
+    also receive `-AllowDiagnosticFault`, so the accepted `tesv_slice`
+    diagnostic no longer makes each shard print "Failing because..." / exit 2.
 - **Landing an agent branch:** `tools\land_agent.ps1 -Branch <b> -Worktree <wt>`
   cherry-picks commits in order. A conflict confined to `docs/PORT_LOG.md` is
   auto-resolved by `tools/resolve_port_log.py` (agent rows appended after the
-  last numbered row, renumbered, all existing lines/EOL kept); any other
-  conflicted file aborts the pick and prints the paths. It pushes only with
+  last numbered row, renumbered, all existing lines/EOL kept; it prints
+  `kept N existing lines, appended M row(s) as K`); any other conflicted file
+  aborts the pick, prints the paths and restores main. It pushes only with
   `-Push` (`-NoPush` forces it off). Add `-Tests a,b` or `-Full` to gate the
-  landing on the host suite.
+  landing on the host suite. Verified in a throwaway clone: an agent row 242
+  landed as 243 beside main's concurrent 242, targeted `host` PASSed, the rerun
+  skipped on the `cherry picked from` trailer, a `README.md` conflict aborted
+  with main untouched, and `-DryRun` picked nothing. The resolver needs a
+  native Windows Python; the script now skips the devkitPro/MSYS2 `python` on
+  PATH (it cannot open `E:\` paths) and uses `py -3` or `-Python`.
 - ARM: `-NoClean -Jobs 8` is safe (shader/bin2s dependencies are explicit in
   the Makefile). Measured full `-Mode com -Jobs 8` build: **12 s** (was ~2 min).
   Full clean only when flags or generated inputs change.
