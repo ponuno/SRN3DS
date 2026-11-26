@@ -228,9 +228,27 @@ foreach ($sha in $todo) {
 if ($DryRun) { Log "-DryRun: no cherry-pick performed"; exit 0 }
 
 # ---------------------------------------------------------------- picks
+# The resolver needs a native Windows Python.  `python` on PATH can be the
+# devkitPro/MSYS2 build, which cannot open "E:\..." paths, so probe candidates
+# and keep the first one that reports a real Windows sys.executable.
+function Get-NativePython([string]$exe, [string[]]$prefix = @()) {
+    if (-not (Get-Command $exe -ErrorAction SilentlyContinue)) { return $null }
+    $out = & $exe @prefix -c "import sys; print(sys.executable)" 2>$null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $p = ("" + (@($out) | Select-Object -Last 1)).Trim()
+    if ($p -match 'msys|devkitPro') { return $null }
+    if ($p -notmatch '^[A-Za-z]:[\\/]') { return $null }
+    return $p
+}
 $pythonExe = if ($Python) { $Python } else {
     $venv = Join-Path $script:mainRoot ".venv\Scripts\python.exe"
-    if (Test-Path $venv) { $venv } else { "python" }
+    if (Test-Path $venv) {
+        $venv
+    } else {
+        $found = Get-NativePython "python"
+        if (-not $found) { $found = Get-NativePython "py" @("-3") }
+        if ($found) { $found } else { "python" }
+    }
 }
 $tmpRoot = if (Test-Path "E:\") { "E:\host_land_tmp" } else { Join-Path ([System.IO.Path]::GetTempPath()) "host_land" }
 $tmp = Join-Path $tmpRoot ("land_$PID")

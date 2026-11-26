@@ -119,6 +119,9 @@ function Invoke-Child([string]$label, [string[]]$tests, [string]$childOut, [swit
     }
     $parts += @("-OutDir", $childOut, "-TestTimeoutSec", "$TestTimeoutSec")
     if ($Sanitize) { $parts += "-Sanitize" }
+    # The child must agree with the parent about the known tesv_slice diagnostic,
+    # otherwise it prints "Failing because..." and exits 2 on a run we accept.
+    if ($AllowDiagnosticFault) { $parts += "-AllowDiagnosticFault" }
     $argText = ($parts | ForEach-Object { Quote-Arg $_ }) -join ' '
     $proc = Start-Process -FilePath $psExe -ArgumentList $argText -PassThru `
         -RedirectStandardOutput $stdout -RedirectStandardError $stderr -WindowStyle Hidden
@@ -129,12 +132,31 @@ function Invoke-Child([string]$label, [string[]]$tests, [string]$childOut, [swit
     }
 }
 
+function Read-SharedText([string]$path) {
+    # Start-Process -RedirectStandardOutput keeps the file handle open until its
+    # asynchronous copy finishes; HasExited can be true just before that.  Open
+    # with ReadWrite sharing and retry instead of failing the whole run.
+    for ($i = 0; $i -lt 50; ++$i) {
+        try {
+            $fs = [System.IO.File]::Open($path, [System.IO.FileMode]::Open,
+                [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+            try {
+                $sr = New-Object System.IO.StreamReader($fs)
+                return $sr.ReadToEnd()
+            } finally { $fs.Dispose() }
+        } catch [System.IO.IOException] {
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    return [System.IO.File]::ReadAllText($path)
+}
+
 function Complete-Child($child) {
     $child.Seconds = [Math]::Round($child.Seconds, 1)
     $child.ExitCode = $child.Proc.ExitCode
     $child.Text = ""
     if (Test-Path $child.StdOut) {
-        $child.Text = [System.IO.File]::ReadAllText($child.StdOut)
+        $child.Text = Read-SharedText $child.StdOut
     }
     return $child
 }
