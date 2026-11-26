@@ -775,5 +775,9 @@ const char *d9_last_draw_diagnostic(const D9Device *d);
 void d9_matrix_identity(D9Matrix *m);
 void d9_matrix_multiply(D9Matrix *out,const D9Matrix *a,const D9Matrix *b);
 void d9_pica_transform(D9Matrix *out,const D9Matrix *world,const D9Matrix *view,const D9Matrix *projection);
+/* Row-vector orthographic projection for a width x height stage in D3D pixel
+ * space (y down).  d9_pica_transform() then maps it onto the rotated PICA clip
+ * space.  Translation lives in row 3, matching the p * M convention. */
+void d9_stage_projection(D9Matrix *out,float width,float height);
 /* Convert linear little-endian D3D BGRA into PICA RGBA8 tile order. */
 int d9_swizzle_rgba8(void *dst,size_t dst_bytes,const void *src,size_t pitch,unsigned w,unsigned h,unsigned format);

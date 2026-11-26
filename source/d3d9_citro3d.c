@@ -466,6 +466,11 @@ static int draw_menu_ex(void *ctx,const D9ColorVertex *vertices,size_t count,
     static int menu_clip_logged;
     if(!menu_clip_logged){
         menu_clip_logged=1;
+        fprintf(stderr,"MENU_CLIP target=%s\n",
+                c->active_target?"offscreen":"screen");
+        for(unsigned r=0;r<4;++r)
+            fprintf(stderr,"MENU_CLIP row%u %.6f %.6f %.6f %.6f\n",r,
+                    clip->m[r][0],clip->m[r][1],clip->m[r][2],clip->m[r][3]);
         fprintf(stderr,"MENU_CLIP m00=%.6f m03=%.6f m11=%.6f m13=%.6f "
                         "m22=%.6f m33=%.6f\n",
                 clip->m[0][0],clip->m[0][3],clip->m[1][1],clip->m[1][3],
@@ -712,6 +717,11 @@ static int depth_clear(void *ctx,unsigned flags,uint32_t depth_stencil){
 static int target_viewport(void *ctx,unsigned w,unsigned h){
     D9Citro *c=ctx;
     if(!c||!c->scene||!w||!h||w>4096||h>4096)return -1;
+    /* The implicit screen framebuffer is stored rotated (240x400) while D3D
+     * exposes a 400x240 surface.  C3D_FrameDrawOn already leaves that size,
+     * but program it explicitly so the screen viewport never depends on
+     * citro3d internals.  Explicit/retained targets are not rotated. */
+    if(!c->active_target){unsigned tw=w;w=h;h=tw;}
     C3D_SetViewport(0,0,w,h);
     return 0;
 }

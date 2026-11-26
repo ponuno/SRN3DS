@@ -224,6 +224,19 @@ void d9_pica_transform(D9Matrix *out,const D9Matrix *w,const D9Matrix *v,const D
     /* D3D row-vector -> GPU column-vector, rotated top LCD, clip z [0,w] -> [-w,0]. */
     for(unsigned i=0;i<4;++i){out->m[0][i]=b.m[i][1];out->m[1][i]=-b.m[i][0];out->m[2][i]=b.m[i][2]-b.m[i][3];out->m[3][i]=b.m[i][3];}
 }
+void d9_stage_projection(D9Matrix *out,float width,float height){
+    if(!out||!(width>0.0f)||!(height>0.0f))return;
+    d9_matrix_identity(out);
+    out->m[0][0]=2.0f/width;
+    out->m[1][1]=-2.0f/height;
+    out->m[2][2]=1.0f;
+    /* p * M: translation belongs to row 3.  Writing it into column 3 (the
+     * column-vector form) silently drops it: d9_pica_transform reads
+     * b.m[3][*], the clip offset stays zero and every vertex lands outside
+     * NDC.  That was the StartMenu batch's invisible-frame bug. */
+    out->m[3][0]=-1.0f;
+    out->m[3][1]=1.0f;
+}
 static void set_diagnosis(D9Device *d,const char *why){if(!d)return;if(!why)why="";snprintf(d->diagnosis,sizeof d->diagnosis,"%s",why);}
 static int table_full(D9Device *d,const char *name,unsigned count){
     if(d)snprintf(d->diagnosis,sizeof d->diagnosis,
@@ -1654,7 +1667,13 @@ int d9_create_render_texture(D9Device *d,unsigned w,unsigned h,unsigned format,
  * targets map the full logical surface through a native 512x512 viewpoint, so
  * NDC still covers the whole image instead of clipping at native_w/h. */
 static int apply_target_viewport(D9Device *d,Target *t){
-    if(!t)return D9_OK;
+    if(!t){
+        /* The implicit screen has no Target object, but the LCD framebuffer
+         * still needs a viewport.  The backend maps the logical back-buffer
+         * size onto its rotated screen storage. */
+        if(!d->back_valid)return D9_OK;
+        return d->ops.target_viewport&&d->ops.target_viewport(d->ctx,d->back_w,d->back_h)?D9_BACKEND:D9_OK;
+    }
     if(t->id==d->back_target)
         return d->ops.target_viewport&&d->ops.target_viewport(d->ctx,d->back_w,d->back_h)?D9_BACKEND:D9_OK;
     if(t->native_w!=t->w||t->native_h!=t->h){

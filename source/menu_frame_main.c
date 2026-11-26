@@ -42,12 +42,15 @@ static void counted_tex_bind(int unit, C3D_Tex *texture);
 static void counted_draw_elements(GPU_Primitive_t primitive, int count,
                                   int type, const void *indices);
 static void counted_set_viewport(int x, int y, int w, int h);
+static int counted_frame_draw_on(C3D_RenderTarget *target);
 
 #define d9_pica_citro3d_apply_tev_ex counted_apply_tev_ex
 #define C3D_TexBind counted_tex_bind
 #define C3D_DrawElements counted_draw_elements
 #define C3D_SetViewport counted_set_viewport
+#define C3D_FrameDrawOn counted_frame_draw_on
 #include "d3d9_citro3d.c"
+#undef C3D_FrameDrawOn
 #undef C3D_SetViewport
 #undef C3D_DrawElements
 #undef C3D_TexBind
@@ -134,11 +137,22 @@ static void counted_tex_bind(int unit, C3D_Tex *texture) {
 }
 
 static unsigned g_viewport_w, g_viewport_h;
+static unsigned g_framebuf_w, g_framebuf_h;
+static unsigned g_frame_draw_on_calls;
 
 static void counted_set_viewport(int x, int y, int w, int h) {
     g_viewport_w = (unsigned)w;
     g_viewport_h = (unsigned)h;
     C3D_SetViewport(x, y, w, h);
+}
+
+static int counted_frame_draw_on(C3D_RenderTarget *target) {
+    ++g_frame_draw_on_calls;
+    if (target) {
+        g_framebuf_w = target->frameBuf.width;
+        g_framebuf_h = target->frameBuf.height;
+    }
+    return C3D_FrameDrawOn(target);
 }
 
 static void counted_draw_elements(GPU_Primitive_t primitive, int count,
@@ -565,19 +579,53 @@ static int set_menu_transforms(D9Device *device) {
      * rect: 25600x14400 twips).  The earlier 400x240 projection left almost
      * every shape outside the NDC cube; the PICA viewport now scales the whole
      * stage down to the 400x240 LCD. */
-    const float stage_w = 1280.0f, stage_h = 720.0f;
     D9Matrix world, view, projection;
     d9_matrix_identity(&world);
     d9_matrix_identity(&view);
-    d9_matrix_identity(&projection);
-    projection.m[0][0] = 2.0f / stage_w;
-    projection.m[0][3] = -1.0f;
-    projection.m[1][1] = -2.0f / stage_h;
-    projection.m[1][3] = 1.0f;
-    projection.m[2][2] = 1.0f;
+    d9_stage_projection(&projection, 1280.0f, 720.0f);
     return d9_set_transform(device, D9_WORLD, &world) ||
            d9_set_transform(device, D9_VIEW, &view) ||
            d9_set_transform(device, D9_PROJECTION, &projection);
+}
+
+/* CPU mirror of the vertex shader's clip transform, so the log states whether
+ * the batch can reach the rasteriser at all.  The screen path uses the clip
+ * matrix unchanged (orient_clip() only applies to offscreen targets). */
+static void log_clip_bounds(uint32_t vertex_count) {
+    D9Matrix world, view, projection, clip;
+    d9_matrix_identity(&world);
+    d9_matrix_identity(&view);
+    d9_stage_projection(&projection, 1280.0f, 720.0f);
+    d9_pica_transform(&clip, &world, &view, &projection);
+    float min_x = 0, max_x = 0, min_y = 0, max_y = 0, min_w = 0, max_w = 0;
+    uint32_t inside = 0, first = 1;
+    for (uint32_t i = 0; i < vertex_count; ++i) {
+        float p[4] = {(float)g_batch_vertices[i].x, (float)g_batch_vertices[i].y,
+                      0.0f, 1.0f};
+        float cx = 0, cy = 0, cw = 0;
+        for (unsigned j = 0; j < 4; ++j) {
+            cx += clip.m[0][j] * p[j];
+            cy += clip.m[1][j] * p[j];
+            cw += clip.m[3][j] * p[j];
+        }
+        if (cw <= 0.0f) continue;
+        float nx = cx / cw, ny = cy / cw;
+        if (first) {
+            first = 0;
+            min_x = max_x = nx; min_y = max_y = ny;
+            min_w = max_w = cw;
+        }
+        if (nx < min_x) min_x = nx;
+        if (nx > max_x) max_x = nx;
+        if (ny < min_y) min_y = ny;
+        if (ny > max_y) max_y = ny;
+        if (cw < min_w) min_w = cw;
+        if (cw > max_w) max_w = cw;
+        if (nx >= -1.0f && nx <= 1.0f && ny >= -1.0f && ny <= 1.0f) ++inside;
+    }
+    fprintf(stderr, "MENU_CLIP_BOUNDS ndc_x=%.4f..%.4f ndc_y=%.4f..%.4f "
+                    "w=%.3f..%.3f inside=%u/%u\n",
+            min_x, max_x, min_y, max_y, min_w, max_w, inside, vertex_count);
 }
 
 static int set_menu_2d_state(D9Device *device) {
@@ -652,15 +700,21 @@ int main(void) {
                     (unsigned long)g_batch_vertices[i].u,
                     (unsigned long)g_batch_vertices[i].v,
                     (unsigned long)g_batch_vertices[i].color);
+        log_clip_bounds(vertex_count);
     }
     free(swf);
 
-    FILE *red_flag = fopen("sdmc:/menu_debug_red.flag", "r");
+    /* A build-local flag lets this worktree force red without racing another
+     * agent over the shared sdmc:/menu_debug_red.flag. */
+    FILE *red_flag = fopen("sdmc:/menu_debug_frame2_red.flag", "r");
+    if (!red_flag) red_flag = fopen("sdmc:/menu_debug_red.flag", "r");
     if (red_flag) {
         fclose(red_flag);
         for (uint32_t i = 0; i < vertex_count; ++i)
             g_batch_vertices[i].color = 0xffff0000u;
         fprintf(stderr, "MENU_DEBUG_RED: all batch vertex colours forced to opaque red\n");
+    } else {
+        fprintf(stderr, "MENU_DEBUG_RED: off; SWF vertex colours kept\n");
     }
 
     D9Citro *gpu = NULL;
@@ -692,7 +746,7 @@ int main(void) {
                           "DevCaps remain exactly 0x00082000");
                     fprintf(stderr, "DEVCAPS=%08lx\n", (unsigned long)caps);
                 }
-                CHECK(!set_menu_transforms(device), "400x240 orthographic transforms");
+                CHECK(!set_menu_transforms(device), "1280x720 stage orthographic transforms");
                 CHECK(!set_menu_2d_state(device), "2D no-depth alpha-blended state");
                 MenuTextDrawStatus ts = menu_text_draw_init(
                     &text, &demo, &atlas, SCRATCH_ADDR, SCRATCH_BYTES);
@@ -758,11 +812,21 @@ int main(void) {
         CHECK(g_last_program_valid && g_last_program.stages == 1 &&
                   g_last_program.textures == 1 &&
                   (g_last_program.backend_flags & D9TEV_PLAN_MENU_TEXT) &&
-                  g_last_program.stage[0].func_rgb == D9TEV_FUNC_MODULATE &&
+                  g_last_program.stage[0].func_rgb == D9TEV_FUNC_REPLACE &&
+                  g_last_program.stage[0].src_rgb[0] == D9TEV_SRC_PRIMARY &&
                   g_last_program.stage[0].func_a == D9TEV_FUNC_MODULATE &&
-                  g_last_program.stage[0].src_rgb[0] == D9TEV_SRC_TEX0 &&
-                  g_last_program.stage[0].src_rgb[1] == D9TEV_SRC_PRIMARY,
-              "TEV plan is one-stage MODULATE(TEXTURE0,PRIMARY)");
+                  g_last_program.stage[0].src_a[0] == D9TEV_SRC_TEX0 &&
+                  g_last_program.stage[0].src_a[1] == D9TEV_SRC_PRIMARY,
+              "TEV plan is RGB=PRIMARY, alpha=MODULATE(TEX0.a,PRIMARY.a)");
+        fprintf(stderr, "MENU_TEV func_rgb=%u src_rgb=%u,%u,%u func_a=%u src_a=%u,%u,%u\n",
+                (unsigned)g_last_program.stage[0].func_rgb,
+                (unsigned)g_last_program.stage[0].src_rgb[0],
+                (unsigned)g_last_program.stage[0].src_rgb[1],
+                (unsigned)g_last_program.stage[0].src_rgb[2],
+                (unsigned)g_last_program.stage[0].func_a,
+                (unsigned)g_last_program.stage[0].src_a[0],
+                (unsigned)g_last_program.stage[0].src_a[1],
+                (unsigned)g_last_program.stage[0].src_a[2]);
         if (g_env_sources) {
             CHECK(g_env_sources == GPU_TEVSOURCES(GPU_TEXTURE0, GPU_PREVIOUS, GPU_PREVIOUS) &&
                       g_env_rgb == GPU_MODULATE && g_env_alpha == GPU_MODULATE,
@@ -780,7 +844,8 @@ int main(void) {
         fprintf(stderr, "PICA_DRAW apply=%u draw_elements=%u bind=%u indices=%u type=%u "
                         "index_hash=%08lx expected_hash=%08lx vertices=%u cursor_indices=%u "
                         "plan=menu_text stages=1 textures=1 env_rgb=%u env_a=%u "
-                        "texture=%ux%u format=%u viewport=%ux%u\n",
+                        "texture=%ux%u format=%u surface=%ux%u framebuffer=%ux%u "
+                        "framebuffer_views=%u viewport=%ux%u\n",
                 g_apply_calls, g_draw_calls, g_bind_calls, g_draw_index_count,
                 g_draw_index_type, (unsigned long)g_draw_index_hash,
                 (unsigned long)expected_index_hash,
@@ -790,7 +855,8 @@ int main(void) {
                 g_last_bound ? g_last_bound->width : 0u,
                 g_last_bound ? g_last_bound->height : 0u,
                 g_last_bound ? (unsigned)g_last_bound->fmt : 0u,
-                g_viewport_w, g_viewport_h);
+                400u, 240u, g_framebuf_w, g_framebuf_h,
+                g_frame_draw_on_calls, g_viewport_w, g_viewport_h);
     }
     fprintf(stderr, "MENU_SUBMISSION: %s\n", g_errors ? "FAIL" : "PASS");
     fprintf(stderr, "MENU_FRAME_STATUS=%s cpu=%d submitted=%d present=%d checks=%d errors=%d\n",
