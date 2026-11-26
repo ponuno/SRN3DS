@@ -11,9 +11,9 @@ on the named target is marked pending, not claimed.
 
 ## 1. Container facts (measured)
 
-`F:\Skyrim\Data\Video\BGS_Logo.bik`, 1,809,540 bytes, SHA-256 of the file is
-recorded in the local run archive only. `tools/bink_probe.py` parses the header
-without decoding:
+`F:\Skyrim\Data\Video\BGS_Logo.bik`, 1,809,540 bytes, SHA-256
+`C50E733EDC0A86B8ED2B7A3359E7BAD89129ABDBE62D9776B217E1F9CC815ADB`.
+`tools/bink_probe.py` parses the header without decoding:
 
 | Field | Value |
 |---|---|
@@ -90,6 +90,7 @@ Keyframes are absolute every 24 frames (frame 0 included), so seeking restarts
 at most 23 frames earlier. Measured output for BGS_Logo:
 
 * 400x225, 166 frames, 24000/1001, **1,218,693 B (1.16 MiB)**, avg 7.2 KiB/frame
+  (generated file SHA-256 `2F7568C9631C7912B714D195D79EB3798DA37CEC123AF59F0EE42F0A65050E97`)
 * raw RGB565 would be 31.9 MiB; the whole intro fits in one small file
 * decode cost on the host: 166 frames in ~0.042 s (one core, no SIMD)
 * on-device working set: two RGB565 frames (2 x 180,000 B), one compressed
@@ -164,9 +165,31 @@ silently show black or a substitute movie.
   This is the D3D9 demo binary, not the engine menu path; it is not evidence of
   an intro frame.
 * The real engine path is built with `-Mode tesv -TesvGen <generated dir>`.
-  Whether it reaches `0xf500f0` on Azahar depends on the renderer layers listed
-  in `docs/MENU_HARNESS.md`; the Bink shim itself no longer refuses the call.
-  **No device or Azahar intro frame is claimed yet.**
+  A first attempt with `E:\Skyrim_N3DS_build\analysis\growth29\gen01` produced
+  an 84,595,460 B `.3dsx` (`.text` 84,161,336 B). Azahar stopped **before
+  `main`**: exception Break, PC `0x05011C90`, LR `0x0501179C`,
+  SP `0x0FFFFFC0`, `addr2line` -> `svcBreak` in
+  `__system_allocateHeaps` (`libctru/system/allocateHeaps.c:66`). The generated
+  slice was simply too large for the 96 MiB application heap plus linear
+  memory; this is a build-input problem, not a Bink result.
+* The same path rebuilt with the known-small
+  `E:\Skyrim_N3DS_build\live_arm_check2\gen` (26 `tesv_*.c`) gives
+  **`.text` 2,283,876 B, `.3dsx` 2,304,356 B**, SHA-256
+  `5e95e63d38f38b97e76949f2091a8b40fc9ffec593a72cea1c001d57bc8707d0`.
+  Azahar boots past `main`, logs `[mem] PROBE ... 512 MiB`, registers the
+  D3D9 shims, loads the IR container (114,534 functions) and starts reading
+  `Data\Skyrim - Misc.bsa` / `Skyrim - Shaders.bsa`. The Bink shim symbols are
+  present (`arm-none-eabi-nm`: `win32_bink_open`, `bink_bkr_open`,
+  `win32_bink_copy_to_buffer_rect`), but in the observed window the engine had
+  not yet reached `sIntroSequence`; no `[bink]` line and no video frame are
+  claimed. Next run must be watched longer or at the actual video window.
+* A host TESV slice built with the same small gen and `N3DS_IRC_PATH=F:\Skyrim\ir\tesv.irc`
+  runs 3.7M calls and exits cleanly at `0x0069107d` (ExitProcess 0) after the
+  renderer reports a failure; the Bink imports are not reached there either.
+  Both host and Azahar therefore currently stop in renderer/BSA startup, before
+  the intro call site. This is an integration blocker, not a shim refusal.
+
+
 
 ## 6. Known limits / next blockers
 
