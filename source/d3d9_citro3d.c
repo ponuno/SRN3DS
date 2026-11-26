@@ -762,4 +762,8 @@ const D9Backend *d9_citro_backend(void){static const D9Backend ops={tex_create,t
      * PROJECTION and SHADOW_CUBE only; there is no 3D texture mode, so volume
      * sampling is refused by name and the PICA backend also has no
      * texture_create_volume callback. */
+    NULL,
+    /* target_read_cube_face: NativeCubeFace owns only a render-target view of
+     * the cube's colour storage; target_read works on NativeTarget 2D storage,
+     * not on that view.  A cube-face readback is therefore a named refusal. */
     NULL};return &ops;}

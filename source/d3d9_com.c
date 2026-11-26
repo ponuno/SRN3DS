@@ -1069,6 +1069,15 @@ static void color_fill(CPU *c){
                  (long)r[2],(long)r[3]);
     RET(OK,4);
 }
+static int readback_formats_match(const Obj *s,const Obj *d){
+    if(!s||!d)return 0;
+    if(s->format==d->format)return 1;
+    /* Measurement-only HDR fallback: a logical 0x71/0x72 cube RT is stored as
+     * A8R8G8B8.  Readback into an A8R8G8B8 CPU surface returns those exact
+     * storage bytes; no float conversion is invented. */
+    return s->view_cube&&(s->format==0x71u||s->format==0x72u)&&
+           d->format==D9_A8R8G8B8&&g.hdr_ldr_fallback;
+}
 static void get_render_target_data(CPU *c){
     if(!obj(A(0),DEVICE))RET(INVALID,3);
     Obj *s=obj(A(1),SURFACE),*d=obj(A(2),SURFACE);
@@ -1076,12 +1085,16 @@ static void get_render_target_data(CPU *c){
     const char *why=NULL;uint32_t fail=INVALID;
     if(g.phase)why="GetRenderTargetData cannot read back inside BeginScene/EndScene";
     else if(s->is_depth||d->is_depth){why="depth-stencil surfaces cannot be read back";fail=UNAVAILABLE;}
-    else if(s->view_cube||d->view_cube){why="cube-face surfaces are not supported";fail=UNAVAILABLE;}
+    else if(s->view_cube&&(!s->view_parent||s->view_parent->kind!=CUBE||
+                           !(s->view_parent->usage&D9_USAGE_RENDERTARGET)||!s->handle))
+        why="cube-face source is not a render-target face (non-RT or incomplete cube)";
     else if(!s->handle)why="source surface is not a render target";
     else if(d->handle){why="destination must be a CPU offscreen/system surface, not a GPU-only target";fail=UNAVAILABLE;}
     else if(!d->pixels||d->is_view)why="destination needs its own CPU pixel store";
     else if(s->lock_guest||d->lock_guest)why="a locked surface cannot participate in GetRenderTargetData";
-    else if(s->format!=d->format||s->width!=d->width||s->height!=d->height)
+    else if(s->view_cube&&(s->view_face>=D9_CUBE_FACES||s->view_level))
+        why="cube-face readback supports level 0 only";
+    else if(!readback_formats_match(s,d)||s->width!=d->width||s->height!=d->height)
         why="source and destination must share size and format";
     else if(d->pool!=2&&d->pool!=3)why="destination must be D3DPOOL_SYSTEMMEM or D3DPOOL_SCRATCH";
     if(why){d3d_fail("GetRenderTargetData",why,fail);RET(fail,3);}
@@ -1678,8 +1691,9 @@ static int lock_cube_rect(Obj *o,unsigned face,unsigned level,uint32_t locked,
     if(offset>bytes||span>bytes-offset||span>LOCK_STRIDE)return D9_INVALID;
     uint32_t address=lock_addr(o);if(guest_map(g.mem,address,(uint32_t)span))return D9_MEMORY;
     void *pixels=NULL;
-    if(d9_cube_face_level_view(g.device,o->handle,face,level,&pixels,NULL,NULL,NULL,NULL)){
-        guest_unmap(g.mem,address);return D9_INVALID;
+    int vrc=d9_cube_face_level_view(g.device,o->handle,face,level,&pixels,NULL,NULL,NULL,NULL);
+    if(vrc){
+        guest_unmap(g.mem,address);return vrc;
     }
     d9_cube_face_view_locked(g.device,o->handle,1);
     uint8_t *src=(uint8_t *)pixels+offset,*dst=ptr(address,(uint32_t)span);

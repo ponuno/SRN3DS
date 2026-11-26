@@ -314,6 +314,15 @@ typedef struct {
     int (*draw_volume)(void *ctx,const D9ColorVertex *vertices,size_t count,
                        const D9Matrix *clip,const D9VolumeView *volume,
                        const D9DrawState *state);
+    /* Optional cube-face readback.  Appended last so every existing positional
+     * initializer keeps its meaning.  native_target is the value returned by
+     * target_create_cube_face(); dst receives top-first BGRA rows of pitch
+     * bytes.  The face target owns colour storage in the cube, so a backend
+     * that can read a 2D target is not automatically able to read a face view;
+     * NULL means GetRenderTargetData on a cube face is refused by name. */
+    int (*target_read_cube_face)(void *ctx,void *native_target,void *dst,
+                                 size_t dst_pitch,unsigned x,unsigned y,
+                                 unsigned w,unsigned h);
 } D9Backend;
 
 D9Device *d9_create_device(const D9Backend *ops,void *ctx,size_t byte_limit);

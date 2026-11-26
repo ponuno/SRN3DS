@@ -891,7 +891,12 @@ int d9_cube_face_level_view(D9Device *d,D9Handle h,unsigned face,unsigned level,
     CubeTexture *c=cube_texture(d,h);
     if(!c||face>=D9_CUBE_FACES||level>=c->levels||!c->pixels)return D9_INVALID;
     if(c->lost){set_diagnosis(d,"cube texture was lost on Reset; release and recreate it");return D9_INVALID;}
-    if(!c->cpu_only&&!c->native&&!(c->usage&D9_USAGE_RENDERTARGET)){
+    if(c->usage&D9_USAGE_RENDERTARGET){
+        set_diagnosis(d,"render-target cube faces have no CPU copy; use GetRenderTargetData "
+                        "on the face surface instead of LockRect");
+        return D9_UNSUPPORTED;
+    }
+    if(!c->cpu_only&&!c->native){
         int rr=rehydrate_cube(d,c);if(rr)return rr;
     }
     const CubeLevel *l=&c->level[level];
@@ -1674,7 +1679,27 @@ static unsigned writeback_nearest_logical(unsigned native_pos,unsigned native_di
 }
 int d9_render_target_read(D9Device *d,D9Handle h,void *dst,size_t dst_pitch,
                           unsigned x,unsigned y,unsigned w,unsigned height){
-    Target *t=target(d,h);if(!t||!d||!dst||!dst_pitch||d->scene)return D9_INVALID;
+    if(!d||!dst||!dst_pitch||d->scene)return D9_INVALID;
+    Target *t=target(d,h);
+    if(!t){
+        set_diagnosis(d,"readback source target is not resident (incomplete or released render target)");
+        return D9_INVALID;
+    }
+    if(t->is_cube_face){
+        if(!d->ops.target_read_cube_face){
+            set_diagnosis(d,"cube-face readback requires backend target_read_cube_face; "
+                            "this backend has no face readback");
+            return D9_UNSUPPORTED;
+        }
+        if(t->native_w!=t->w||t->native_h!=t->h){
+            set_diagnosis(d,"cube-face readback expects exact native face dimensions");
+            return D9_UNSUPPORTED;
+        }
+        if(!w||!height||x>t->w||y>t->h||w>t->w-x||height>t->h-y||dst_pitch<(size_t)w*4)
+            return D9_INVALID;
+        return d->ops.target_read_cube_face(d->ctx,t->native,dst,dst_pitch,x,y,w,height)?
+               D9_BACKEND:D9_OK;
+    }
     if(t->native_w!=t->w||t->native_h!=t->h){
         if(!d->scaled_readback){
             char why[220];

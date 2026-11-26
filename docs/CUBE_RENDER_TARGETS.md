@@ -664,3 +664,56 @@ pixel shader and a missing `draw_cube` are named. `cube_sampling` and
 DevCaps (`0x00082000`).
 
 No Azahar/hardware cube sample, image comparison or frame is claimed.
+
+## 16. Cube-face readback (2026-11-26)
+
+`IDirect3DDevice9::GetRenderTargetData` (slot 32) now accepts a cube-face
+surface from a `D3DUSAGE_RENDERTARGET` cube:
+
+- A new append-only backend callback,
+  `target_read_cube_face(ctx, native_target, dst, pitch, x, y, w, h)`, reads
+  the face target's colour storage.  It is deliberately separate from
+  `target_read`: a 2D `NativeTarget` and a `NativeCubeFace` render-target view
+  are different native layouts.  The null backend reuses its `NullTarget` read
+  because `NullCubeFace` begins with a `NullTarget`; the PICA backend leaves the
+  callback NULL because `NativeCubeFace` owns only a render-target view of the
+  cube's `C3D_Tex`, which `target_read` cannot address.
+- COM validates before calling core: the source must be a face of an RT cube,
+  have a live face target, be unlocked, and be level 0.  The destination must be
+  an unlocked CPU `D3DPOOL_SYSTEMMEM`/`SCRATCH` surface with its own pixel store
+  and matching dimensions.  Depth sources, GPU destinations, non-RT or
+  incomplete cube faces, level > 0, and size/format mismatches are named
+  refusals.  A missing/released core target is named `"readback source target is
+  not resident"` instead of returning zeros.
+- The measurement-only HDR fallback keeps the cube surface's logical format
+  (`0x71`/`0x72`) but stores A8R8G8B8.  With
+  `TESV_D3D9_HDR_LDR_FALLBACK=1`, readback accepts an A8R8G8B8 CPU destination
+  and returns exactly those storage bytes; no float conversion is invented.
+  Without the fallback the cube cannot be created.  Normal A8/X8 faces require
+  an exactly matching destination format.
+- `IDirect3DCubeTexture9::LockRect` on an RT cube face is a named
+  `D3DERR_NOTAVAILABLE` refusal.  The CPU face store is never populated by
+  rendering, so returning it would substitute zeros.  The diagnostic directs
+  the caller to `GetRenderTargetData` on the face surface.  Non-RT cube
+  LockRect/UnlockRect is unchanged.
+
+`tests/cube_face_readback_smoke.c` creates a 16x16 two-level RT cube, clears
+all six level-0 faces to distinct colours, and reads each face into a 16x16
+SYSTEMMEM surface pixel by pixel.  It then checks the level-0-only rule, wrong
+size/format destinations, a GPU destination, a non-RT face, the RT-cube
+LockRect refusal, a logical `0x71` A8-fallback face (surface desc `0x71`, pixels
+matching the cleared A8 colour), cube/surface refcounts and a PICA-shaped
+backend without `target_read_cube_face` (named refusal with the destination
+bytes untouched).  DevCaps stay `0x00082000`.
+
+- Targeted `cube_face_readback,cube_rt,cube_rt_sampling,rt_readback,
+  render_texture,com`: **16 passed, 0 diagnostic, 0 failed**.
+- Full suite: **138 passed, 0 diagnostic, 0 failed**.
+- ARM `-Mode com`: `.elf` 6,293,460 B SHA256
+  `a5b6ddf50e37213728180fb56a2c97a88561d8e874196dcbf5bc80053a46e568`;
+  `.3dsx` 933,016 B SHA256
+  `62820b1ae73c4a5522361229d77e145ce22a8d7162224b7eaba97553d257da9c`;
+  `.text` 914,340 B.  Build-only evidence; no Azahar/hardware run or frame
+  claimed.
+
+No Azahar/hardware readback or frame is claimed.
