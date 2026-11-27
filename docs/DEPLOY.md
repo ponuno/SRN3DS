@@ -61,6 +61,16 @@ Winners come from the same resolver the runtime uses
 * a path that loses is counted under `resolve.overridden_entries` — it is the
   size a future cooked pack could drop.
 
+### Runtime mount list
+
+`stage` copies `Skyrim.ini` unchanged.  The C runtime now reads its
+`[Archive]` section: `sResourceArchiveList` is mounted first, then
+`sResourceArchiveList2`, in file order, so a cooked tree that names only its
+cooked archives mounts exactly those.  The list is capped at 32 archives and a
+96 MiB summed index; an over-limit list is a named refusal.  A missing or
+corrupt archive is logged and skipped, and an absent/empty list falls back to
+`Skyrim - Interface.bsa` then `Update.bsa`.  See `docs/MENU_BSA_RUNTIME.md`.
+
 ## 3. Texture policy
 
 | source | action |
