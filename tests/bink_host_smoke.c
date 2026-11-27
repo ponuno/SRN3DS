@@ -66,19 +66,23 @@ int main(int argc, char **argv) {
     uint32_t colors[4096];
     unsigned ncolors = 0;
 
-    /* Destination span: the engine tiles the frame into locked 256x256
-     * surface rectangles and passes the surface height (720) as dh. The shim
-     * must validate only dst_y+sh rows; asking for pitch*dh rejected every
-     * tiled copy as unmapped (the TESV BGS_LOGO thread died there). */
-    assert(bink_copy_span(1024, 720, 0, 0, 256, 256, BINK_COPY_ARGB) == 256u * 1024u);
-    assert(bink_copy_span(1024, 720, 0, 464, 256, 256, BINK_COPY_ARGB) == 720u * 1024u);
-    assert(bink_copy_span(5120, 720, 0, 0, 1280, 720, BINK_COPY_BGRA) == 720u * 5120u);
-    assert(bink_copy_span(5120, 720, 3, 0, 1280, 1, BINK_COPY_RGB) == 3849u);
-    assert(bink_copy_span(100, 8, 0, 0, 25, 8, BINK_COPY_565) == 750u);
-    assert(bink_copy_span(1024, 720, 0, 0, 257, 256, BINK_COPY_ARGB) == 0); /* > pitch/4 */
-    assert(bink_copy_span(1024, 720, 0, 465, 256, 256, BINK_COPY_ARGB) == 0); /* > height */
-    assert(bink_copy_span(1024, 720, 0, 0, 256, 256, 7) == 0);                /* bad format */
-    assert(bink_copy_span(1024, 720, 0, 0, 0, 256, BINK_COPY_ARGB) == 0);
+    /* Destination span: the engine tiles 1280x720 into locked 256x256 surface
+     * rectangles and passes the surface height (720) as dh. The shim must
+     * validate only dst_y+sh rows and clip the source rect to the frame;
+     * asking for pitch*dh rejected every tiled copy as unmapped (the TESV
+     * BGS_LOGO thread died there), and rejecting the clipped bottom row lost
+     * 208 frame rows. */
+    assert(bink_copy_span(1280, 720, 1024, 720, 0, 0, 0, 0, 256, 256, BINK_COPY_ARGB) == 256u * 1024u);
+    assert(bink_copy_span(1280, 720, 1024, 720, 0, 0, 0, 512, 256, 256, BINK_COPY_ARGB) == 212992u);
+    assert(bink_copy_span(1280, 720, 1024, 720, 0, 464, 0, 256, 256, 256, BINK_COPY_ARGB) == 720u * 1024u);
+    assert(bink_copy_span(1280, 720, 5120, 720, 0, 0, 0, 0, 1280, 720, BINK_COPY_BGRA) == 720u * 5120u);
+    assert(bink_copy_span(1280, 720, 5120, 720, 3, 0, 0, 0, 1280, 1, BINK_COPY_RGB) == 3849u);
+    assert(bink_copy_span(100, 8, 100, 8, 0, 0, 0, 0, 25, 8, BINK_COPY_565) == 750u);
+    assert(bink_copy_span(1280, 720, 1024, 720, 0, 0, 0, 0, 257, 256, BINK_COPY_ARGB) == 0); /* > pitch/4 */
+    assert(bink_copy_span(1280, 720, 1024, 100, 0, 0, 0, 0, 200, 256, BINK_COPY_ARGB) == 0); /* > height */
+    assert(bink_copy_span(1280, 720, 1024, 720, 0, 0, 1280, 0, 256, 256, BINK_COPY_ARGB) == 0); /* x outside */
+    assert(bink_copy_span(1280, 720, 1024, 720, 0, 0, 0, 0, 256, 256, 7) == 0);               /* bad format */
+    assert(bink_copy_span(1280, 720, 1024, 720, 0, 0, 0, 0, 0, 256, BINK_COPY_ARGB) == 0);
     printf("BINK_HOST span contract OK\n");
 
     rc = bink_decode_open(path, &d);
@@ -170,6 +174,24 @@ int main(int argc, char **argv) {
     assert(rect[(size_t)8 * ((size_t)w * 4u + 64u) + 15u * 4u + 3u] == 0);
     assert(rect[(size_t)(8 + 32) * ((size_t)w * 4u + 64u) + 16u * 4u] == 0);
     assert(rect[(size_t)8 * ((size_t)w * 4u + 64u) + (size_t)(16 + 64) * 4u] == 0);
+
+    /* Bottom tile of the engine's 256x256 tiling: it requests sh=256 at
+     * sy=512 but the frame has 208 rows left; Bink clips and the rows past
+     * the frame stay untouched. */
+    {
+        unsigned char *tile = (unsigned char *)malloc(256u * 256u * 4u);
+        assert(tile);
+        memset(tile, 0xee, 256u * 256u * 4u);
+        assert(bink_decode_copy_rect(&d, F0, tile, 1024u, 720u,
+                                     0, 0, 0, 512, 256, 256, BINK_COPY_BGRA) == 0);
+        for (y = 0; y < 208; ++y)
+            assert(memcmp(tile + (size_t)y * 1024u,
+                          f0 + (size_t)(512 + y) * (size_t)w * 4u, 256u * 4u) == 0);
+        assert(tile[(size_t)208 * 1024u] == 0xee);
+        assert(tile[(size_t)208 * 1024u + 1023u] == 0xee);
+        free(tile);
+        printf("BINK_HOST bottom tile clipped to 208 rows\n");
+    }
 
     /* RGBA conversion swaps red and blue, alpha stays opaque. */
     {

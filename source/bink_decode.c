@@ -182,8 +182,10 @@ static int put_pixel(unsigned char *dst, const unsigned char *src, uint32_t fmt)
     }
 }
 
-uint64_t bink_copy_span(uint32_t dst_pitch, uint32_t dst_height,
+uint64_t bink_copy_span(uint32_t frame_w, uint32_t frame_h,
+                        uint32_t dst_pitch, uint32_t dst_height,
                         uint32_t dst_x, uint32_t dst_y,
+                        uint32_t src_x, uint32_t src_y,
                         uint32_t src_w, uint32_t src_h, uint32_t flags) {
     unsigned bpp;
     switch (flags & 7u) {
@@ -193,7 +195,12 @@ uint64_t bink_copy_span(uint32_t dst_pitch, uint32_t dst_height,
     case BINK_COPY_565: bpp = 2; break;
     default: return 0;
     }
-    if (!src_w || !src_h || !dst_pitch) return 0;
+    if (!src_w || !src_h || !dst_pitch || !frame_w || !frame_h) return 0;
+    if (src_x >= frame_w || src_y >= frame_h) return 0;
+    /* Bink clips the source rectangle to the frame; the engine relies on it
+     * for the last tile row/column. */
+    if (src_x + src_w > frame_w) src_w = frame_w - src_x;
+    if (src_y + src_h > frame_h) src_h = frame_h - src_y;
     /* Same bounds as bink_decode_copy_rect(): the copy is rejected, so no
      * destination byte needs to be mapped. */
     if (dst_x + src_w > dst_pitch / bpp || dst_y + src_h > dst_height) return 0;
@@ -212,8 +219,13 @@ int bink_decode_copy_rect(BinkDecoded *d, uint32_t frame,
     int flip = (flags & BINK_COPY_FLIP) != 0;
     if (!d || !d->raw_path[0] || !dst || src_w == 0 || src_h == 0) return BINK_DECODE_BAD_ARG;
     if (frame >= d->frames) return BINK_DECODE_BAD_RECT;
-    if (src_x + src_w > (uint32_t)d->width || src_y + src_h > (uint32_t)d->height)
+    /* Bink clips the source rectangle to the frame.  The engine tiles the
+     * 1280x720 frame into 256x256 rectangles, so the last row/column request
+     * extends past the frame and only the overlapping part is copied. */
+    if (src_x >= (uint32_t)d->width || src_y >= (uint32_t)d->height)
         return BINK_DECODE_BAD_RECT;
+    if (src_x + src_w > (uint32_t)d->width) src_w = (uint32_t)d->width - src_x;
+    if (src_y + src_h > (uint32_t)d->height) src_h = (uint32_t)d->height - src_y;
     if (src_w > 8192) return BINK_DECODE_BAD_RECT;
     switch (flags & 7u) {
     case BINK_COPY_BGRA: case BINK_COPY_RGBA:

@@ -4202,7 +4202,8 @@ static void s_BinkCopyToBufferRect(CPU *c){
      * (e.g. 256x256 into a 1024-pitch surface) and each locked tile covers
      * only (dst_y+sh) rows.  Validate the bytes the decoder actually writes;
      * asking for pitch*dh rejected every tiled copy as unmapped. */
-    uint64_t span=bink_copy_span(pitch,dh,dx,dy,sw,sh,flags);
+    uint64_t span=bink_copy_span((uint32_t)s->dec.width,(uint32_t)s->dec.height,
+                                 pitch,dh,dx,dy,sx,sy,sw,sh,flags);
     if(!span){
         static unsigned logged;if(logged<4u){++logged;
             fprintf(stderr,"[bink] _BinkCopyToBufferRect@44 refused rect=(%u,%u) %ux%u "

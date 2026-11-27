@@ -43,12 +43,16 @@ void bink_decode_close(BinkDecoded *out);
 
 /* Span in bytes that bink_decode_copy_rect() writes into `dst`, i.e. the
  * bytes that must be mapped and contiguous.  0 means the rectangle or flags
- * are invalid (the copy would return BINK_DECODE_BAD_RECT).  `dst_height` is
- * the destination buffer height for bounds checking, not the number of rows
- * written: callers that tile a frame (256x256 copy into a 1024-pitch, 720-row
- * surface) must validate only dst_y+src_h rows, not the whole height. */
-uint64_t bink_copy_span(uint32_t dst_pitch, uint32_t dst_height,
+ * are invalid (the copy would return BINK_DECODE_BAD_RECT).  The source
+ * rectangle is clipped to the decoded frame exactly like Bink: the engine
+ * tiles 1280x720 into 256x256 rectangles, so the last row asks for
+ * src_y=512, src_h=256 and only 208 rows exist.  `dst_height` is the
+ * destination buffer height for bounds checking, not the number of rows
+ * written. */
+uint64_t bink_copy_span(uint32_t frame_w, uint32_t frame_h,
+                        uint32_t dst_pitch, uint32_t dst_height,
                         uint32_t dst_x, uint32_t dst_y,
+                        uint32_t src_x, uint32_t src_y,
                         uint32_t src_w, uint32_t src_h, uint32_t flags);
 
 /* Copy a rectangle of one decoded frame into dst.
