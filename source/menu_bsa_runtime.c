@@ -249,6 +249,61 @@ int menu_bsa_sources_from_ini(MenuBsaSources *out, const char *data_dir,
     return 1;
 }
 
+int menu_bsa_sources_from_boot(MenuBsaSources *out, const char *root,
+                               char *reason, size_t reason_cap) {
+    if (reason && reason_cap) reason[0] = 0;
+    if (!out || !root || !root[0]) {
+        set_reason(reason, reason_cap, "game root is empty");
+        return 0;
+    }
+    size_t root_len = strlen(root);
+    while (root_len > 1 && (root[root_len - 1] == '/' ||
+                            root[root_len - 1] == '\\'))
+        --root_len;
+
+    char data_dir[MENU_BSA_DATA_PATH_MAX];
+    int n = snprintf(data_dir, sizeof data_dir, "%.*s/Data",
+                     (int)root_len, root);
+    if (n < 0 || (size_t)n >= sizeof data_dir) {
+        set_reason(reason, reason_cap, "game root path is too long");
+        return 0;
+    }
+
+    const char *suffixes[] = {"/Skyrim.ini", "/Data/Skyrim.ini"};
+    for (unsigned i = 0; i < sizeof suffixes / sizeof suffixes[0]; ++i) {
+        char ini_path[MENU_BSA_DATA_PATH_MAX];
+        n = snprintf(ini_path, sizeof ini_path, "%.*s%s", (int)root_len, root,
+                     suffixes[i]);
+        if (n < 0 || (size_t)n >= sizeof ini_path) continue;
+        FILE *probe = fopen(ini_path, "rb");
+        if (!probe) continue;
+        fclose(probe);
+        if (!menu_bsa_sources_from_ini(out, data_dir, ini_path,
+                                       reason, reason_cap))
+            return 0;
+        if (out->skip_unusable) return 1; /* non-empty configured list */
+        /* The file exists but has no archive names; prefer the cooked INI in
+         * Data over silently falling back. */
+    }
+    return menu_bsa_sources_init(out, data_dir, reason, reason_cap);
+}
+
+void menu_bsa_sources_log(const MenuBsaSources *set, FILE *log) {    if (!set || !log) return;
+    if (!set->skip_unusable) {
+        fprintf(log, "[menu-bsa] fallback: Interface+Update\n");
+        return;
+    }
+    fprintf(log, "[menu-bsa] %u archive(s) from Skyrim.ini: ",
+            (unsigned)set->count);
+    for (size_t i = 0; i < set->count; ++i) {
+        const char *name = set->source[i].name && set->source[i].name[0]
+                               ? set->source[i].name
+                               : set->source[i].path;
+        fprintf(log, "%s%s", i ? ", " : "", name ? name : "<unnamed>");
+    }
+    fputc('\n', log);
+}
+
 static void result_fail(MenuBsaResult *out, MenuBsaStatus status,
                         const char *fmt, ...) {
     if (!out) return;

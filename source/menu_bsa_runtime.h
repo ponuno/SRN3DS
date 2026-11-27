@@ -17,6 +17,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include "bsa_reader.h"
 #include "guest_heap.h"
@@ -93,6 +94,19 @@ int menu_bsa_sources_init(MenuBsaSources *out, const char *data_dir,
 int menu_bsa_sources_from_ini(MenuBsaSources *out, const char *data_dir,
                               const char *ini_path,
                               char *reason, size_t reason_cap);
+
+/* Boot helper.  `root` is the device game root ("sdmc:/Skyrim"): archives are
+ * read from <root>/Data, and the INI is tried at <root>/Skyrim.ini first, then
+ * <root>/Data/Skyrim.ini (where `deploy_device --pack cooked` writes it).
+ * With no readable non-empty list the Interface/Update fallback is used. */
+int menu_bsa_sources_from_boot(MenuBsaSources *out, const char *root,
+                               char *reason, size_t reason_cap);
+
+/* Startup mount line for the device log:
+ *   [menu-bsa] N archive(s) from Skyrim.ini: name1, name2
+ *   [menu-bsa] fallback: Interface+Update
+ * `log` is normally stderr. */
+void menu_bsa_sources_log(const MenuBsaSources *set, FILE *log);
 
 /* Resolve `virtual_path` through `sources` in order and copy the winning
  * stored bytes into `heap`.  The returned guest block is owned by the caller
