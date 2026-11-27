@@ -336,16 +336,15 @@ static void boot_splash(void) {
     }
     fprintf(stderr, "[boot-splash] done after %u frame(s)\n", i);
     bink_bkr_close(&b);
-    consoleInit(GFX_TOP, NULL);
 }
 
 int main(void) {
     gfxInitDefault();
-    consoleInit(GFX_TOP, NULL); osSetSpeedupEnable(true);
     /* Keep the complete stderr trace on SD so emulator runs can be read
      * from the host after the console scrolls or the engine exits. */
     (void)freopen("sdmc:/Skyrim_N3DS_stderr.log", "w", stderr);
     if (boot_splash_wanted()) boot_splash();
+    consoleInit(GFX_TOP, NULL); osSetSpeedupEnable(true);
     D9Citro *gpu=d9_citro_open();
     consoleInit(GFX_TOP, NULL);
     printf("Skyrim N3DS - TESV startup slice\nNot a playable build.\n\n");
