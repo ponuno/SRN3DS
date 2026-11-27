@@ -270,11 +270,11 @@ static void boot_splash(void) {
      * gfxSwapBuffers() actually presents the splash. */
     gfxSet3D(false);
     gfxSetScreenFormat(GFX_TOP, GSP_BGR8_OES);
-    gfxSetDoubleBuffering(GFX_TOP, true);
+    gfxSetDoubleBuffering(GFX_TOP, false);
     /* Clear the whole top screen once; the console text underneath is not part
      * of the splash. */
     {
-        u8 *fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &width, &height);
+        u8 *fb = gfxGetFramebuffer(GFX_TOP, GFX_RIGHT, &width, &height);
         if (fb) {
             memset(fb, 0, (size_t)width * height * 3u);
             gfxFlushBuffers();
@@ -287,7 +287,7 @@ static void boot_splash(void) {
         unsigned y, x;
         u32 h = 0;
         if (i && bink_bkr_next(&b)) break;
-        fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &width, &height);
+        fb = gfxGetFramebuffer(GFX_TOP, GFX_RIGHT, &width, &height);
         if (!fb) break;
         for (y = 0; y < b.height; ++y) {
             unsigned sy = y + (240u - b.height) / 2u;
@@ -334,7 +334,8 @@ static void boot_splash(void) {
         }
         gspWaitForVBlank();
     }
-    fprintf(stderr, "[boot-splash] done after %u frame(s)\n", i);
+    fprintf(stderr, "[boot-splash] done after %u frame(s), wall=%llu ms\n", i,
+            (unsigned long long)(osGetTime() - start));
     bink_bkr_close(&b);
 }
 

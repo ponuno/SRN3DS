@@ -195,9 +195,28 @@ silently show black or a substitute movie.
   no intro frame is claimed. The next blocker is engine startup time, not the
   Bink shim.
 * A host TESV slice built with the same small gen and
-  `N3DS_IRC_PATH=F:\Skyrim\ir\tesv.irc` runs 3.7M calls and exits cleanly at
-  `0x0069107d` (ExitProcess 0) after the renderer reports a failure; the Bink
-  imports are not reached there either.
+  `N3DS_IRC_PATH=E:\census_ir2\ir_container\tesv.irc`, watchdog code merged
+  from main and `TESV_HANG_WATCHDOG_MS=25000` does **not** reach the watchdog
+  arm point (it arms only after the first `Present`). The run stops earlier at
+  `Guest fault at 00000030: unmapped guest memory`; the `0xa3cdd0..0xa3d01a`
+  spin question is therefore still unanswered. A device run with the full
+  archive list never reaches `Present` either.
+* Opt-in boot splash (`N3DS_BOOT_SPLASH=1` or
+  `sdmc:/Skyrim/tesv_boot_splash.flag`) decodes BGS_Logo.bkr in `main()` before
+  the engine, at 24000/1001. Device log: 166 frames, wall **6891 ms**,
+  `frame=0 fnv=8c1ab045`, `frame=80 fnv=5264ec3a`; those two values match the
+  host decoder exactly, so the ARM decoder and timing are verified. The splash
+  is not the engine intro.
+* Presentation of that splash is **not proven**: 14 Azahar screenshots during
+  the 6.9 s window all show the startup console, and a diagnostic solid-red
+  fill through the same `gfxGetFramebuffer`/`gfxSwapBuffers` path was also not
+  visible. The raw gfx framebuffer path is not reaching the captured top
+  screen in this build; the next step is to present through Citro2D/Citro3D
+  (C3D texture + full-screen quad) instead of raw buffer writes. No splash
+  pixel is claimed.
+* Final build: `.text` 2,364,900 B, `.3dsx` 2,385,544 B, SHA-256
+  `4b16d3524fd8c0971d9d67d12e3f35c3eeaf2f87bcf8eb82400cc58319ae6952`.
+
 
 
 
