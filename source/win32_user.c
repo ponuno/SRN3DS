@@ -9,7 +9,13 @@
  * Unsupported functions/indices fail with a Win32 error; they do not claim
  * success. See win32_user.h for the limitations and the registry contract. */
 #include "win32_user.h"
+#include "win32_input.h" /* real WM_KEYDOWN/WM_KEYUP queue from the HID layer */
 #include <stdint.h>
+
+/* The message queue lives in win32_input, which minimal user32-only host tests
+ * do not link.  The pointer is defined here and installed by win32_input_init,
+ * so this file has no hard link dependency on the HID module. */
+Win32InputPeekFn win32_input_message_provider = NULL;
 #include <stdio.h>
 #include <string.h>
 
@@ -367,10 +373,25 @@ static void s_ShowCursor(CPU *c) {
 }
 static void s_GetKeyState(CPU *c) {RET(0,1);}      /* fallback: win32_input's real thunk resolves first */
 static void s_GetAsyncKeyState(CPU *c) {RET(0,1);}
-/* Never fabricate WM_QUIT or any other message: the queue is permanently empty. */
+/* The only messages that exist are real keyboard edges/repeats produced by
+ * win32_input from the HID sample; no WM_QUIT, WM_PAINT or synthetic events are
+ * ever fabricated.  With no input the queue is empty and MSG is untouched. */
 static void s_PeekMessageA(CPU *c) {
-    if(A(0))checked(c,A(0),MSG_BYTES);
-    RET(0,5);
+    uint32_t msgp=A(0), min=A(1), max=A(2), remove=A(3);
+    if(msgp)checked(c,msgp,MSG_BYTES);
+    Win32InputMessage m;
+    if(!win32_input_message_provider || !win32_input_message_provider(&m,0))RET(0,5);
+    if((min||max)&&(m.message<min||m.message>max))RET(0,5);
+    if(remove&1u)(void)win32_input_message_provider(&m,1);
+    if(msgp){
+        guest_write32(mem,msgp,0);        /* no host window handle exists */
+        guest_write32(mem,msgp+4,m.message);
+        guest_write32(mem,msgp+8,m.wparam);
+        guest_write32(mem,msgp+12,m.lparam);
+        guest_write32(mem,msgp+16,m.time);
+        guest_write32(mem,msgp+20,0); guest_write32(mem,msgp+24,0);
+    }
+    RET(1,5);
 }
 static void s_TranslateMessage(CPU *c) {
     if(A(0))checked(c,A(0),MSG_BYTES);

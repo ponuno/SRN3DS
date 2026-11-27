@@ -77,6 +77,71 @@ void win32_input_map_pad(Win32InputProfile profile, uint32_t pad_mask,
  * from up; 0xFFFF centred).  The pad objects map the D-pad to arrows/WASD; this
  * is the equivalent hat encoding for a joystick-shaped consumer. */
 uint32_t win32_input_pov(uint32_t pad_mask);
+
+/* ---- analog sticks -----------------------------------------------------------
+ * Circular dead zone in libctru circle-pad units (|v| <= deadzone -> 0).  Outside
+ * it the remaining travel is rescaled so the extreme still reaches +-32767.
+ * The sampler uses WIN32_INPUT_STICK_DEADZONE for the Circle Pad and the mouse
+ * delta; the pure helper is host-testable. */
+#define WIN32_INPUT_STICK_DEADZONE 20
+#define WIN32_INPUT_STICK_MAX      156
+int32_t win32_input_stick_axis(int value, int deadzone, int32_t full_scale);
+
+/* ---- lower-screen touch -> 400x240 guest cursor -----------------------------
+ * The 3DS touch surface is 320x240; Skyrim's UI buffer is 400x240.  The menu
+ * build uses the bottom screen as a control surface (console), not as a copy
+ * of the guest image, so the default maps the whole surface (a trackpad:
+ * 320x240 -> 400x240).  TESV_TOUCH_LETTERBOX=1 selects a centred,
+ * aspect-preserving fit (320x192 content with a 24 px bar top/bottom) for a
+ * future bottom-screen presentation of the guest frame; a tap in a bar is
+ * then ignored instead of clicking an unrelated row.  The env is read once at
+ * init and both modes are covered by the pure fit/map helpers. */
+typedef struct {
+    int x, y, w, h;   /* content rectangle in touch-surface coordinates */
+} Win32InputTouchViewport;
+
+#define WIN32_INPUT_GUEST_W 400
+#define WIN32_INPUT_GUEST_H 240
+#define WIN32_INPUT_TOUCH_W 320
+#define WIN32_INPUT_TOUCH_H 240
+
+/* Fit the guest buffer into a touch surface. `stretch` != 0 uses the whole
+ * surface; otherwise the result preserves the 400:240 aspect and is centred. */
+Win32InputTouchViewport win32_input_touch_fit(int surface_w, int surface_h, int stretch);
+/* Map a touch point through a viewport.  Returns 0 and writes a clamped guest
+ * coordinate when the point is inside the content rect, -1 in a letterbox bar.
+ * A degenerate viewport returns -1. */
+int win32_input_touch_map(const Win32InputTouchViewport *vp, int px, int py,
+                          int32_t *guest_x, int32_t *guest_y);
+/* Apply one touch sample (button + absolute cursor).  down=0 releases the left
+ * button and keeps the last cursor; a bar tap releases too.  Used by the
+ * libctru sampler and the host test. */
+int win32_input_touch(int down, int px, int py);
+int win32_input_touch_stretch(void);
+
+/* ---- keyboard messages / focus ----------------------------------------------
+ * A real, host-testable WM_KEYDOWN/WM_KEYUP queue.  Edges are pushed by
+ * refresh(); repeats are generated lazily when the queue is read, using the
+ * Windows default 500 ms delay / 33 ms interval and a repeat count in lParam.
+ * GetKeyState/GetAsyncKeyState never duplicate WM_KEYDOWN: the async low bit is
+ * set once per physical press, while a held key may produce repeated messages.
+ * Focus loss releases every held key and button (key-up edges + messages) so a
+ * suspended app cannot leave a key stuck in the guest. */
+#define WIN32_INPUT_WM_KEYDOWN 0x0100u
+#define WIN32_INPUT_WM_KEYUP   0x0101u
+typedef struct {
+    uint32_t message, wparam, lparam, time;
+} Win32InputMessage;
+typedef int (*Win32InputPeekFn)(Win32InputMessage *out, int remove);
+/* Set by win32_input_init().  win32_user's PeekMessageA consumes through this
+ * pointer so a user32-only host test need not link the whole HID module. */
+extern Win32InputPeekFn win32_input_message_provider;
+int win32_input_peek_message(Win32InputMessage *out, int remove);
+void win32_input_set_focus(int focused);
+int win32_input_focused(void);
+/* Test seam for the repeat clock: delay/interval in ms.  interval==0 repeats on
+ * every peek (deterministic tests); production uses 500/33. */
+void win32_input_set_key_repeat(unsigned delay_ms, unsigned interval_ms);
 /* Test / front-end injection. State changes raise GetAsyncKeyState's "pressed
  * since last call" bit and signal a DirectInput event set with
  * SetEventNotification. `buttons` bit 0 = left, 1 = right, 2 = middle. */

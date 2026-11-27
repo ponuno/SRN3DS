@@ -212,6 +212,8 @@ typedef struct {
 static struct {
     GuestMemory *mem;
     Win32InputProfile profile;
+    int focused, touch_stretch, touch_down;
+    unsigned repeat_delay, repeat_interval;
     uint8_t down[256], prev[256], pressed[256], toggled[256];
     int32_t mx, my, dx, dy, dz;
     uint8_t mb[8], mb_prev[8];
@@ -272,11 +274,140 @@ static void set_error(CPU *c, uint32_t v) {
 #define A(n) M32(c->r[4] + 4 + 4 * (n))
 #define RET(v, n) do { c->r[0] = (uint32_t)(v); c->r[4] += 4 + 4 * (n); return; } while (0)
 
+/* ---- touch geometry ------------------------------------------------------------
+ * Pure helpers so the host test proves the 320x240 -> 400x240 mapping without
+ * libctru.  `stretch` is the default (control-surface trackpad); the letterbox
+ * fit is the alternative when a bottom-screen presentation shows the guest
+ * image with bars. */
+Win32InputTouchViewport win32_input_touch_fit(int surface_w, int surface_h, int stretch) {
+    Win32InputTouchViewport vp = {0, 0, surface_w, surface_h};
+    if (surface_w <= 0 || surface_h <= 0) { vp.w = vp.h = 0; return vp; }
+    if (!stretch) {
+        int w = surface_w;
+        int h = w * WIN32_INPUT_GUEST_H / WIN32_INPUT_GUEST_W;
+        if (h > surface_h) {
+            h = surface_h;
+            w = h * WIN32_INPUT_GUEST_W / WIN32_INPUT_GUEST_H;
+        }
+        if (w < 1) w = 1;
+        if (h < 1) h = 1;
+        vp.x = (surface_w - w) / 2;
+        vp.y = (surface_h - h) / 2;
+        vp.w = w;
+        vp.h = h;
+    }
+    return vp;
+}
+int win32_input_touch_map(const Win32InputTouchViewport *vp, int px, int py,
+                          int32_t *guest_x, int32_t *guest_y) {
+    if (!vp || vp->w <= 0 || vp->h <= 0) return -1;
+    if (px < vp->x || py < vp->y || px >= vp->x + vp->w || py >= vp->y + vp->h)
+        return -1;
+    int64_t x = (int64_t)(px - vp->x) * (WIN32_INPUT_GUEST_W - 1)
+              / (vp->w > 1 ? vp->w - 1 : 1);
+    int64_t y = (int64_t)(py - vp->y) * (WIN32_INPUT_GUEST_H - 1)
+              / (vp->h > 1 ? vp->h - 1 : 1);
+    if (x < 0) x = 0; if (x > WIN32_INPUT_GUEST_W - 1) x = WIN32_INPUT_GUEST_W - 1;
+    if (y < 0) y = 0; if (y > WIN32_INPUT_GUEST_H - 1) y = WIN32_INPUT_GUEST_H - 1;
+    if (guest_x) *guest_x = (int32_t)x;
+    if (guest_y) *guest_y = (int32_t)y;
+    return 0;
+}
+/* Dead zone with rescale: values inside +-deadzone become 0, the remaining
+ * travel reaches +-full_scale so a real controller still spans the axis. */
+int32_t win32_input_stick_axis(int value, int deadzone, int32_t full_scale) {
+    int magnitude = value < 0 ? -value : value;
+    if (magnitude <= deadzone) return 0;
+    if (magnitude > WIN32_INPUT_STICK_MAX) magnitude = WIN32_INPUT_STICK_MAX;
+    int span = WIN32_INPUT_STICK_MAX - deadzone;
+    if (span <= 0) return value < 0 ? -full_scale : full_scale;
+    int64_t scaled = (int64_t)(magnitude - deadzone) * full_scale / span;
+    if (scaled > full_scale) scaled = full_scale;
+    return (int32_t)(value < 0 ? -scaled : scaled);
+}
+
+/* ---- key messages -----------------------------------------------------------------
+ * Real WM_KEYDOWN/WM_KEYUP edges from the same refresh() that drives DirectInput
+ * and GetAsyncKeyState.  The queue is small and lossy (oldest dropped) because
+ * the guest polls every frame; repeats are generated lazily on read, exactly
+ * like the Windows message loop, with the standard 500 ms / 33 ms timing. */
+#define INPUT_MSGS 64u
+static Win32InputMessage g_msgs[INPUT_MSGS];
+static unsigned g_msg_head, g_msg_count;
+static uint8_t g_repeat_vk, g_repeat_active;
+static uint64_t g_repeat_start, g_repeat_last;
+
+static int vk_is_extended(unsigned vk) {
+    switch (vk) {
+    case 0x21: case 0x22: case 0x23: case 0x24: case 0x25: case 0x26:
+    case 0x27: case 0x28: case 0x2D: case 0x2E: case 0x5B: case 0x5C:
+    case 0x6F: case 0x90: case 0x91: case 0xA3: case 0xA5: return 1;
+    default: return 0;
+    }
+}
+static uint32_t key_lparam(unsigned vk, unsigned repeat, int previous, int transition) {
+    uint32_t scan = vk2dik[vk & 0xff];
+    return (repeat & 0xffffu) | ((scan & 0xffu) << 16)
+         | (vk_is_extended(vk) ? 0x01000000u : 0)
+         | (previous ? 0x40000000u : 0)
+         | (transition ? 0x80000000u : 0);
+}
+static void push_msg(uint32_t message, uint32_t wparam, uint32_t lparam, uint64_t now) {
+    if (g_msg_count >= INPUT_MSGS) {
+        g_msg_head = (g_msg_head + 1) % INPUT_MSGS;
+        --g_msg_count;
+    }
+    unsigned tail = (g_msg_head + g_msg_count) % INPUT_MSGS;
+    g_msgs[tail] = (Win32InputMessage){message, wparam, lparam, (uint32_t)now};
+    ++g_msg_count;
+}
+static void push_key_msg(uint32_t message, unsigned vk, unsigned repeat,
+                         int previous, int transition, uint64_t now) {
+    push_msg(message, vk, key_lparam(vk, repeat, previous, transition), now);
+}
+static void repeat_pump(uint64_t now) {
+    if (!g_repeat_active || !g.down[g_repeat_vk]) { g_repeat_active = 0; return; }
+    if (now < g_repeat_start + g.repeat_delay) return;
+    unsigned repeats;
+    if (g.repeat_interval == 0) repeats = 1;
+    else {
+        if (now < g_repeat_last) return;
+        repeats = (unsigned)((now - g_repeat_last) / g.repeat_interval);
+        if (!repeats) return;
+        g_repeat_last += (uint64_t)repeats * g.repeat_interval;
+    }
+    if (repeats > 0xffffu) repeats = 0xffffu;
+    push_key_msg(WIN32_INPUT_WM_KEYDOWN, g_repeat_vk, repeats, 1, 0, now);
+}
+
 static void apply_pad_state(uint32_t pad) {
     uint8_t nd[256], nb[8];
+    if (!g.focused) pad = 0;
     win32_input_map_pad(g.profile, pad, nd, nb);
     memcpy(g.down, nd, sizeof nd);
     memcpy(g.mb, nb, sizeof nb);
+}
+/* State-only touch application; refresh() is the caller's job (the 3DS sampler
+ * runs *inside* refresh, so it must not recurse). */
+static int apply_touch_state(int down, int px, int py) {
+    if (!g.focused) down = 0;
+    if (!down) {
+        /* Only release a button this path actually pressed; otherwise the
+         * legacy profile's A-as-left-click would be cleared every sample. */
+        if (g.touch_down) { g.mb[0] = 0; g.down[VK_LBUTTON] = 0; g.touch_down = 0; }
+        return 0;
+    }
+    Win32InputTouchViewport vp = win32_input_touch_fit(
+        WIN32_INPUT_TOUCH_W, WIN32_INPUT_TOUCH_H, g.touch_stretch);
+    int32_t gx, gy;
+    if (win32_input_touch_map(&vp, px, py, &gx, &gy)) {
+        if (g.touch_down) { g.mb[0] = 0; g.down[VK_LBUTTON] = 0; }
+        g.touch_down = 0;                       /* bar: no new click */
+        return -1;
+    }
+    g.mx = gx; g.my = gy;
+    g.mb[0] = 1; g.down[VK_LBUTTON] = 1; g.touch_down = 1;
+    return 0;
 }
 static void sample_3ds(void) {
 #ifdef __3DS__
@@ -284,7 +415,7 @@ static void sample_3ds(void) {
     if (g.last_sample && (now - g.last_sample) * 1000 / SYSCLOCK_ARM11 < 16) return;
     g.last_sample = now;
     hidScanInput();
-    uint32_t held = hidKeysHeld();
+    uint32_t held = g.focused ? hidKeysHeld() : 0;
     uint32_t pad = 0;
 #define PAD(bit, m) do { if (held & (bit)) pad |= (m); } while (0)
     PAD(KEY_DUP, WIN32_INPUT_PAD_UP); PAD(KEY_DDOWN, WIN32_INPUT_PAD_DOWN);
@@ -296,18 +427,24 @@ static void sample_3ds(void) {
     PAD(KEY_START, WIN32_INPUT_PAD_START); PAD(KEY_SELECT, WIN32_INPUT_PAD_SELECT);
 #undef PAD
     apply_pad_state(pad);
+    /* Circle Pad -> relative mouse motion (menu hover + click), not arrows:
+     * the D-pad already owns arrow navigation, so the analog stick can drive
+     * the cursor without stealing range selection.  A circular dead zone keeps
+     * a resting stick from drifting. */
     circlePosition cp; hidCircleRead(&cp);
     touchPosition tp; hidTouchRead(&tp);
     int touch = (held & KEY_TOUCH) != 0;
-    if (cp.dx > 20 || cp.dx < -20) { g.dx += cp.dx / 24; g.mx += cp.dx / 24; }
-    if (cp.dy > 20 || cp.dy < -20) { g.dy -= cp.dy / 24; g.my -= cp.dy / 24; }
-    if (touch) {
-        g.mx = tp.px * 400 / 320; g.my = tp.py;
-        g.down[VK_LBUTTON] = 1;
-        g.mb[0] = 1;
-    }
-    if (g.mx < 0) g.mx = 0; if (g.mx > 399) g.mx = 399;
-    if (g.my < 0) g.my = 0; if (g.my > 239) g.my = 239;
+    int32_t sx = win32_input_stick_axis(cp.dx, WIN32_INPUT_STICK_DEADZONE, WIN32_INPUT_STICK_MAX);
+    int32_t sy = win32_input_stick_axis(cp.dy, WIN32_INPUT_STICK_DEADZONE, WIN32_INPUT_STICK_MAX);
+    int mdx = (int)(sx / 24), mdy = (int)(sy / 24);
+    if (sx && !mdx) mdx = sx > 0 ? 1 : -1;
+    if (sy && !mdy) mdy = sy > 0 ? 1 : -1;
+    if (mdx) { g.dx += mdx; g.mx += mdx; }
+    if (mdy) { g.dy -= mdy; g.my -= mdy; }
+    if (touch) apply_touch_state(1, tp.px, tp.py);
+    else apply_touch_state(0, 0, 0);
+    if (g.mx < 0) g.mx = 0; if (g.mx > WIN32_INPUT_GUEST_W - 1) g.mx = WIN32_INPUT_GUEST_W - 1;
+    if (g.my < 0) g.my = 0; if (g.my > WIN32_INPUT_GUEST_H - 1) g.my = WIN32_INPUT_GUEST_H - 1;
     g.pad_connected = 1;
     g.pad_buttons = 0;
     if (held & KEY_A) g.pad_buttons |= 0x1000;
@@ -324,8 +461,8 @@ static void sample_3ds(void) {
     if (held & KEY_DRIGHT) g.pad_buttons |= 0x0008;
     g.pad_lt = (held & KEY_ZL) ? 255 : 0;
     g.pad_rt = (held & KEY_ZR) ? 255 : 0;
-    g.pad_lx = (int16_t)(cp.dx * 32767 / 156);
-    g.pad_ly = (int16_t)(-cp.dy * 32767 / 156);
+    g.pad_lx = (int16_t)win32_input_stick_axis(cp.dx, WIN32_INPUT_STICK_DEADZONE, 32767);
+    g.pad_ly = (int16_t)-win32_input_stick_axis(cp.dy, WIN32_INPUT_STICK_DEADZONE, 32767);
     if (held & KEY_CSTICK_RIGHT) g.pad_rx = 32767;
     else if (held & KEY_CSTICK_LEFT) g.pad_rx = -32768;
     else g.pad_rx = 0;
@@ -356,10 +493,9 @@ static uint64_t input_now_ms(void) {
 }
 static void auto_enter_apply(void) {
     static int phase;
-    static uint64_t start;
     const char *e = getenv("TESV_AUTO_ENTER_MS");
     if (!e || !*e) return;
-    if (!phase) { start = input_now_ms(); phase = 1; }
+    if (!phase) phase = 1;
     uint64_t now = input_now_ms();
     long long at = atoll(e);
     if (at < 0) at = 0;
@@ -389,14 +525,27 @@ static int refresh(void) {
     g.down[VK_RBUTTON] = g.mb[1] ? 1 : 0;
     g.down[VK_MBUTTON] = g.mb[2] ? 1 : 0;
     int changed = 0;
+    uint64_t now = input_now_ms();
     for (unsigned i = 0; i < 256; ++i) {
         if (g.down[i] && !g.prev[i]) {
             g.pressed[i] = 1; changed = 1;
             if (i == 0x14 || i == 0x90 || i == 0x91) g.toggled[i] ^= 1u;
+            if (vk2dik[i]) {
+                push_key_msg(WIN32_INPUT_WM_KEYDOWN, i, 1, 0, 0, now);
+                g_repeat_vk = (uint8_t)i;
+                g_repeat_active = 1;
+                g_repeat_start = g_repeat_last = now;
+            }
         }
         if (g.down[i] != g.prev[i]) {
             changed = 1;
-            if (vk2dik[i]) push_event(vk2dik[i], g.down[i] ? 0x80u : 0u);
+            if (vk2dik[i]) {
+                push_event(vk2dik[i], g.down[i] ? 0x80u : 0u);
+                if (!g.down[i]) {
+                    push_key_msg(WIN32_INPUT_WM_KEYUP, i, 1, 1, 1, now);
+                    if (g_repeat_active && g_repeat_vk == i) g_repeat_active = 0;
+                }
+            }
         }
         g.prev[i] = g.down[i];
     }
@@ -415,6 +564,45 @@ static int refresh(void) {
 }
 void win32_input_poll(void) { refresh(); }
 void win32_input_apply_pad(uint32_t pad) { apply_pad_state(pad); refresh(); }
+int win32_input_touch_stretch(void) { return g.touch_stretch; }
+int win32_input_touch(int down, int px, int py) {
+    int r = apply_touch_state(down, px, py);
+    refresh();
+    return r;
+}
+int win32_input_peek_message(Win32InputMessage *out, int remove) {
+    repeat_pump(input_now_ms());
+    if (!g_msg_count) return 0;
+    if (out) *out = g_msgs[g_msg_head];
+    if (remove) {
+        g_msg_head = (g_msg_head + 1) % INPUT_MSGS;
+        --g_msg_count;
+    }
+    return 1;
+}
+void win32_input_set_key_repeat(unsigned delay_ms, unsigned interval_ms) {
+    g.repeat_delay = delay_ms;
+    g.repeat_interval = interval_ms;
+}
+int win32_input_focused(void) { return g.focused; }
+void win32_input_set_focus(int focused) {
+    int want = focused != 0;
+    if (want == g.focused) return;
+    g.focused = want;
+    if (!want) {
+        /* Release every held key/button and the analog state.  refresh() then
+         * raises the normal key-up edges/messages, so nothing stays stuck. */
+        memset(g.down, 0, sizeof g.down);
+        memset(g.mb, 0, sizeof g.mb);
+        memset(g.pressed, 0, sizeof g.pressed);
+        g.touch_down = 0;
+        g.dx = g.dy = g.dz = 0;
+        g.pad_buttons = 0;
+        g.pad_lt = g.pad_rt = 0;
+        g.pad_lx = g.pad_ly = g.pad_rx = g.pad_ry = 0;
+        refresh();
+    }
+}
 const char *win32_input_profile_name(void) {
     return g.profile == WIN32_INPUT_PROFILE_LEGACY ? "legacy" : "menu";
 }
@@ -429,11 +617,13 @@ int win32_input_set_profile(const char *name) {
 }
 void win32_input_set_key(unsigned vk, int down) {
     if (vk > 255) return;
+    if (!g.focused && down) return;   /* no physical input while unfocused */
     g.down[vk] = down ? 1 : 0;
     if (vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON) g.mb[vk == VK_LBUTTON ? 0 : vk == VK_RBUTTON ? 1 : 2] = (uint8_t)(down ? 1 : 0);
     refresh();
 }
 void win32_input_set_mouse(int32_t x, int32_t y, int32_t dx, int32_t dy, unsigned buttons) {
+    if (!g.focused) return;
     g.mx = x; g.my = y; g.dx += dx; g.dy += dy;
     if (dx) push_event(0, (uint32_t)dx);
     if (dy) push_event(4, (uint32_t)dy);
@@ -972,10 +1162,20 @@ int win32_input_init(GuestMemory *m) {
     if (!m || g.mem) return -1;
     memset(&g, 0, sizeof g);
     g.mem = m;
+    win32_input_message_provider = win32_input_peek_message;
     g.profile = WIN32_INPUT_PROFILE_MENU;
+    g.focused = 1;
+    g.repeat_delay = 500;
+    g.repeat_interval = 33;
     {
         const char *want = getenv("TESV_INPUT_PROFILE");
         if (want && *want) (void)win32_input_set_profile(want); /* logs named refusal */
+    }
+    {
+        /* Default is the full-surface trackpad; opt in to the letterbox fit
+         * when a bottom-screen presentation of the guest image exists. */
+        const char *lb = getenv("TESV_TOUCH_LETTERBOX");
+        g.touch_stretch = !(lb && *lb && strcmp(lb, "0"));
     }
     if (guest_map(m, IN_MEM_BASE, IN_MEM_BYTES)) { g.mem = NULL; return -1; }
     if (guest_map(m, IN_CB_STACK, IN_CB_STACK_BYTES)) {

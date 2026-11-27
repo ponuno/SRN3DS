@@ -6,9 +6,9 @@
 #include "win32_shims.h" /* only for WIN32_THUNK_BASE; no shim internals */
 
 /* Minimal user32/GDI compatibility for a single-threaded static recompilation.
- * No host window is created and no message is ever fabricated: there is no
- * input or window manager behind these thunks. Unsupported cases fail with a
- * Win32 error instead of reporting success.
+ * No host window is created and no message is fabricated: the only messages are
+ * real keyboard edges/repeats handed over by win32_input. Unsupported cases fail
+ * with a Win32 error instead of reporting success.
  *
  * Documented limitations:
  *  - Classes and windows live in fixed 16/32-entry static tables; handles are
@@ -23,9 +23,12 @@
  *  - Titles are capped at 255 characters plus NUL.
  *  - MessageBoxA prints "[messagebox] <text>" to stderr and returns IDOK; it
  *    never blocks. Caption and type are ignored.
- *  - PeekMessageA always returns 0. WM_QUIT is never synthesized, so callers
- *    must not rely on a message loop to terminate.
- *  - GetKeyState/GetAsyncKeyState always return 0; there is no input yet.
+ *  - PeekMessageA returns only real keyboard messages supplied by win32_input
+ *    through win32_input_message_provider; with no input the queue is empty and
+ *    the MSG is untouched. WM_QUIT is never synthesized, so callers must not
+ *    rely on a message loop to terminate.
+ *  - GetKeyState/GetAsyncKeyState here are fallbacks returning 0; win32_input
+ *    resolves first and serves the real HID state.
  *  - FindWindowA always returns NULL. LoadIconA/LoadCursorA return fixed fake
  *    handles (0x00020001/0x00020002) and ignore the resource name.
  *    GetStockObject accepts indices 0..19 and returns 0x00040000+index;

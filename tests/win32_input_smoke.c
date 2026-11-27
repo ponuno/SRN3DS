@@ -153,6 +153,116 @@ int main(void) {
     CHECK(!method(cpu, kvt, 9, a, 3, &r) && r == 0);
     CHECK(M8(DATA + 0x380 + 0x1C) == 0);
 
+    /* Analog dead zone: inside +-20 is exactly zero, outside it rescales so the
+     * full travel still reaches +-32767 and over-range is clamped. */
+    CHECK(win32_input_stick_axis(0, 20, 32767) == 0);
+    CHECK(win32_input_stick_axis(20, 20, 32767) == 0);
+    CHECK(win32_input_stick_axis(-20, 20, 32767) == 0);
+    CHECK(win32_input_stick_axis(21, 20, 32767) > 0);
+    CHECK(win32_input_stick_axis(-21, 20, 32767) < 0);
+    CHECK(win32_input_stick_axis(156, 20, 32767) == 32767);
+    CHECK(win32_input_stick_axis(-156, 20, 32767) == -32767);
+    CHECK(win32_input_stick_axis(200, 20, 32767) == 32767);
+
+    /* Touch geometry: default is the full-surface trackpad; the letterbox fit
+     * keeps 400:240 and ignores taps in the bars. */
+    {
+        int32_t tx, ty;
+        Win32InputTouchViewport vp = win32_input_touch_fit(320, 240, 1);
+        CHECK(vp.x == 0 && vp.y == 0 && vp.w == 320 && vp.h == 240);
+        CHECK(!win32_input_touch_map(&vp, 0, 0, &tx, &ty) && tx == 0 && ty == 0);
+        CHECK(!win32_input_touch_map(&vp, 319, 239, &tx, &ty) && tx == 399 && ty == 239);
+        CHECK(!win32_input_touch_map(&vp, 160, 120, &tx, &ty) && tx == 200 && ty == 120);
+        vp = win32_input_touch_fit(320, 240, 0);
+        CHECK(vp.x == 0 && vp.y == 24 && vp.w == 320 && vp.h == 192);
+        CHECK(win32_input_touch_map(&vp, 160, 0, &tx, &ty) == -1);
+        CHECK(win32_input_touch_map(&vp, 160, 216, &tx, &ty) == -1);
+        CHECK(!win32_input_touch_map(&vp, 160, 24, &tx, &ty) && tx == 200 && ty == 0);
+        CHECK(!win32_input_touch_map(&vp, 160, 215, &tx, &ty) && tx == 200 && ty == 239);
+        CHECK(win32_input_touch_stretch() == 1);
+        CHECK(win32_input_touch(1, 319, 239) == 0);
+        a[0] = 0x01; CHECK(!U(GetAsyncKeyState, a, 1) && (r & 0x8000));
+        a[0] = DATA + 0x520; CHECK(!U(GetCursorPos, a, 1) && r == 1);
+        CHECK(M32(DATA + 0x520) == 399 && M32(DATA + 0x524) == 239);
+        CHECK(win32_input_touch(0, 0, 0) == 0);
+        a[0] = 0x01; CHECK(!U(GetAsyncKeyState, a, 1) && !(r & 0x8000));
+        /* A touch release must not clear the legacy profile's A-as-click. */
+        CHECK(!win32_input_set_profile("legacy"));
+        win32_input_apply_pad(WIN32_INPUT_PAD_A);
+        CHECK(win32_input_touch(0, 0, 0) == 0);
+        a[0] = 0x01; CHECK(!U(GetAsyncKeyState, a, 1) && (r & 0x8000));
+        win32_input_apply_pad(0);
+        CHECK(!win32_input_set_profile("menu"));
+    }
+
+    /* Keyboard messages: the async low bit is a one-shot edge, while a held key
+     * repeats WM_KEYDOWN lazily with a repeat count (never a second low bit). */
+    {
+        Win32InputMessage msg;
+        while (win32_input_peek_message(&msg, 1)) {}
+        win32_input_set_key_repeat(0, 0);          /* repeat on every peek */
+        win32_input_set_key('K', 1);
+        a[0] = 'K'; CHECK(!U(GetAsyncKeyState, a, 1) && (r & 0x8000) && (r & 1));
+        a[0] = 'K'; CHECK(!U(GetAsyncKeyState, a, 1) && (r & 0x8000) && !(r & 1));
+        a[0] = 'K'; CHECK(!U(GetKeyState, a, 1) && (r & 0x8000));
+        CHECK(win32_input_peek_message(&msg, 1) &&
+              msg.message == WIN32_INPUT_WM_KEYDOWN && msg.wparam == 'K');
+        CHECK((msg.lparam & 0xffff) == 1);
+        CHECK(!(msg.lparam & 0x40000000u) && !(msg.lparam & 0x80000000u));
+        CHECK((msg.lparam >> 16) == 0x25);          /* DIK_K scan code */
+        CHECK(win32_input_peek_message(&msg, 1) &&
+              msg.message == WIN32_INPUT_WM_KEYDOWN && msg.wparam == 'K');
+        CHECK((msg.lparam & 0xffff) >= 1 && (msg.lparam & 0x40000000u));
+        win32_input_set_key('K', 0);
+        while (win32_input_peek_message(&msg, 1)) {
+            if (msg.message == WIN32_INPUT_WM_KEYUP) break;
+        }
+        CHECK(msg.message == WIN32_INPUT_WM_KEYUP && msg.wparam == 'K');
+        CHECK((msg.lparam & 0x80000000u) && (msg.lparam & 0x40000000u));
+        win32_input_set_key_repeat(500, 33);
+
+        /* The guest-facing PeekMessageA consumes the same queue. */
+        M32(DATA + 0x800) = 0xAAAAAAAAu;
+        win32_input_set_key('M', 1);
+        a[0] = DATA + 0x800; a[1] = 0; a[2] = 0; a[3] = 1; a[4] = 0;
+        CHECK(!U(PeekMessageA, a, 5) && r == 1);
+        CHECK(M32(DATA + 0x800 + 4) == WIN32_INPUT_WM_KEYDOWN &&
+              M32(DATA + 0x800 + 8) == 'M');
+        CHECK((M32(DATA + 0x800 + 12) & 0xffff) == 1);
+        win32_input_set_key('M', 0);
+        a[0] = DATA + 0x800; a[1] = 0; a[2] = 0; a[3] = 1; a[4] = 0;
+        CHECK(!U(PeekMessageA, a, 5) && r == 1);
+        CHECK(M32(DATA + 0x800 + 4) == WIN32_INPUT_WM_KEYUP &&
+              M32(DATA + 0x800 + 8) == 'M');
+        CHECK(M32(DATA + 0x800 + 12) & 0x80000000u);
+        a[0] = DATA + 0x800; a[1] = 0; a[2] = 0; a[3] = 1; a[4] = 0;
+        CHECK(!U(PeekMessageA, a, 5) && r == 0);   /* queue drained */
+    }
+
+    /* Focus loss releases held keys and touches, emits key-up events and leaves
+     * GetAsyncKeyState/GetKeyState clear; focus gain presses nothing. */
+    {
+        Win32InputMessage msg;
+        while (win32_input_peek_message(&msg, 1)) {}
+        win32_input_set_key('J', 1);
+        CHECK(win32_input_touch(1, 160, 120) == 0);
+        CHECK(win32_input_focused());
+        win32_input_set_focus(0);
+        CHECK(!win32_input_focused());
+        a[0] = 'J'; CHECK(!U(GetAsyncKeyState, a, 1) && !(r & 0x8000));
+        a[0] = 'J'; CHECK(!U(GetKeyState, a, 1) && !(r & 0x8000));
+        a[0] = 0x01; CHECK(!U(GetAsyncKeyState, a, 1) && !(r & 0x8000));
+        int saw_j_up = 0;
+        while (win32_input_peek_message(&msg, 1))
+            if (msg.message == WIN32_INPUT_WM_KEYUP && msg.wparam == 'J') saw_j_up = 1;
+        CHECK(saw_j_up);
+        CHECK(win32_input_touch(1, 160, 120) == 0); /* accepted but ignored */
+        a[0] = 0x01; CHECK(!U(GetAsyncKeyState, a, 1) && !(r & 0x8000));
+        win32_input_set_focus(1);
+        CHECK(win32_input_focused());
+        CHECK(!win32_input_peek_message(&msg, 1));   /* no fake key on gain */
+    }
+
     /* Mouse device with a 16-byte DIMOUSESTATE. */
     uint32_t mouse;
     CHECK(!open_device(cpu, di, GUID_MOUSE, &mouse, &r));
