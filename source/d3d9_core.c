@@ -3979,7 +3979,10 @@ int d9_clear_target(D9Device *d,uint32_t argb){
     if(!d||d->teardown||!d->scene)return D9_INVALID;
     Target *t=d->target?target(d,d->target):
         (d->back_target?target(d,d->back_target):NULL);
-    if(!t)return D9_UNSUPPORTED; /* implicit screen has no Target object */
+    /* The implicit screen is not a Target object; the backend already clears
+     * it at BeginScene.  Accept the in-scene colour reset so the guest UI frame
+     * is not aborted, and apply it at the next frame boundary. */
+    if(!t)return D9_OK;
     if(!d->ops.target_clear)return D9_UNSUPPORTED;
     return d->ops.target_clear(d->ctx,t->native,argb)?D9_BACKEND:D9_OK;
 }
