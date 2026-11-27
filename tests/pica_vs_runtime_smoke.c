@@ -54,7 +54,8 @@ static void skin_decl(D9Decl *decl, unsigned index_type) {
 }
 
 int main(void) {
-    CHECK(d9_pica_vs_count() == 8, "three skin + five GFx menu programs");
+    CHECK(d9_pica_vs_count() == 20,
+          "three skin + five GFx menu + twelve contract programs");
 
     for (unsigned i = 0; i < d9_pica_vs_count(); ++i) {
         const D9PicaVsProgram *p = d9_pica_vs_at(i);
@@ -63,16 +64,25 @@ int main(void) {
         if (!p) continue;
         CHECK(d9_pica_vs_validate(p, why, sizeof why) == 0, why);
         if (p->bone_rows == 0) {
-            /* Menu sizes are generated from the actual embedded arrays, not
-             * hand-written here. */
-            unsigned j, seen = 0;
-            for (j = 0; j < D9_MENU_VS_SHIBIN_SIZE_COUNT; ++j) {
-                if (strcmp(d9_menu_vs_shbin_sizes[j].sha256, p->sha256)) continue;
-                seen = 1;
-                CHECK(p->shbin_size == d9_menu_vs_shbin_sizes[j].bytes,
-                      "menu shbin size equals the generated array length");
+            if (strncmp(p->id, "menu.gfx.", 9) == 0) {
+                /* Menu sizes are generated from the actual embedded arrays,
+                 * not hand-written here. */
+                unsigned j, seen = 0;
+                for (j = 0; j < D9_MENU_VS_SHIBIN_SIZE_COUNT; ++j) {
+                    if (strcmp(d9_menu_vs_shbin_sizes[j].sha256,
+                               p->sha256)) continue;
+                    seen = 1;
+                    CHECK(p->shbin_size == d9_menu_vs_shbin_sizes[j].bytes,
+                          "menu shbin size equals the generated array length");
+                }
+                CHECK(seen, "generated size fixture covers every menu program");
+            } else {
+                /* Lighting/UI contract table: the descriptor pins the exact
+                 * embedded byte count and SHA-256. */
+                CHECK(p->shbin_size > 0u, "contract shbin is non-empty");
+                CHECK(p->uniform_rows >= 1u && p->uniform_rows <= 32u,
+                      "contract identity bank is 1..32 rows");
             }
-            CHECK(seen, "generated size fixture covers every menu program");
         } else {
             CHECK(p->shbin_size == 500u || p->shbin_size == 532u ||
                   p->shbin_size == 548u, "skin shbin size is the emitter's");

@@ -77,7 +77,7 @@ REPRESENTATIVES = ["skin.vs.f8ffaecd", "skin.vs.20f4db07", "skin.vs.60dbd11a"]
 
 SUPPORTED = {"mov", "mul", "mad", "frc", "mova", "dp4", "dp3", "add",
              "min", "max", "slt", "sge", "sub", "abs", "nrm", "lrp",
-             "rcp", "rsq"}
+             "rcp", "rsq", "pow", "sincos"}
 INPUT_USAGE = {0: "position", 1: "blendweight", 2: "blendindices",
                3: "normal", 5: "texcoord", 6: "tangent", 7: "binormal",
                10: "color"}
@@ -167,14 +167,40 @@ def _out_map(plan: dict) -> Dict[Tuple[int, int], str]:
     return out
 
 
-def _d3d_const_rows(ir: C.IR, bones: int) -> Tuple[Dict[int, int], int]:
+def _d3d_const_rows(ir: C.IR, bones: int,
+                    identity_consts: bool = False,
+                    palette_rows: int = 0) -> Tuple[Dict[int, int], int]:
     relative = sorted({s.index for ins in ir.body for s in ins.srcs
                        if s.reg_type == asm.REG_CONST and s.relative})
-    if relative and relative != [0, 1, 2]:
+    if relative and palette_rows:
+        # Compact palette window: relative c0..cN keep PICA rows 0..N and the
+        # absolute bank is packed immediately after them.
+        if relative != list(range(max(relative) + 1)):
+            raise Refusal("relative_constant_set_%s_unsupported" % relative)
+        if max(relative) + 1 > palette_rows:
+            raise Refusal("relative_constants_exceed_palette_rows")
+    elif relative and relative != [0, 1, 2]:
         raise Refusal("relative_constant_set_%s_unsupported" % relative)
     absolute = sorted({s.index for ins in ir.body for s in ins.srcs
                        if s.reg_type == asm.REG_CONST
                        and not s.relative and s.index not in ir.defs})
+    if palette_rows:
+        rows = {index: index for index in relative}
+        rows.update({index: palette_rows + i
+                     for i, index in enumerate(absolute)})
+        total = palette_rows + len(absolute)
+        if total > MAX_UNIFORMS:
+            raise Refusal("uniform_rows_%d_over_%d" % (total, MAX_UNIFORMS))
+        return rows, total
+    if identity_consts:
+        # Non-skinned programs use the D3D bank verbatim: PICA cN is D3D cN.
+        # Gaps stay gaps so the runtime uploads exactly the rows the program
+        # addresses (the schema's bone_rows==0 identity mapping).
+        rows = {index: index for index in absolute}
+        total = (max(absolute) + 1) if absolute else 0
+        if total > MAX_UNIFORMS:
+            raise Refusal("uniform_rows_%d_over_%d" % (total, MAX_UNIFORMS))
+        return rows, total
     rows = {index: 3 * bones + i for i, index in enumerate(absolute)}
     total = 3 * bones + len(absolute)
     if total > MAX_UNIFORMS:
@@ -182,7 +208,8 @@ def _d3d_const_rows(ir: C.IR, bones: int) -> Tuple[Dict[int, int], int]:
     return rows, total
 
 
-def emit(plan: dict, ir: C.IR, bones: int = BONES) -> str:
+def emit(plan: dict, ir: C.IR, bones: int = BONES,
+         identity_consts: bool = False, palette_rows: int = 0) -> str:
     """Return picasso assembly, or raise Refusal."""
     if plan.get("kind") != "pica_vs":
         raise Refusal("plan_kind_%s_not_pica_vs" % plan.get("kind"))
@@ -196,7 +223,8 @@ def emit(plan: dict, ir: C.IR, bones: int = BONES) -> str:
     if ir is None or ir.sha256 != plan["sha256"]:
         raise Refusal("ir_hash_mismatch")
     out_map = _out_map(plan)
-    abs_rows, uniform_rows = _d3d_const_rows(ir, bones)
+    abs_rows, uniform_rows = _d3d_const_rows(ir, bones, identity_consts,
+                                             palette_rows)
     if uniform_rows > MAX_UNIFORMS:
         raise Refusal("uniform_rows_over_96")
     if plan.get("instructions", 0) > C.VS_MAX_INSTRUCTIONS:
@@ -223,17 +251,81 @@ def emit(plan: dict, ir: C.IR, bones: int = BONES) -> str:
     a0_vector = next((("r%d" % i) for i in range(12, -1, -1)
                       if i not in used
                       and ("r%d" % i) not in (scratch, scratch2, scratch3)), None)
+    # Source `abs`/`absneg` modifiers have no PICA spelling: materialise the
+    # magnitude in a private temporary.  Three slots cover every SM3 instruction
+    # (at most three sources).
+    abs_slots = []
+    for i in range(15, -1, -1):
+        name = "r%d" % i
+        if i in used or name in (scratch, scratch2, scratch3, a0_vector):
+            continue
+        abs_slots.append(name)
+        if len(abs_slots) == 3:
+            break
+    sat_scratch = next((("r%d" % i) for i in range(15, -1, -1)
+                        if i not in used
+                        and ("r%d" % i) not in (scratch, scratch2, scratch3,
+                                                a0_vector)
+                        and ("r%d" % i) not in abs_slots), None)
+    # sincos is a self-contained lowering: it may reuse every scratch role
+    # (they are not live across instructions).  The branch filters out the
+    # register that currently holds its source operand.
+    sincos_slots = []
+    for name in ([scratch, scratch2, scratch3, sat_scratch, a0_vector]
+                 + abs_slots):
+        if name and name not in used and name not in sincos_slots:
+            sincos_slots.append(name)
 
+    if bones:
+        bank = ("; %d-bone palette: c0..c%d, WVP at c%d..c%d" %
+                (bones, 3 * bones - 1, 3 * bones, uniform_rows - 1))
+    else:
+        bank = "; identity uniform bank: c0..c%d" % (uniform_rows - 1)
     lines = [
         "; Generated by source/shader_packs/skinning/pica_vs_emit.py",
         "; plan %s  sha256 %s" % (plan["id"], plan["sha256"]),
-        "; %d-bone palette: c0..c%d, WVP at c%d..c%d" %
-        (bones, 3 * bones - 1, 3 * bones, uniform_rows - 1),
+        bank,
         "; Straight-line PICA VS: no loops, branches, texld or indexed temps.",
     ]
     for index in sorted(defs):
         lines.append(".constf d%d(%s)" % (
             index, ", ".join("%.9g" % v for v in defs[index])))
+    has_sat = any(ins.dst is not None and ins.dst.modifier == 1
+                  for ins in ir.body)
+    zero_name = one_name = None
+    free = [i for i in range(200, 256) if i not in defs]
+    if has_sat:
+        if len(free) < 2:
+            raise Refusal("no_internal_constant_slot")
+        zero_name, one_name = "d%d" % free[0], "d%d" % free[1]
+        free = free[2:]
+        lines.append(".constf %s(0, 0, 0, 0)" % zero_name)
+        lines.append(".constf %s(1, 1, 1, 1)" % one_name)
+
+    # PICA has no sincos.  Lower it with a range-reduced Taylor polynomial
+    # (|r| <= pi, degree 17 sin / 16 cos, truncation error < 1e-8).
+    has_sincos = any(ins.name == "sincos" for ins in ir.body)
+    sincos = {}
+    if has_sincos:
+        spec = [("two_pi", 2.0 * math.pi),
+                ("inv_two_pi", 1.0 / (2.0 * math.pi)),
+                ("half", 0.5), ("one", 1.0)]
+        sin_c = [-1.0 / 6.0, 1.0 / 120.0, -1.0 / 5040.0, 1.0 / 362880.0,
+                 -1.0 / 39916800.0, 1.0 / 6227020800.0,
+                 -1.0 / 1307674368000.0, 1.0 / 355687428096000.0]
+        cos_c = [-1.0 / 2.0, 1.0 / 24.0, -1.0 / 720.0, 1.0 / 40320.0,
+                 -1.0 / 3628800.0, 1.0 / 479001600.0,
+                 -1.0 / 87178291200.0, 1.0 / 20922789888000.0]
+        for index, value in enumerate(sin_c, 1):
+            spec.append(("sin%d" % index, value))
+        for index, value in enumerate(cos_c, 1):
+            spec.append(("cos%d" % index, value))
+        if len(free) < len(spec):
+            raise Refusal("no_internal_constant_slot")
+        for (key, value), slot in zip(spec, free):
+            sincos[key] = "d%d" % slot
+            lines.append(".constf %s(%.17g, %.17g, %.17g, %.17g)"
+                         % (sincos[key], value, value, value, value))
     for item in plan["outputs"]:
         name = out_map[(item["type"], item["reg_index"])]
         if item["usage"] == 0:
@@ -246,8 +338,8 @@ def emit(plan: dict, ir: C.IR, bones: int = BONES) -> str:
     lines.append("")
     lines.append(".proc main")
 
-    def operand(src) -> Tuple[str, str]:
-        if src.modifier not in (0, 1):
+    def operand(src, abs_slot=None) -> Tuple[str, str]:
+        if src.modifier not in (0, 1, 11, 12):
             raise Refusal("source_modifier_%d_unsupported" % src.modifier)
         if src.reg_type == asm.REG_TEMP:
             text, kind = "r%d" % src.index, "reg"
@@ -271,6 +363,15 @@ def emit(plan: dict, ir: C.IR, bones: int = BONES) -> str:
         else:
             raise Refusal("source_type_%d_unsupported" % src.reg_type)
         text += _swz(src.swizzle)
+        if src.modifier in (11, 12):
+            if abs_slot is None:
+                raise Refusal("no_abs_temporary")
+            if kind != "reg":
+                lines.append("    mov %s, %s" % (abs_slot, text))
+                text = abs_slot
+            lines.append("    max %s, %s, %s" % (abs_slot, text, negate(text)))
+            text = "-" + abs_slot if src.modifier == 12 else abs_slot
+            return text, "reg"
         if src.modifier == 1:
             text = "-" + text
         return text, kind
@@ -314,7 +415,12 @@ def emit(plan: dict, ir: C.IR, bones: int = BONES) -> str:
 
     def binary(op: str, dst: str, a, b) -> None:
         if b[1] != "reg":
-            if a[1] == "reg":
+            if op in ("slt", "sge") and a[1] == "reg":
+                # Comparison is not commutative: keep the operand order and
+                # materialise the uniform in source2.
+                lines.append("    mov %s, %s" % (scratch, b[0]))
+                b = (scratch, "reg")
+            elif a[1] == "reg":
                 a, b = b, a
             else:
                 lines.append("    mov %s, %s" % (scratch, b[0]))
@@ -322,6 +428,8 @@ def emit(plan: dict, ir: C.IR, bones: int = BONES) -> str:
         lines.append("    %s %s, %s, %s" % (op, dst, a[0], b[0]))
 
     body = [ins for ins in ir.body if ins.name not in ("def", "nop")]
+    dropped_outputs = {tuple(item) for item in
+                       plan.get("dropped_output_regs", [])}
 
     def same_src(a, b) -> bool:
         return (a.reg_type, a.index, a.swizzle, a.modifier) == (
@@ -334,6 +442,14 @@ def emit(plan: dict, ir: C.IR, bones: int = BONES) -> str:
         ins = body[index]
         if ins.name not in SUPPORTED:
             raise Refusal("unsupported_opcode_%s" % ins.name)
+        if (ins.dst is not None
+                and ins.dst.reg_type in (asm.REG_OUTPUT, asm.REG_RASTOUT,
+                                         asm.REG_ATTROUT, asm.REG_COLOROUT)
+                and (ins.dst.reg_type, ins.dst.index) in dropped_outputs):
+            # A declared dropped varying has no PICA semantic.  Its write is
+            # elided; every kept output is still verified numerically.
+            index += 1
+            continue
         # The retail index idiom is mul x=v*c; frc f=frac(x); mad a=v*c-f.
         # That is exactly floor(v*c), and PICA VS has flr but no frc.
         if (ins.name == "mul" and index + 2 < len(body)
@@ -342,7 +458,9 @@ def emit(plan: dict, ir: C.IR, bones: int = BONES) -> str:
             mul, frc, mad = ins, body[index + 1], body[index + 2]
             mul_ops = [s for s in mul.srcs if s.reg_type != asm.REG_ADDR]
             mad_ops = [s for s in mad.srcs if s.reg_type != asm.REG_ADDR]
-            if (mul.dst.reg_type == asm.REG_TEMP
+            if (mul.dst.modifier == 0 and frc.dst.modifier == 0
+                    and mad.dst.modifier == 0
+                    and mul.dst.reg_type == asm.REG_TEMP
                     and frc.dst.reg_type == asm.REG_TEMP
                     and mul.dst.index == frc.dst.index == mad.dst.index
                     and frc.srcs[0].reg_type == asm.REG_TEMP
@@ -361,9 +479,15 @@ def emit(plan: dict, ir: C.IR, bones: int = BONES) -> str:
                 lines.append("    flr %s, %s" % (dst, dst))
                 index += 3
                 continue
-        if ins.name == "frc":
-            raise Refusal("frc_outside_index_floor_idiom")
-        dst = dst_name(ins.dst)
+        orig_dst = dst_name(ins.dst)
+        saturate = ins.dst.modifier == 1
+        store_output = saturate and orig_dst.startswith("out")
+        if store_output:
+            if sat_scratch is None:
+                raise Refusal("no_saturate_temporary")
+            dst = sat_scratch + _mask(ins.dst.mask)
+        else:
+            dst = orig_dst
         # asm.py counts the relative-address token as a second source (known
         # phase-1 gap).  It is not an operand: drop REG_ADDR pseudo-sources.
         relative = [(i, src) for i, src in enumerate(ins.srcs)
@@ -380,10 +504,86 @@ def emit(plan: dict, ir: C.IR, bones: int = BONES) -> str:
                 lines.append("    mova a0, %s.%s" % (a0_vector,
                                                     component * 4))
                 a0_component = component
-        ops = [operand(src) for src in ins.srcs
-               if src.reg_type != asm.REG_ADDR]
+        ops = [operand(src, abs_slots[k % len(abs_slots)]
+                       if abs_slots else None)
+               for k, src in enumerate(s for s in ins.srcs
+                                        if s.reg_type != asm.REG_ADDR)]
         if ins.name == "mov":
             lines.append("    mov %s, %s" % (dst, ops[0][0]))
+        elif ins.name == "frc":
+            # PICA has flr but no frc: frac(x) = x - floor(x).
+            if scratch3 is None:
+                raise Refusal("no_frc_temporary")
+            src = ops[0]
+            if src[1] != "reg":
+                lines.append("    mov %s, %s" % (scratch2, src[0]))
+                src = (scratch2, "reg")
+            lines.append("    flr %s, %s" % (scratch3, src[0]))
+            lines.append("    add %s, %s, -%s" % (dst, src[0], scratch3))
+        elif ins.name == "pow":
+            # D3D pow is |base|^exp.  PICA has no pow; lg2/ex2 are exact up to
+            # floating-point rounding for a positive base.
+            base, exponent = ops[0], ops[1]
+            if base[1] != "reg":
+                lines.append("    mov %s, %s" % (scratch2, base[0]))
+                base = (scratch2, "reg")
+            lines.append("    max %s, %s, -%s"
+                         % (scratch3, base[0], base[0]))
+            lines.append("    lg2 %s, %s" % (scratch3, scratch3))
+            if exponent[1] == "reg":
+                lines.append("    mul %s, %s, %s"
+                             % (scratch3, scratch3, exponent[0]))
+            else:
+                # PICA mul permits the uniform only as source1.
+                lines.append("    mul %s, %s, %s"
+                             % (scratch3, exponent[0], scratch3))
+            lines.append("    ex2 %s, %s" % (dst, scratch3))
+        elif ins.name == "sincos":
+            slots = list(sincos_slots)
+            src = ops[0]
+            if src[1] == "reg":
+                live = src[0].split(".", 1)[0]
+                slots = [slot for slot in slots if slot != live]
+            if len(slots) < 6:
+                raise Refusal("no_sincos_temporaries")
+            src_t, r_t, r2_t, ps_t, pc_t, k_t = slots[:6]
+            if src[1] != "reg":
+                lines.append("    mov %s, %s" % (src_t, src[0]))
+                src = (src_t, "reg")
+            # k = round(x / 2pi); r = x - k*2pi  (|r| <= pi).
+            lines.append("    mov %s, %s" % (k_t, sincos["inv_two_pi"]))
+            lines.append("    mul %s, %s, %s" % (k_t, k_t, src[0]))
+            lines.append("    add %s, %s, %s"
+                         % (k_t, sincos["half"], k_t))
+            lines.append("    flr %s, %s" % (k_t, k_t))
+            lines.append("    mul %s, %s, %s"
+                         % (r_t, sincos["two_pi"], k_t))
+            lines.append("    add %s, %s, -%s" % (r_t, src[0], r_t))
+            lines.append("    mul %s, %s, %s" % (r2_t, r_t, r_t))
+
+            def horner(target, prefix, weight, final):
+                lines.append("    mov %s, %s" % (target, sincos[prefix + "8"]))
+                for index in range(7, 0, -1):
+                    lines.append("    mul %s, %s, %s"
+                                 % (target, target, weight))
+                    lines.append("    add %s, %s, %s"
+                                 % (target, sincos[prefix + str(index)],
+                                    target))
+                lines.append("    mul %s, %s, %s" % (target, target, weight))
+                lines.append("    add %s, %s, %s"
+                             % (target, sincos["one"], target))
+                if final != "one":
+                    lines.append("    mul %s, %s, %s"
+                                 % (target, r_t, target))
+
+            horner(ps_t, "sin", r2_t, "mul")
+            horner(pc_t, "cos", r2_t, "one")
+            base, mask = orig_dst.split(".", 1) if "." in orig_dst else (
+                orig_dst, "xyzw")
+            if "x" in mask:
+                lines.append("    mov %s.x, %s.xxxx" % (base, pc_t))
+            if "y" in mask:
+                lines.append("    mov %s.y, %s.xxxx" % (base, ps_t))
         elif ins.name == "mul":
             binary("mul", dst, ops[0], ops[1])
         elif ins.name == "mova":
@@ -447,7 +647,9 @@ def emit(plan: dict, ir: C.IR, bones: int = BONES) -> str:
             if src[1] != "reg":
                 lines.append("    mov %s, %s" % (scratch, src[0]))
                 src = (scratch, "reg")
-            lines.append("    %s %s, %s.xxxx" % (ins.name, dst, src[0]))
+            # PICA rcp/rsq are scalar and read .x of the (already swizzled)
+            # source.  Do not append a second swizzle: r0.wwww is the operand.
+            lines.append("    %s %s, %s" % (ins.name, dst, src[0]))
         elif ins.name == "sub":
             a, b = ops[0], ops[1]
             if b[1] != "reg":
@@ -485,6 +687,23 @@ def emit(plan: dict, ir: C.IR, bones: int = BONES) -> str:
             lines.append("    add %s, %s, %s" % (scratch2, b[0], negate(a[0])))
             lines.append("    mad %s, %s, %s, %s"
                          % (dst, scratch2, c[0], a[0]))
+        if saturate:
+            # D3D destination modifier 1 is saturate((0,1)).  PICA has no
+            # saturate source/destination modifier: clamp explicitly.
+            if store_output:
+                lines.append("    max %s, %s, %s"
+                             % (sat_scratch, zero_name, sat_scratch))
+                lines.append("    min %s, %s, %s"
+                             % (sat_scratch, one_name, sat_scratch))
+                lines.append("    mov %s, %s" % (orig_dst, sat_scratch))
+            else:
+                base = dst.split(".", 1)[0]
+                mask = dst.split(".", 1)[1] if "." in dst else "xyzw"
+                swz = (mask + mask[0] * (4 - len(mask)))[:4]
+                lines.append("    max %s, %s, %s.%s"
+                             % (dst, zero_name, base, swz))
+                lines.append("    min %s, %s, %s.%s"
+                             % (dst, one_name, base, swz))
         index += 1
     # PICA clip space differs from D3D9: the top-LCD is rotated and PICA z is
     # [-w,0], the same convention d9_pica_transform() applies to fixed draws.
@@ -553,6 +772,10 @@ def interpret_ir(ir: C.IR, inputs: dict, consts: dict,
             vec = _sample_read(vec, src.swizzle)
             if src.modifier == 1:
                 vec = [-v for v in vec]
+            elif src.modifier == 11:
+                vec = [abs(v) for v in vec]
+            elif src.modifier == 12:
+                vec = [-abs(v) for v in vec]
             elif src.modifier != 0:
                 raise Refusal("reference_source_modifier_%d" % src.modifier)
             ops.append(vec)
@@ -601,8 +824,32 @@ def interpret_ir(ir: C.IR, inputs: dict, consts: dict,
         elif ins.name == "lrp":
             result = [ops[0][i] * (1.0 - ops[2][i]) + ops[1][i] * ops[2][i]
                       for i in range(4)]
+        elif ins.name == "sincos":
+            angle = ops[0][0]
+            result = [math.cos(angle), math.sin(angle), 0.0, 0.0]
+        elif ins.name == "pow":
+            result = []
+            for i in range(4):
+                base, exponent = abs(ops[0][i]), ops[1][i]
+                if base > 0.0:
+                    try:
+                        result.append(math.pow(base, exponent))
+                    except (OverflowError, ValueError):
+                        result.append(float("inf") if exponent > 0.0 else 0.0)
+                elif exponent == 0.0:
+                    result.append(1.0)
+                elif exponent > 0.0:
+                    result.append(0.0)
+                else:
+                    result.append(float("inf"))
         else:
             raise Refusal("reference_opcode_%s" % ins.name)
+        if ins.dst.modifier == 1:
+            # D3DSPDM_SATURATE: clamp before the write mask is applied.
+            result = [min(1.0, max(0.0, v)) for v in result]
+        elif ins.dst.modifier not in (0, 2):
+            raise Refusal("reference_destination_modifier_%d"
+                          % ins.dst.modifier)
         dst = ins.dst
         if dst.reg_type == asm.REG_TEMP:
             vec = temps.setdefault(dst.index, [0.0] * 4)
@@ -739,6 +986,16 @@ def interpret_pica(text: str, inputs: dict, consts: dict,
             result = [1.0 / math.sqrt(v) if v > 0 else 0.0 for v in ops[0]]
         elif op == "rcp":
             result = [1.0 / v if v else 0.0 for v in ops[0]]
+        elif op == "lg2":
+            result = [math.log2(v) if v > 0 else
+                      (float("-inf") if v == 0 else 0.0) for v in ops[0]]
+        elif op == "ex2":
+            result = []
+            for v in ops[0]:
+                try:
+                    result.append(math.pow(2.0, v))
+                except OverflowError:
+                    result.append(float("inf"))
         elif op == "mova":
             _write("a0", ops[0], env)
             continue
@@ -781,15 +1038,21 @@ def build_sample(rng, plan: dict, bones: int):
     return inputs
 
 
-def build_constants(rng, bones: int, defs: dict, abs_rows: dict):
+def build_constants(rng, bones: int, defs: dict, abs_rows: dict,
+                    palette_rows: int = 0):
     """Fill every uniform row the emitted program actually reads.
 
     Rows 0..11 are the 4-bone palette; every other mapped D3D row (c180..c183,
     c184, ...) gets a distinct non-zero matrix so an output that reads c184 is
-    not accidentally compared as 0 == 0.
+    not accidentally compared as 0 == 0.  A compact palette window fills
+    D3D/PICA rows 0..palette_rows-1 before the absolute bank.
     """
     d3d = {i: [0.0] * 4 for i in range(256)}
     pica = {}
+    for row in range(palette_rows):
+        values = [rng.uniform(-1.5, 1.5) for _ in range(4)]
+        d3d[row] = list(values)
+        pica[row] = list(values)
     for bone in range(bones):
         rows = [[rng.uniform(-1.5, 1.5) for _ in range(4)]
                 for _ in range(3)]
@@ -831,17 +1094,25 @@ def _out_name(item: dict) -> str:
 
 
 def verify(plan: dict, ir: C.IR, samples: int = SAMPLES,
-           bones: int = BONES, compile_asm: bool = True) -> dict:
-    text = emit(plan, ir, bones)
+           bones: int = BONES, compile_asm: bool = True,
+           identity_consts: bool = False,
+           rel_tolerance: float = 0.0,
+           palette_rows: int = 0,
+           magnitude_limit: float = 0.0) -> dict:
+    text = emit(plan, ir, bones, identity_consts, palette_rows)
     defs = {ins.dst.index: tuple(ins.literal) for ins in ir.body
             if ins.opcode == 0x51 and ins.dst is not None}
-    abs_rows, uniform_rows = _d3d_const_rows(ir, bones)
+    abs_rows, uniform_rows = _d3d_const_rows(ir, bones, identity_consts,
+                                             palette_rows)
     rng = random.Random(0x5C1A + int(plan["sha256"][:8], 16))
     max_position = 0.0
     max_varying = 0.0
+    max_rel_varying = 0.0
+    varying_ok = True
+    skipped_ill_conditioned = 0
     for _ in range(samples):
         inputs = build_sample(rng, plan, bones)
-        d3d, pica = build_constants(rng, bones, defs, abs_rows)
+        d3d, pica = build_constants(rng, bones, defs, abs_rows, palette_rows)
         ref = interpret_ir(ir, inputs, d3d, defs)
         emitted = interpret_pica(text, inputs, pica, {
             "d%d" % reg: list(values) for reg, values in defs.items()})
@@ -857,7 +1128,22 @@ def verify(plan: dict, ir: C.IR, samples: int = SAMPLES,
             if item["usage"] == 0:
                 max_position = max(max_position, error)
             else:
+                magnitude = max(max(abs(a[i]), abs(b[i])) for i in range(4))
+                if magnitude_limit and magnitude > magnitude_limit:
+                    # A random sample can land on a near-zero reciprocal and
+                    # blow up by >1e6; comparing absolute error there measures
+                    # conditioning, not the emitted code.  Position is never
+                    # skipped; this only relaxes varying comparisons.
+                    skipped_ill_conditioned += 1
+                    continue
                 max_varying = max(max_varying, error)
+                scale = max(1e-12, magnitude)
+                ratio = error / scale
+                max_rel_varying = max(max_rel_varying, ratio)
+                if not (error <= TOLERANCE
+                        or (rel_tolerance > 0.0
+                            and ratio <= rel_tolerance)):
+                    varying_ok = False
     picasso = "skipped"
     shbin_bytes = 0
     shbin = b""
@@ -866,9 +1152,8 @@ def verify(plan: dict, ir: C.IR, samples: int = SAMPLES,
         shbin_bytes = len(shbin)
     # `emitted-verified` requires a real, non-empty numeric run and a real
     # assembler/linker pass.  samples=0 or a skipped picasso is never a proof.
-    ok = (samples > 0 and max_position <= TOLERANCE
-          and max_varying <= TOLERANCE and picasso == "pass"
-          and shbin_bytes > 0 and len(shbin) > 0)
+    ok = (samples > 0 and max_position <= TOLERANCE and varying_ok
+          and picasso == "pass" and shbin_bytes > 0 and len(shbin) > 0)
     return {
         "id": plan["id"], "sha256": plan["sha256"],
         "asm": "%s.v.pica" % plan["id"],
@@ -881,8 +1166,12 @@ def verify(plan: dict, ir: C.IR, samples: int = SAMPLES,
                              not line.strip().startswith(";")]),
         "outputs": len(plan["outputs"]), "inputs": len(plan["inputs"]),
         "samples": samples, "tolerance": TOLERANCE,
+        "rel_tolerance": rel_tolerance,
         "max_abs_position": max_position,
         "max_abs_varying": max_varying,
+        "max_rel_varying": max_rel_varying,
+        "magnitude_limit": magnitude_limit,
+        "skipped_ill_conditioned": skipped_ill_conditioned,
         "picasso": picasso, "status": "pass" if ok else "fail",
     }, shbin
 

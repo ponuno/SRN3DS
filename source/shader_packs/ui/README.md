@@ -6,7 +6,7 @@ menu/UI pixel and vertex shaders: A8 atlas copies, text tint, simple colour math
 
 * census families: `ui/interface`
 * chunks: **314** / unique hashes: **113**
-* coverage: 0 translated, 0 draw-enabled, 113 refused
+* coverage: 34 translated, 6 draw-enabled, 73 refused
 * first step: re-plug the certified A8 text plan; keep draw blocked
 
 `manifest.json` lists every bytecode SHA-256 in this pack together with its
