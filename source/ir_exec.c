@@ -128,16 +128,18 @@ static int cc_true(unsigned cc, const Flags *f) {
     }
 }
 
-/* Exact copy of the AOT rep-movsd helper (lift_prelude.h rt_movsd) so the IR
- * and AOT tiers agree on overlapping forward copies. */
+/* Exact copy of the AOT rep-movsd helper's *semantics* (lift_prelude.h
+ * rt_movsd), but the non-overlapping copy is page-windowed. Two cross-page
+ * n3ds_guest_ptr() calls are unsafe in this runtime: the second bridge can free
+ * the bridge underlying the first pointer, which silently drops the copy (that
+ * is the NavMeshInfoMap drain crash). n3ds_ir_memmove() resolves one page at a
+ * time. The overlapping case keeps the forward dword loop, exactly like x86. */
 static void rep_movsd(uint32_t n, uint32_t dst, uint32_t src) {
     if (!n) return;
     if (n > UINT32_MAX / 4) rt_unimpl(NULL, src, "rep movsd count");
-    (void)n3ds_guest_ptr(dst, (size_t)n * 4);
-    (void)n3ds_guest_ptr(src, (size_t)n * 4);
     if (dst <= src || (uint64_t)dst >= (uint64_t)src + (uint64_t)n * 4) {
-        memmove(n3ds_guest_ptr(dst, (size_t)n * 4), n3ds_guest_ptr(src, (size_t)n * 4),
-                (size_t)n * 4);
+        if (n3ds_ir_memmove(dst, src, (size_t)n * 4))
+            rt_unimpl(NULL, src, "rep movsd range");
         IR_WATCH("ir-rep-movsd");
     } else {
         for (uint32_t k = 0; k < n; k++) M32(dst + 4 * k) = M32(src + 4 * k);

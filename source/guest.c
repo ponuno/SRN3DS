@@ -142,10 +142,73 @@ static int guest_pc_ring_enabled(void) {
         g_pc_thread_on = getenv("N3DS_PC_RING") && *getenv("N3DS_PC_RING") ? 1 : 0;
     return g_pc_thread_on;
 }
+/* TESV_NAVI_BLOCK=1: block-entry evidence for the NavMeshInfoMap drain
+ * (0x5fc640).  The IR hook hands us esp/ecx/eax; guest_watch.memory is the
+ * live guest map, so the locals of the frame can be read directly. */
+static int g_navi_block = -1;
+static uint32_t gb_rd(uint32_t a) {
+    uint32_t v = 0;
+    if (guest_watch.memory) (void)guest_read32(guest_watch.memory, a, &v);
+    return v;
+}
+static void guest_ir_block_trace(uint32_t pc, unsigned thread, uint32_t esp,
+                                 uint32_t ecx, uint32_t eax) {
+    if (g_navi_block < 0) {
+        const char *v = getenv("TESV_NAVI_BLOCK");
+        g_navi_block = (v && *v && strcmp(v, "0")) ? 1 : 0;
+    }
+    if (!g_navi_block || !guest_watch.memory) return;
+    if (pc >= 0x005fc640u && pc < 0x005fc700u) {
+        fprintf(stderr, "[naviblk] t%u pc=%08x esp=%08x ecx=%08x eax=%08x "
+                "locals %08x %08x %08x %08x %08x %08x\n",
+                thread, (unsigned)pc, (unsigned)esp, (unsigned)ecx,
+                (unsigned)eax, (unsigned)gb_rd(esp + 0x68),
+                (unsigned)gb_rd(esp + 0x6c), (unsigned)gb_rd(esp + 0x70),
+                (unsigned)gb_rd(esp + 0x74), (unsigned)gb_rd(esp + 0x78),
+                (unsigned)gb_rd(esp + 0x7c));
+        if (pc == 0x005fc640u) {
+            uint32_t ctr = ecx + 0x50u;
+            uint32_t cap = gb_rd(ctr + 4), buckets = gb_rd(ctr + 0x18);
+            unsigned hits = 0;
+            fprintf(stderr, "[naviblk] drain map=%08x ctr=%08x cap=%08x "
+                    "free=%08x buckets=%08x vec=[%08x %08x %08x %08x]\n",
+                    (unsigned)ecx, (unsigned)ctr, (unsigned)cap,
+                    (unsigned)gb_rd(ctr + 8), (unsigned)buckets,
+                    (unsigned)gb_rd(esp + 0x68), (unsigned)gb_rd(esp + 0x6c),
+                    (unsigned)gb_rd(esp + 0x70), (unsigned)gb_rd(esp + 0x74));
+            for (uint32_t i = 0; i < cap && hits < 4; ++i) {
+                uint32_t b = buckets + 12u * i;
+                if (gb_rd(b + 4) == 0x012b6634u) {
+                    fprintf(stderr, "[naviblk] BADVALUE bucket[%u]=%08x "
+                            "key=%08x value=%08x marker=%08x\n", i,
+                            (unsigned)b, (unsigned)gb_rd(b),
+                            (unsigned)gb_rd(b + 4), (unsigned)gb_rd(b + 8));
+                    ++hits;
+                }
+            }
+            if (!hits) fprintf(stderr, "[naviblk] BADVALUE not in map\n");
+        }
+    } else if (pc >= 0x005fc800u && pc < 0x005fc8a0u) {
+        uint32_t vec = gb_rd(esp + 0x74);
+        fprintf(stderr, "[naviblk] t%u pc=%08x esp=%08x ecx=%08x esi?=%08x "
+                "locals %08x %08x %08x %08x %08x %08x vec=%08x [%08x %08x "
+                "%08x %08x]\n", thread, (unsigned)pc, (unsigned)esp,
+                (unsigned)ecx, (unsigned)eax, (unsigned)gb_rd(esp + 0x68),
+                (unsigned)gb_rd(esp + 0x6c), (unsigned)gb_rd(esp + 0x70),
+                (unsigned)gb_rd(esp + 0x74), (unsigned)gb_rd(esp + 0x78),
+                (unsigned)gb_rd(esp + 0x7c), (unsigned)vec,
+                (unsigned)gb_rd(vec), (unsigned)gb_rd(vec + 4),
+                (unsigned)gb_rd(vec + 8), (unsigned)gb_rd(vec + 0xc));
+    } else if (pc == 0x0060aa70u) {
+        fprintf(stderr, "[naviblk] t%u getter this=%08x esp=%08x\n", thread,
+                (unsigned)ecx, (unsigned)esp);
+    }
+}
 void guest_pc_ring_note(uint32_t pc, unsigned thread, uint32_t esp,
                         uint32_t ecx, uint32_t eax) {
     guest_watch.last_pc = pc;
     guest_watch.last_thread = thread;
+    guest_ir_block_trace(pc, thread, esp, ecx, eax);
     if (!guest_pc_ring_enabled()) return;
     unsigned slot = thread < GUEST_PC_RING_SLOTS ? thread
                                                  : GUEST_PC_RING_SLOTS - 1u;
@@ -734,6 +797,7 @@ void *guest_ptr(GuestMemory *m, uint32_t addr, size_t n) {
     }
     return p;
 }
+
 /* Page-aware copies: validate and back every page before copying anything, so
  * an unmapped page later in the range cannot produce a partial write. */
 static int copy_range(GuestMemory *m, uint32_t addr, void *buf, size_t n, int to_guest) {

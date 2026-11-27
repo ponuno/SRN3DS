@@ -24,6 +24,28 @@ void n3ds_ir_note_pc(uint32_t pc, uint32_t esp, uint32_t ecx, uint32_t eax) {
         n3ds_ir_pc_note_hook(pc, n3ds_ir_thread_id_hook ? n3ds_ir_thread_id_hook() : 0u,
                              esp, ecx, eax);
 }
+/* Page-windowed guest memmove for `rep movsd`. Resolving two cross-page guest
+ * ranges with n3ds_guest_ptr() is unsafe in this runtime: preparing the second
+ * range can bridge pages and free the allocations under the first pointer, so
+ * the copy silently lands in freed host memory. One 4 KiB window never needs a
+ * bridge. Kept in this object (linked once per binary) rather than ir_exec.c,
+ * which container builds include and compile separately. */
+void *n3ds_guest_ptr(uint32_t addr, size_t bytes);
+int n3ds_ir_memmove(uint32_t dst, uint32_t src, size_t n) {
+    size_t done = 0;
+    while (done < n) {
+        size_t room = 4096u - (size_t)((src + done) & 0xfffu);
+        size_t droom = 4096u - (size_t)((dst + done) & 0xfffu);
+        if (droom < room) room = droom;
+        size_t chunk = n - done < room ? n - done : room;
+        void *sp = n3ds_guest_ptr(src + (uint32_t)done, chunk);
+        void *dp = n3ds_guest_ptr(dst + (uint32_t)done, chunk);
+        if (!sp || !dp) return -1;
+        memmove(dp, sp, chunk);
+        done += chunk;
+    }
+    return 0;
+}
 static unsigned g_nfns;
 /* Direct-mapped memo for the immutable bound table. The table is rebound only
  * at boot (or by a test), and n3ds_ir_bind clears this. */

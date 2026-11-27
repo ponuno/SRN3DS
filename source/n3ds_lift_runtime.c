@@ -963,11 +963,130 @@ void n3ds_lift_thread_switch(N3dsThreadRtState *from, N3dsThreadRtState *to) {
     }
 }
 void rt_int3(CPU *c,uint32_t addr) {rt_unimpl(c,addr,"int3");}
+/* ---- TESV_NAVI_TRACE: NavMeshInfoMap insert-path tracing ---------------- */
+/* Diagnostic only. Entry/exit records for the NAVI loader and the hash-map
+ * insert path, so the value pointer handed to the insert can be compared with
+ * the bucket value that the crash later reads. Nothing here changes guest
+ * state; it only reads guest memory and the register file. */
+typedef struct {
+    int valid;
+    uint32_t addr, caller, esp, ecx;
+    uint32_t keyp, valp, key, val;
+    uint32_t cap, count, buckets, hash, bucket;
+} NaviTrace;
+static int navi_trace_on = -1;
+static uint32_t g_navi_ctr;
+static int navi_trace_wanted(uint32_t addr) {
+    switch (addr) {
+    case 0x005f9b60u: /* NavMeshInfo-ish constructor used by the NVMI path  */
+    case 0x005fb220u: /* NAVI record loader                                */
+    case 0x007b0480u: /* insert wrapper (hash + retry after rehash)        */
+    case 0x005015f0u: /* BSTHashMap insert fast/collision path             */
+    case 0x008bf970u: /* rehash                                            */
+        return 1;
+    default:
+        return 0;
+    }
+}
+static uint32_t navi_rd(uint32_t a) {
+    uint32_t v = 0;
+    if (memory) (void)guest_read32(memory, a, &v);
+    return v;
+}
+static void navi_trace_container(const char *tag, uint32_t ctr) {
+    fprintf(stderr, "[navi]   %s ctr=%08x cap=%08x count=%08x buckets=%08x\n",
+            tag, (unsigned)ctr, (unsigned)navi_rd(ctr + 4),
+            (unsigned)navi_rd(ctr + 8), (unsigned)navi_rd(ctr + 0x18));
+}
+static NaviTrace navi_trace_pre(CPU *c, uint32_t addr) {
+    NaviTrace t;
+    memset(&t, 0, sizeof t);
+    if (navi_trace_on < 0) {
+        const char *v = getenv("TESV_NAVI_TRACE");
+        navi_trace_on = (v && *v && strcmp(v, "0")) ? 1 : 0;
+    }
+    if (!navi_trace_on || !c || !navi_trace_wanted(addr)) return t;
+    t.valid = 1;
+    t.addr = addr;
+    t.esp = c->r[4];
+    t.ecx = c->r[1];
+    if (addr == 0x005fb220u) g_navi_ctr = c->r[1] + 0x50u;
+    else if (g_navi_ctr && c->r[1] != g_navi_ctr) { t.valid = 0; return t; }
+    t.caller = navi_rd(t.esp);
+    fprintf(stderr, "[navi] >%08x caller=%08x esp=%08x ecx=%08x eax=%08x\n",
+            (unsigned)addr, (unsigned)t.caller, (unsigned)t.esp,
+            (unsigned)t.ecx, (unsigned)c->r[0]);
+    if (addr == 0x005fb220u) {
+        fprintf(stderr, "[navi]   loader arg0=%08x\n", (unsigned)navi_rd(t.esp + 4));
+    } else if (addr == 0x007b0480u) {
+        t.keyp = navi_rd(t.esp + 4);
+        t.valp = navi_rd(t.esp + 8);
+        t.key = navi_rd(t.keyp);
+        t.val = navi_rd(t.valp);
+        t.buckets = navi_rd(t.ecx + 0x18);
+        t.cap = navi_rd(t.ecx + 4);
+        t.count = navi_rd(t.ecx + 8);
+        fprintf(stderr,
+                "[navi]   keyp=%08x key=%08x valp=%08x val=%08x arg3=%08x\n",
+                (unsigned)t.keyp, (unsigned)t.key, (unsigned)t.valp,
+                (unsigned)t.val, (unsigned)navi_rd(t.esp + 0xc));
+        navi_trace_container("before", t.ecx);
+    } else if (addr == 0x005015f0u) {
+        t.buckets = navi_rd(t.esp + 4);
+        t.hash = navi_rd(t.esp + 8);
+        t.keyp = navi_rd(t.esp + 0xc);
+        t.valp = navi_rd(t.esp + 0x10);
+        t.key = navi_rd(t.keyp);
+        t.val = navi_rd(t.valp);
+        t.cap = navi_rd(t.ecx + 4);
+        t.count = navi_rd(t.ecx + 8);
+        if (t.cap) t.bucket = t.buckets + 12u * (t.hash & (t.cap - 1u));
+        fprintf(stderr,
+                "[navi]   buckets=%08x hash=%08x cap=%08x keyp=%08x key=%08x "
+                "valp=%08x val=%08x arg5=%08x\n",
+                (unsigned)t.buckets, (unsigned)t.hash, (unsigned)t.cap,
+                (unsigned)t.keyp, (unsigned)t.key, (unsigned)t.valp,
+                (unsigned)t.val, (unsigned)navi_rd(t.esp + 0x14));
+        if (t.bucket)
+            fprintf(stderr,
+                    "[navi]   slot=%08x key=%08x value=%08x marker=%08x\n",
+                    (unsigned)t.bucket, (unsigned)navi_rd(t.bucket),
+                    (unsigned)navi_rd(t.bucket + 4),
+                    (unsigned)navi_rd(t.bucket + 8));
+    } else if (addr == 0x008bf970u) {
+        t.cap = navi_rd(t.ecx + 4);
+        t.count = navi_rd(t.ecx + 8);
+        t.buckets = navi_rd(t.ecx + 0x18);
+        navi_trace_container("rehash-before", t.ecx);
+    } else if (addr == 0x005f9b60u) {
+        fprintf(stderr, "[navi]   ctor this=%08x\n", (unsigned)t.ecx);
+    }
+    return t;
+}
+static void navi_trace_post(CPU *c, const NaviTrace *t) {
+    if (!t->valid || !c) return;
+    fprintf(stderr, "[navi] <%08x ret eax=%08x ecx=%08x\n",
+            (unsigned)t->addr, (unsigned)c->r[0], (unsigned)c->r[1]);
+    if (t->addr == 0x005015f0u || t->addr == 0x007b0480u) {
+        uint32_t ctr = t->addr == 0x007b0480u ? t->ecx : 0;
+        if (ctr) navi_trace_container("after", ctr);
+        if (t->addr == 0x005015f0u && t->valp)
+            fprintf(stderr, "[navi]   val slot after=%08x\n",
+                    (unsigned)navi_rd(t->valp));
+        if (t->bucket)
+            fprintf(stderr,
+                    "[navi]   slot after=%08x key=%08x value=%08x marker=%08x\n",
+                    (unsigned)t->bucket, (unsigned)navi_rd(t->bucket),
+                    (unsigned)navi_rd(t->bucket + 4),
+                    (unsigned)navi_rd(t->bucket + 8));
+    }
+}
+
 /* Resolve one call target across all tiers. AOT wins. A container record that
  * explicitly declares a pre-entry cold block must precede slice IR, whose
  * frame starts at the exact entry and cannot execute that block. All other
  * calls keep the verified slice IR before the all-functions container. */
-int n3ds_rt_dispatch(CPU *c,uint32_t addr) {
+static int rt_dispatch_impl(CPU *c,uint32_t addr) {
     if (tesv_cube_probe_dispatch && tesv_cube_probe_dispatch(c, addr)) return 0;
     menu_trace(c, addr);
     if (addr == 0x00ac6c10u && getenv("TESV_STREAM_TRACE")) stream_trace(c);
@@ -1017,6 +1136,12 @@ int n3ds_rt_dispatch(CPU *c,uint32_t addr) {
     if(!container_dispatch(c,addr))return 0;
     return -1;
 }
+int n3ds_rt_dispatch(CPU *c,uint32_t addr) {
+    NaviTrace t = navi_trace_pre(c, addr);
+    int rc = rt_dispatch_impl(c, addr);
+    navi_trace_post(c, &t);
+    return rc;
+}
 void rt_call(CPU *c,uint32_t addr) {
     if(n3ds_rt_dispatch(c,addr))rt_unimpl(c,addr,"unknown function/import");
 }
@@ -1049,7 +1174,7 @@ static void trace_indirect_fault(CPU *c,uint32_t target){
         fprintf(stderr,"[indirect] thunk-slot=%08lx value=%08lx\n",(unsigned long)slot,(unsigned long)val);
     }
 }
-void rt_call_ic(CPU *c,uint32_t addr,const FnEntry **cache) {
+static void rt_call_ic_impl(CPU *c,uint32_t addr,const FnEntry **cache) {
     if (tesv_cube_probe_dispatch && tesv_cube_probe_dispatch(c, addr)) return;
     menu_trace(c, addr);
     g_last_call=addr; g_last_cpu=c;
@@ -1068,6 +1193,11 @@ void rt_call_ic(CPU *c,uint32_t addr,const FnEntry **cache) {
     if(!container_dispatch(c,addr)){*cache=NULL;return;}
     trace_indirect_fault(c,addr);
     rt_unimpl(c,addr,"unknown indirect function");
+}
+void rt_call_ic(CPU *c,uint32_t addr,const FnEntry **cache) {
+    NaviTrace t = navi_trace_pre(c, addr);
+    rt_call_ic_impl(c, addr, cache);
+    navi_trace_post(c, &t);
 }
 /* Nonlocal returns for recompiled code.  setjmp.c owns the guest jmp_buf
  * slots; these hooks let it resume the interpreter without jumping into a

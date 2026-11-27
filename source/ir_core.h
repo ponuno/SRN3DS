@@ -192,3 +192,6 @@ void n3ds_ir_note_pc(uint32_t pc, uint32_t esp, uint32_t ecx, uint32_t eax);
  * import and invoke. Returns 0 when invoked, -1 when the address is neither
  * (the caller then raises the appropriate fault). */
 int n3ds_rt_dispatch(CPU *c, uint32_t addr);
+/* Page-windowed guest memmove used by `rep movsd`; two cross-page
+ * n3ds_guest_ptr() calls can invalidate each other's bridge. */
+int n3ds_ir_memmove(uint32_t dst, uint32_t src, size_t n);
