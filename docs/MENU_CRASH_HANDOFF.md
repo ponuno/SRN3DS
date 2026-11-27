@@ -348,3 +348,29 @@ on thread 13 (start `0x00a4b4a0`). `0x00b7f450` is a real function prologue
 `functions.json`** (neighbours `0x00b7f3e0` and `0x00b7f530`) and not in
 `tesv.irc`, so it is a discovery/closure gap, not a decoder gap.
 
+## After adding 0xb7f450 (container `ir_container_b7`, 2026-11-27)
+
+The added function was discovered as one span `0xb7f450..0xb7f523`, which is
+not how `functions.json` describes a function: its ranges are **basic-block
+leaders**. The packer stops a span at the first non-`call` terminator, so the
+record covered `0xb7f450..0xb7f4d4` and omitted the branch target
+`0xb7f4d8`; the loader thread then faulted with
+`IR container: block 00b7f4d8 is not in the predecoded record`.
+
+A proper leader split is 17 blocks:
+
+```
+0xb7f450 0xb7f45b 0xb7f48d 0xb7f4b3 0xb7f4d4 0xb7f4d8 0xb7f4df 0xb7f4e3
+0xb7f4e5 0xb7f4ec 0xb7f4f0 0xb7f4f7 0xb7f4fe 0xb7f505 0xb7f509 0xb7f510
+0xb7f51c 0xb7f523
+```
+
+With the constructor callable the earlier release fault moved from
+`0x6457af84` to a second object: thread 14 (start `0x00a4b4a0`) still faults at
+`0xcb5627` (`mov edx,[eax+0x18]` after `mov eax,[edi]`), now with
+`edi=0x64552824`, `[edi]=0`, `[+04]=0x560f1708`, `[+68]=0x3f800000` (1.0f).
+So a constructed object reaches the release path `0xc8c120` -> `0xc6f920` ->
+`0xcb5600` with a **zeroed vtable**: it is a guest object-lifetime
+(double-release or destructor-cleared vptr) issue, independent of the
+discovery gap.
+
