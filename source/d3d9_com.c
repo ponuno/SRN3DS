@@ -19,6 +19,8 @@ static void capture_present_event(void);
 #endif
 #include "win32_shims.h"
 #include <string.h>
+/* Host-only hang watchdog (win32_thread.c); no-op unless enabled by env. */
+void n3ds_hang_watchdog_arm(void);
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -127,6 +129,7 @@ static struct {
     int hdr_ldr_fallback; /* measurement-only: store 0x71/0x72 RTs as A8R8G8B8 */int tnl_proto;
     int depth_pair_probe;
     int shader_skip_probe,shader_probe_logged; /* host-slice measurement-only */
+    int shader_usage; /* TESV_D3D9_SHADER_USAGE: JSON line per Create*Shader */
 } g;
 static void upload_tev_constants(void);
 static uint32_t present_common(CPU *c);
@@ -2026,6 +2029,7 @@ static void end_scene(CPU *c){if(!obj(A(0),DEVICE)||g.phase!=1)RET(INVALID,1);g.
 static uint32_t present_common(CPU *c){
     if(g.phase!=2){d3d_fail("Present","Present requires EndScene",INVALID);return INVALID;}
     if(A(1)||A(2)||A(3)||A(4))return INVALID;
+    n3ds_hang_watchdog_arm();
     int rc=d9_present(g.device);
     /* Once submitted, the core ends the scene even if the screen blit fails. */
     g.phase=0;
@@ -2827,6 +2831,34 @@ static void shader_plan_sha256_hex(const uint32_t *code,size_t words,char out[65
     }
     out[64]=0;
 }
+/* Number of words the D3D9 token stream at `address` declares, bounded by
+ * `limit`. Every instruction token carries its own length in bits 24..27 and a
+ * comment token carries its payload length in bits 16..30, so the walk steps
+ * over operands (which can hold any constant bits, including 0xffff) instead of
+ * reading them as tokens. Only the stream itself is touched, not the rest of
+ * the enclosing guest region. A stream without a reachable END reports the
+ * whole bounded window, which preserves the previous fixed-window diagnostics
+ * for malformed shaders. */
+static size_t shader_stream_words(uint32_t address,size_t limit){
+    size_t pos=0;
+    while(pos<limit){
+        uint32_t token;
+        if(guest_read32(g.mem,address+(uint32_t)pos*4,&token))return limit;
+        /* The version token is not an instruction: its length bits are the
+         * low half's major version, not a word count. */
+        if(pos==0){pos=1;continue;}
+        uint32_t op=token&0xffffu;
+        if(op==0xffffu)return pos+1;
+        size_t total;
+        if(op==0xfffeu){
+            size_t skip=(size_t)((token>>16)&0x7fffu);
+            total=skip+1;
+        }else total=(size_t)((token>>24)&15u)+1;
+        if(total>limit-pos)return limit;
+        pos+=total;
+    }
+    return limit;
+}
 static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
     if(!address||(address&3)||!ptr(out,4)||OBJ_LIMIT_HIT())return INVALID;M32(out)=0;
     size_t count=0;for(size_t i=0;i<g.mem->count;++i){GuestRegion *r=&g.mem->regions[i];if(address>=r->base&&address-r->base<r->size){count=(r->size-(address-r->base))/4;break;}}
@@ -2842,7 +2874,12 @@ static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
         return INVALID;
     }
     if(count>D9_SHADER_MAX_WORDS)count=D9_SHADER_MAX_WORDS;
-    uint32_t *code=malloc(count*4);if(!code)return OUTMEM;for(size_t i=0;i<count;++i)guest_read32(g.mem,address+(uint32_t)i*4,code+i);
+    /* Read exactly the declared token stream. The old path copied the whole
+     * bounded window (up to 16 KiB) for every shader, including code-less
+     * probe objects, which backed guest pages the stream never used. */
+    size_t words=shader_stream_words(address,count);
+    uint32_t *code=malloc(words*4);if(!code)return OUTMEM;
+    for(size_t i=0;i<words;++i)guest_read32(g.mem,address+(uint32_t)i*4,code+i);
     /* Structural validity is a device contract, not a backend capability: a
      * pointer that is not a D3D9 token stream (bad version, unknown opcode,
      * broken framing) is D3DERR_INVALIDCALL in both normal and measurement
@@ -2850,13 +2887,13 @@ static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
      * D3DERR_NOTAVAILABLE refusal unless the measurement-only skip probe is
      * requested, in which case it becomes a non-executable object. */
     D9ShaderInfo shape;
-    if(d9_shader_analyze(code,count,&shape)==D9_SHADER_INVALID){
+    if(d9_shader_analyze(code,words,&shape)==D9_SHADER_INVALID){
         char diagnostic[320];d9_shader_diagnostic(&shape,diagnostic,sizeof diagnostic);
         snprintf(g.last_shader_rejection,sizeof g.last_shader_rejection,"%s",diagnostic);
         fprintf(stderr,"D3D9 shader rejected: %s\n",g.last_shader_rejection);shader_note_rejection();
         free(code);return INVALID;
     }
-    size_t stream_words=shape.saw_end&&shape.words?shape.words:count;
+    size_t stream_words=shape.saw_end&&shape.words?shape.words:words;
     /* Measurement-only skip probe: a shader outside the certified closure is
      * represented by a named, non-executable object so the census can pass the
      * renderer's shader wall.  Draws with it are explicitly refused below.
@@ -2867,16 +2904,15 @@ static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
         D9MenuClosureRequest request;
         memset(&request,0,sizeof request);
         request.stage=kind==PS?D9_MENU_STAGE_PS:D9_MENU_STAGE_VS;
-        request.code=code;request.available_words=count;
+        request.code=code;request.available_words=words;
         int match=d9_menu_closure_certify(&request,&probe_verdict);
         if(match!=D9_MENU_MATCH){
             char reason[D9_MENU_CLOSURE_REASON_MAX];
             snprintf(reason,sizeof reason,"%s",probe_verdict.reason[0]?
                      probe_verdict.reason:"shader outside the certified closure");
-            /* GetFunction must report the real token-stream length. */
-            uint32_t *exact=realloc(code,stream_words*4);
-            if(exact)code=exact;
-            return shader_probe_object(kind,out,reason,code,stream_words);
+            /* shader_stream_words() already stopped at END, so the retained
+             * copy is exactly what GetFunction must report. */
+            return shader_probe_object(kind,out,reason,code,words);
         }
     }
     /* Named first-menu closure.  While the TESV menu path has armed this
@@ -2886,7 +2922,7 @@ static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
      * generic SM2/TEV paths can turn it into a fallback success. */
     D9MenuClosureVerdict closure;
     if(d9_menu_closure_precreate(kind==PS?D9_MENU_STAGE_PS:D9_MENU_STAGE_VS,
-                                 code,count,&closure)){
+                                 code,words,&closure)){
         snprintf(g.last_shader_rejection,sizeof g.last_shader_rejection,
                  "menu shader closure: %s",closure.reason);
         fprintf(stderr,"D3D9 shader rejected: %s\n",g.last_shader_rejection);shader_note_rejection();
@@ -2932,7 +2968,7 @@ static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
          * is a different contract and must not reinterpret the object. */
         has_menu=has_menu_vs=0;
     }else if(kind==PS){
-        int menu_result=d9_menu_shader_match_ps(code,count,&menu,
+        int menu_result=d9_menu_shader_match_ps(code,words,&menu,
                                                 menu_why,sizeof menu_why);
         if(menu_result<0){
             snprintf(g.last_shader_rejection,sizeof g.last_shader_rejection,
@@ -2945,7 +2981,7 @@ static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
         }
         has_menu=menu_result>0;
     }else{
-        int menu_result=d9_menu_shader_match_vs(code,count,&menu,
+        int menu_result=d9_menu_shader_match_vs(code,words,&menu,
                                                 menu_why,sizeof menu_why);
         if(menu_result<0){
             snprintf(g.last_shader_rejection,sizeof g.last_shader_rejection,
@@ -2986,9 +3022,9 @@ static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
             }
         }
     }
-    if(!has_menu&&!has_menu_vs&&!has_plan_ps&&kind==PS&&count&&code[0]==0xFFFF0300u){
+    if(!has_menu&&!has_menu_vs&&!has_plan_ps&&kind==PS&&words&&code[0]==0xFFFF0300u){
         D9PicaTevReject reason;char backend_why[256];
-        if(d9_pica_tev_preflight_pixel(code,count,&reason,backend_why,sizeof backend_why)){
+        if(d9_pica_tev_preflight_pixel(code,words,&reason,backend_why,sizeof backend_why)){
             snprintf(g.last_shader_rejection,sizeof g.last_shader_rejection,"PICA200 backend: %s",backend_why);
             fprintf(stderr,"D3D9 shader rejected: %s\n",g.last_shader_rejection);shader_note_rejection();
             if(reason==D9_PICA_TEV_MALFORMED||reason==D9_PICA_TEV_PROGRAM_VERSION){
@@ -3021,7 +3057,7 @@ static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
             info.kind=D9_SHADER_VS_MENU;result=D9_SHADER_VS_MENU;
         }
     }else{
-        result=d9_shader_analyze_tev(code,count,&info,&tev);
+        result=d9_shader_analyze_tev(code,words,&info,&tev);
         int wanted=kind==VS?D9_SHADER_VS_MATRIX_UV:D9_SHADER_PS_TEXTURE;
         if(result!=wanted&&!(kind==PS&&result==D9_SHADER_TEV)){
             char diagnostic[320];d9_shader_diagnostic(&info,diagnostic,sizeof diagnostic);
@@ -3089,8 +3125,77 @@ static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
     d9_menu_closure_commit(&closure);
     return OK;
 }
-static void create_vs(CPU *c){if(!obj(A(0),DEVICE)||g.phase==2)RET(INVALID,3);RET(shader_new(VS,A(1),A(2)),3);}
-static void create_ps(CPU *c){if(!obj(A(0),DEVICE)||g.phase==2)RET(INVALID,3);RET(shader_new(PS,A(1),A(2)),3);}
+/* Measurement-only shader-usage census.  Mirrors docs/shader_plans.json's four
+ * exact hashes so it needs no extra translation unit in every d3d9_com test.
+ * It changes no HRESULT, caps field or shader object. */
+typedef struct { const char *id; const char *sha; unsigned stage; } UsagePlan;
+static const UsagePlan usage_plans[] = {
+    {"menu.logo.ps",      "8725393bf3ed950789e50501893ab141efdfd0377309271f6ef7493239be5ff9", 0},
+    {"menu.composite.ps", "6022044ef19e4b1c241482207acca5a6be484081e629b6d72cdefdd9568a45de", 0},
+    {"game.ps.f5239354",  "f5239354171a6bc8166e1bfc59a0f46b90a3f0bc37b936f0b33ff6b91e9cc9ce", 0},
+    {"game.vs.0ccc7542",  "0ccc7542aa06b2e20a41283acc2d5473602fc03f5495cc95166ec3b01820d2f7", 1},
+};
+static const char *usage_plan_id(unsigned stage,const char *sha){
+    if(!sha||strlen(sha)!=64)return NULL;
+    for(size_t i=0;i<sizeof usage_plans/sizeof usage_plans[0];++i)
+        if(usage_plans[i].stage==stage&&!strcmp(usage_plans[i].sha,sha))
+            return usage_plans[i].id;
+    return NULL;
+}
+static void shader_usage_log(unsigned kind,uint32_t address,uint32_t hr,uint32_t caller){
+    if(!g.shader_usage||!g.mem)return;
+    size_t count=0;
+    for(size_t i=0;i<g.mem->count;++i){
+        GuestRegion *r=&g.mem->regions[i];
+        if(address>=r->base&&address-r->base<r->size){count=(r->size-(address-r->base))/4;break;}
+    }
+    if(!count){GuestSlab *s=guest_slab_find(g.mem,address,4);if(s)count=(s->size-(address-s->base))/4;}
+    uint32_t *code=NULL;D9ShaderInfo shape;memset(&shape,0,sizeof shape);
+    if(count){
+        if(count>D9_SHADER_MAX_WORDS)count=D9_SHADER_MAX_WORDS;
+        code=malloc(count*4);
+        if(code){
+            for(size_t i=0;i<count;++i)guest_read32(g.mem,address+(uint32_t)i*4,code+i);
+            (void)d9_shader_analyze(code,count,&shape);
+        }
+    }
+    /* The identity of a shader is the bytes of its declared token stream
+     * through END, for GFx and for raw FXP alike.  An earlier version hashed
+     * only the leading CTAB comment for GFx callers (the high half of the
+     * second token), which made every shader in a CTAB group share one
+     * prefix hash; that is a measurement defect, not an identity.  A stream
+     * without a reachable END is reported as null instead of hashing an
+     * arbitrary window. */
+    size_t hash_words=(shape.saw_end&&shape.words)?shape.words:0;
+    char sha[65];sha[0]='\0';
+    if(code&&hash_words){
+        uint8_t dig[D9_MENU_CLOSURE_SHA256_BYTES];
+        d9_menu_closure_sha256(code,hash_words*4,dig);
+        for(unsigned i=0;i<32u;++i)snprintf(sha+i*2,3,"%02x",dig[i]);
+    }
+    unsigned stage=kind==PS?0u:1u;
+    const char *plan=usage_plan_id(stage,sha);
+    fprintf(stderr,"[shader-usage] {\"stage\":\"%s\",\"sha256\":%s%s%s,\"bytes\":%zu,"
+                   "\"addr\":\"0x%08x\",\"caller\":\"0x%08x\",\"result\":\"0x%08x\","
+                   "\"plan\":%s%s%s,\"plan_hit\":%d}\n",
+            kind==PS?"ps":"vs",
+            sha[0]?"\"":"",sha[0]?sha:"null",sha[0]?"\"":"",
+            hash_words*4,(unsigned)address,(unsigned)caller,(unsigned)hr,
+            plan?"\"":"",plan?plan:"null",plan?"\"":"",plan?1:0);
+    free(code);
+}
+static void create_vs(CPU *c){
+    if(!obj(A(0),DEVICE)||g.phase==2)RET(INVALID,3);
+    uint32_t hr=shader_new(VS,A(1),A(2));
+    shader_usage_log(VS,A(1),hr,M32(c->r[4]));
+    RET(hr,3);
+}
+static void create_ps(CPU *c){
+    if(!obj(A(0),DEVICE)||g.phase==2)RET(INVALID,3);
+    uint32_t hr=shader_new(PS,A(1),A(2));
+    shader_usage_log(PS,A(1),hr,M32(c->r[4]));
+    RET(hr,3);
+}
 static void set_vs(CPU *c){Obj *o=obj(A(1),VS);if(!obj(A(0),DEVICE)||(A(1)&&!o)||g.phase==2)RET(INVALID,2);
     if(o&&o->has_menu_vs){
         D9Decl tmp;const D9Decl *decl=menu_current_decl(&tmp);char why[D9_MENU_SHADER_REASON_MAX];
@@ -3789,6 +3894,10 @@ static int d9_com_start(GuestMemory *m,D9Device *d,const D9Backend *ops,void *ct
     g.shader_probe_logged=0;
     if(g.shader_skip_probe)fprintf(stderr,"[d3d9] MEASUREMENT ONLY: shader-skip probe active (host slice only); "
         "non-closure shaders become non-executable objects and their draws are refused\n");
+    const char *usage=getenv("TESV_D3D9_SHADER_USAGE");
+    g.shader_usage=usage&&usage[0]&&strcmp(usage,"0")?1:0;
+    if(g.shader_usage)fprintf(stderr,"[d3d9] MEASUREMENT ONLY: shader-usage census active; "
+        "one JSON line per Create*Shader, no behaviour change\n");
     if(d)(void)d9_set_tnl_proto(d,g.tnl_proto);
     g.frame_index=g.draw_index=0;g.capture_present=0;g.capture_present_flags=0;
     init_tables();win32_set_external_resolver(d9_com_resolve,NULL);

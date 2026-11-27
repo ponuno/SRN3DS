@@ -25,6 +25,46 @@ Recompiled/lifted Skyrim (TESV 1.9.32.0.8, x86) running on New 3DS:
   on Azahar. Never claim a frame/pixel result without it.
 - `docs/PORT_LOG.md` is append-only, numbered rows. Add one row per landed layer.
 
+## Census state (2026-11-27, `hunger-renderer`)
+
+- Commit `8db224e` trims each shader copy to its declared token stream. The
+  walker steps over instruction/comment lengths, so operand words that equal
+  `0xffff` cannot truncate `GetFunction`; a regression covers that case.
+- The fresh diagnostic container is
+  `E:\census_ir2\ir_container\tesv.irc`: 90,900 functions / 90,027 decoded,
+  64,445,696 B, index CRC verified, and `00f520f0` carries 25 blocks (including
+  `00f520e0`) with `N3DS_IRC_FN_PREENTRY`. `F:\Skyrim\ir\tesv.irc` has the same
+  entry but only 24 blocks and no PREENTRY flag, so it still faults at
+  `00f520e0`; use the E: container for diagnosis.
+- With the E: container the census passes `00f520e0`, creates the 512x1024
+  depth/target pair, runs `BeginScene`/`EndScene`/`Present`, and then spends the
+  remaining step budget in an untraced guest loop whose last shim is
+  `[sync] Sleep 28 ms from 006f40cf thread=11`. There is no fault message; a
+  100M-step run does not write a profile, so the next step is to identify that
+  spin (likely a guest thread waiting on a lock the main thread never releases)
+  before the next fault can be named. The trace before the spin contains 878
+  `CreateVertexShader` (558 ok, 320 x `0x8876086a`), 40 `CreatePixelShader`
+  (all ok), 372 `CreateVertexDeclaration` (364 ok, 8 x `0x8876086c`), 64
+  `SetVertexShader`/`SetPixelShader`, one 512x1024 depth/target pair and the
+  repeated `Present` cycle. The earlier `549a9038` guest OOM did not recur; a
+  300M-step run later ended with host `0xC0000374` heap corruption instead.
+- The earlier 69 GiB `tools/ir_pack.py` blow-up was duplicate promotion in the
+  closure queue: every decoded edge appended another copy of the same pre-entry
+  leader. `8db224e` keeps one closure copy per leader and orders it before the
+  excluded discovery range. A clean 90,900-function pack now finishes at
+  64,445,696 B (index 3,636,000 / data 60,809,632) with 982 `PREENTRY` entries;
+  `E:\census_ir2\ir_container\tesv.irc` is that file.
+- `TESV_HANG_WATCHDOG_MS=<ms>` (host slice only, default off) arms after the
+  first real Present and dumps every thread, wait set, stack, IR block, sync
+  objects, CS owners and the Interlocked ring before exiting 70. The menu hang
+  is a real guest retry loop, not a bad leader: the actual guest image has
+  `0xa3ce84: cmp [esp+0x10],0`, and the main loops over `0xa3cdd0..0xa3d01a`
+  with the Interlocked word `0x541e118c`. Thread 8 waits on semaphore `0x504`;
+  thread 12 waits on `0x537`, which is no longer a live sync object. Closing a
+  sync object now wakes waiters and the wait loop returns
+  `ERROR_INVALID_HANDLE` instead of blocking forever, but thread 12 still never
+  reaches that path, so its producer is the next lead.
+
 ## Commands (Windows)
 
 ```powershell
@@ -174,8 +214,8 @@ buffer and Present scales it to 400x240. With it, the host census now:
 3. **Menu**: face-to-font mapping or the GDI/system-font provider, bitmap fill
    sampling, partial clip-mask tessellation; then a PICA path for the menu
    batch (TEV/vertex colour) and a real frame.
-4. Keep the honest gates honest: solving (1) does not mean advertising SM3/T&L;
-   measurement flags must stay out of shipping defaults.
+5. Keep the honest gates honest: solving the census does not mean advertising
+   SM3/T&L; measurement flags must stay out of shipping defaults.
 
 ## Gotchas
 
@@ -184,6 +224,10 @@ buffer and Present scales it to 400x240. With it, the host census now:
   merges (agent branches are often based on older mains).
 - Prefer Python script files over PowerShell inline `-c` strings for edits with
   quotes/backticks; the shell mangles them.
+- `staged/` and `pilot_out_mult/` are ignored local inputs, not worktree files.
+  Copy them from the main tree or pass `-PilotGen ...\D3DXMatrixMultiply\gen`;
+  otherwise the rebuilt slice resolves `D3DXMatrixMultiply` to its real body
+  `0x0802fa80` without linking the lifted body and faults there.
 - `source/tesv_slice_main.c` must include `<unistd.h>` only inside `#ifdef
   __3DS__` (Windows host clang has no such header).
 - `tools/run_host_tests.ps1` gates `tesv_slice`/`tesv_slice_cube_probe` sources on

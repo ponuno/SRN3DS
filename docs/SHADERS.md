@@ -4,7 +4,8 @@ Owner: shader-TEV agent. This file is the only `docs/` file this work owns.
 All numbers were measured on **2026-11-24** against the read-only install at
 `E:\SteamLibrary\steamapps\common\Skyrim\Data` with the extractor in
 `tools/skyrim/shaders.py`, the analysis in `tools/shaders/`, and the host tests
-in `tests/tev_*.c`. Game bytes are never stored in this repository; only
+in `tests/tev_*.c`; the TEV expansion rows in §§6–7 were remeasured on
+**2026-11-27**. Game bytes are never stored in this repository; only
 derived names, counts and hashes are.
 
 Primary data set: **`Skyrim - Shaders.bsa` — 122 `.fxp`, 10,475 chunks**
@@ -335,11 +336,11 @@ Measured translator acceptance over the extracted chunks (the translator in
 | lighting/deferred/shadows | 6,902 | 0 (0.0 %) | first cause: `defi`/loops 3,300; `rcp` 2,150; VPOS read 695; >3 input vectors 338; `rsq` 154 |
 | skinning/characters | 1,872 | 0 (0.0 %) | stale temp 580; `defi` 480; `rcp` 184; >3 input vectors 76; VPOS 59 |
 | terrain/landscape | 327 | 0 (0.0 %) | `rsq` 101; stale temp 41; VPOS 26; `rcp` 15; >3 input vectors 3 |
-| ui/interface | 195 | 0 (0.0 %) | 96 need two live intermediates; 38 UVs computed in temps; 25 `rcp`; 15 `texkill`; 9 `dp4` |
+| ui/interface | 195 | 3 (1.5 %) | 96 need two live intermediates; 38 UVs computed in temps; 25 `rcp`; 15 `texkill`; 9 `dp4` |
 | particles/effects | 172 | 5 (2.9 %) | 160 use non-uniform `.zwz` sprite swizzles; 3 `texkill`; 1 `rcp`; 1 out-of-range `def` |
 | post-process/imagespace | 60 | 4 (6.7 %) | 22 UVs in temps; 16 non-uniform swizzles; 6 `rcp`; 3 `defi`; 2 use >3 textures; 1 out-of-range `def` |
 | blit/copy | 11 | **8 (72.7 %)** | 3 `mov .xxy` fills (non-uniform swizzle) |
-| sky | 10 | 2 (20.0 %) | 2 `frc`; 6 multi-temp |
+| sky | 10 | 7 (70.0 %) | 2 `frc`; 1 multi-temp |
 | water | 72 | 0 (0.0 %) | 24 loops; 4–7 texld; `rcp`/`rsq` |
 | grass/trees | 0 | — | no shipped bytecode |
 
@@ -347,6 +348,40 @@ The literal-range audit reduced aggregate acceptance from 21 to 19: one
 particles/effects chunk and one post-process/imagespace chunk had previously
 been accepted after silently clamping an out-of-range `def` component. Both are
 now rejected by name; the simple-copy and sky counts are unchanged.
+
+The 2026-11-27 channel-liveness layer raises generic acceptance to **27/9,621**:
+UI **0 → 3**, sky **2 → 7**, all other families unchanged. Per-channel temp
+provenance and RGB/alpha side carry remove false stale-temp refusals without
+widening the six-stage/three-texture envelope. The new three-stage
+`oC0.rgb`/`oC0.w` regression matches the independent D3D9 interpreter on 4,000
+vectors with zero error.
+
+The texkill layer adds a real `D9TevProgram.requires_alpha_test` contract and
+maps it to `C3D_AlphaTest(GPU_GREATER, 0)` in both generic and menu draw paths.
+Only a direct replicated scalar proven identical to final `oC0.a` is accepted;
+all other discard forms remain named refusals. Retail acceptance stays
+**27/9,621** (UI 3, sky 7): the shipped UI texkill programs use adjusted or
+intermediate scalars, so none is falsely accepted.
+
+The selector/literal layer makes temp `mov` a per-channel alias and emits
+independent `src_rgb`/`src_a` operands. A one-stage regression now computes RGB
+from TEXTURE0 and alpha from TEXTURE1 while multiplying both by one literal.
+Unmodified `.xy` texcoord aliases are accepted for `texld`; computed/dependent
+UVs remain refused. Literal range validation is per selected component, so an
+unused `1.5` lane is ignored but selecting it still rejects by name. Retail
+acceptance remains **27/9,621** (UI 3, sky 7). The next measured UI blockers are
+38 computed/dependent UV temps, 25 `rcp`, 15 adjusted/intermediate `texkill`,
+9 `dp4`, and full-vector two-live-intermediate shapes that cannot fit one
+PREVIOUS register without a larger scheduler.
+
+The bounded DAG fusion layer recognises the exact two-live shape
+`mul rA,x,y; add/sub rD,rA,z` and rewrites the consumer to `MAD`, consuming one
+`PREVIOUS` instead of two vectors. The independent evaluator covers the
+two-stage plan, and the stale-temp refusal now names the single-`PREVIOUS`
+limit explicitly. No shipped UI/skinning/particle chunk matches this exact
+adjacent pattern, so retail acceptance stays **27/9,621**; the remaining
+two-full-RGB shapes need either a larger algebraic scheduler or multi-pass /
+channel-packing that the six-stage, one-PREVIOUS combiner cannot express.
 
 The accepted column is the generic translator only. The separate fixed-pipeline
 matcher in §7.4 recognises 6 additional base-lit chunks (5 `p5_MAD_NORMAL`, 1
@@ -387,32 +422,40 @@ This is a **real translation** of the token stream, not a hash template.
 | Opcode | TEV mapping |
 |---|---|
 | `dcl_texcoord tN` / `dcl_2d sN` | records input / 2D sampler; `dcl_position vPos` is accepted and ignored until read |
-| `def cN, x,y,z,w` | finite LDR literal in [0,1], packed RGBA8; other values rejected |
+| `def cN, x,y,z,w` | finite literal; each selected component must be in [0,1] and is packed RGBA8. Unused out-of-range lanes are ignored, never clamped into a used channel |
 | `texld rN, tM, sK` | allocates texture unit (≤3); value is `TEXTURE0..2` |
-| `mov` | `REPLACE` |
+| `mov` | output `REPLACE`; temp copies alias per-channel provenance without consuming a TEV stage |
 | `mul` | `MODULATE` |
 | `add` | `ADD` |
 | `sub` | `SUBTRACT` |
 | `mad` | `MULTIPLY_ADD` (`a*b+c`) |
 | `lrp` | `INTERPOLATE` (`a*c + b*(1-c)`) |
 | `dp3` | `DOT3_RGBA` |
+| `texkill rN.wwww` | hardware alpha test `oC0.a > 0`, only when that exact direct scalar is the final alpha; every other form is rejected by name |
 | `nop` | dropped |
 
 Every other opcode is rejected with its name, including `cmp`, `rcp`, `rsq`,
-`pow`, `nrm`, `dp4`, `min`, `max`, `texkill`, `texldd`, `texldl`, `defi` and
-all branch/loop/call instructions.
+`pow`, `nrm`, `dp4`, `texldd`, `texldl`, `defi` and all branch/loop/call
+instructions. `texkill` has the narrow final-alpha mapping above; an
+intermediate, adjusted-threshold, negated or non-replicated discard is a named
+refusal because PICA has only one alpha-test input and testing a TEV
+intermediate would require changing the blended output alpha.
 
 Further limits: straight-line code only; at most 6 stages; at most 3 texture
 units; at most 2 distinct constants in one instruction (one may be loaded into
-`PREVIOUS` by an extra stage); a temp may be read while it is the immediately
-previous stage's output, otherwise the value is stale; RGB swizzles must be
-identity or a replicated component (`.xxxx`, `.yyyy`, `.zzzz`, `.wwww`); source
+`PREVIOUS` by an extra stage); a temp channel may be read while it is the
+immediately previous stage's output or a still-addressable texture/input/
+constant, otherwise it is stale. Partial RGB/alpha writes carry the untouched
+side; non-side-aligned partial writes are accepted only when their unwritten
+lanes are never consumed. RGB swizzles must be identity or a replicated
+component (`.xxxx`, `.yyyy`, `.zzzz`, `.wwww`); source
 modifiers must be none or negate; `texld` UV/sampler operands must be
 unmodified, non-relative register tokens, with a UV register below 16; 2D
 samplers only; no MRT, no depth output. `oC0.rgb` must be fully defined; an
 undefined alpha is forced to 1 with one extra `REPLACE` stage. Literal `def`
-components must be finite and in [0,1]; non-finite or out-of-range values are
-rejected with the constant and component named rather than silently clamped.
+components must be finite; every component selected by an instruction must be
+in [0,1]. Unused out-of-range lanes are ignored rather than clamped into a used
+channel, and selecting one is a named rejection.
 
 ### 7.2 Integrated shader hook and COM retention
 
@@ -429,6 +472,13 @@ The descriptors use libctru's numeric encodings (`GPU_TEVSRC`,
 feeds them to `C3D_TexEnv` directly. `D9TevStage` is the `C3D_TexEnv` shape:
 `src_rgb[3]`, `op_rgb[3]`, `func_rgb`, `src_a[3]`, `op_a[3]`, `func_a`,
 `scale_rgb/alpha`, and `const_rgba8`.
+
+The generic draw path now carries the borrowed c0..c7 PS constant bank in
+`D9DrawState.tev_constants` and calls the same two-texture-capable
+`d9_pica_citro3d_apply_tev_ex` used by menu plans. External constants are
+validated as materialised stages, not rejected at creation. This does not widen
+`DevCaps`: generic draws still bind one texture and no vertex-colour varying;
+plans needing `s1`, `dcl_color` or a third texture remain named refusals.
 
 The hook is now implemented in `source/d3d9_shader.c`. After the token walk
 reaches a valid END, an unknown pixel shader is passed to
@@ -450,7 +500,7 @@ objects, while `cmp` fails with
 
 ### 7.3 Measured accuracy
 
-`tests/tev_accuracy_smoke.c` assembles seven ps_3_0 programs and compares
+`tests/tev_accuracy_smoke.c` assembles ten ps_3_0 programs and compares
 `d9_tev_eval_pixel` (over the translated TEV stages) with an independent D3D9
 interpreter over the original tokens. Constants are RGBA8-quantised in both
 paths; inputs are LDR.
@@ -459,12 +509,15 @@ paths; inputs are LDR.
 |---|---:|---:|---:|---:|
 | blit (`dcl,dcl,texld`) | 1 | 1 | 4,000 | 0.000000000 |
 | tint (`tex*c0`) | 1 | 1 | 4,000 | 0.000000000 |
+| RGB/alpha channel carry | 3 | 1 | 4,000 | 0.000000000 |
+| split RGB TEXTURE0 / alpha TEXTURE1 | 1 | 2 | 4,000 | 0.000000000 |
+| two-live DAG fusion (`mul,mul,add`) | 2 | 0 | 4,000 | 0.000000000 |
 | lrp of 2 textures | 1 | 2 | 4,000 | 0.000000000 |
 | mad with 2 constants | 2 | 1 | 4,000 | 0.000000000 |
 | 3-stage chain | 3 | 1 | 4,000 | 0.000000000 |
 | dp3 lighting | 1 | 1 | 4,000 | 0.000000000 |
 | texture × vertex colour | 1 | 1 | 4,000 | 0.000000000 |
-| **total** | | | **28,000** | **0.000000000** |
+| **total** | | | **40,000** | **0.000000000** |
 
 The blit fixture has exactly the same tokens as the shipped 3-instruction
 program (`dcl_texcoord t0.xy`, `dcl_2d s0`, `texld oC0,t0,s0`), so the
@@ -473,8 +526,9 @@ just a synthetic shape. `tests/tev_real_smoke.c` additionally translates all
 9,621 shipped pixel chunks and reports the acceptance/rejection table in §6;
 `tests/tev_translate_smoke.c` exercises the rejection diagnostics (cmp, if,
 cube sampler, 4 textures, MRT, non-uniform swizzle, abs modifier, >6 stages,
-alpha fixup), plus malformed/out-of-range `texld` operands and non-finite or
-out-of-[0,1] `def` literals. The literal regression includes the previous wrong
+alpha fixup), plus malformed/out-of-range `texld` operands, non-finite literals,
+selected out-of-[0,1] `def` components and the explicit two-live-RGB refusal.
+The literal regression includes the previous wrong
 output: D3D9 `mad(-1,2,2)` is 0, while clamping the literals to RGBA8 first
 produced 1; the shader is now rejected.
 

@@ -136,6 +136,10 @@ static int new_object(unsigned kind, const char *name) {
         memset(o, 0, sizeof *o);
         o->kind = (uint8_t)kind;
         if (name) memcpy(o->name, name, strlen(name) + 1);
+        fprintf(stderr, "[sync] create h=%03x kind=%u name=\"%s\" obj=%p thread=%lu\n",
+                (unsigned)(WIN32_SYNC_HANDLE_BASE + i), kind,
+                name && name[0] ? name : "-", (void *)o,
+                (unsigned long)current_thread);
         return (int)i;
     }
     return -1;
@@ -209,13 +213,42 @@ static int validate_wait_set(CPU *c, const uint32_t *h, unsigned n) {
     return 0;
 }
 /* One wait loop shared by WaitForSingleObject and WaitForMultipleObjects. */
+/* A handle can be closed while this thread is blocked on it. Closing is not a
+ * signal: Windows leaves that wait undefined, but this port must not leave a
+ * thread blocked forever on a dead slot. The closer wakes the waiters; the
+ * next loop pass turns the missing object into ERROR_INVALID_HANDLE. */
+static int wait_set_invalid(CPU *c, const uint32_t *h, unsigned n) {
+    for (unsigned i = 0; i < n; ++i) {
+        if (obj(h[i]) || h[i] == 0xffffffffu) continue;
+        if (thread_state(h[i], NULL) < 0) { set_error(c, ERR_INVALID_HANDLE); return 1; }
+    }
+    return 0;
+}
 static uint32_t wait_common(CPU *c, const uint32_t *h, unsigned n, int all,
                             uint32_t ms) {
     for (;;) {
+        if (wait_set_invalid(c, h, n)) return WAIT_FAILED;
         int idx = wait_set_ready(h, n, all);
         if (idx >= 0) return WAIT_OBJECT_0 + (uint32_t)idx;
         if (ms == 0) return WAIT_TIMEOUT;
         if (!blocker) return wait_unavailable(c, h[0], ms);
+        {
+            static unsigned block_logged;
+            if (block_logged < 400) {
+                ++block_logged;
+                fprintf(stderr, "[sync] block thread=%lu n=%u all=%d ms=%lu caller=%08x",
+                        (unsigned long)current_thread, n, all, (unsigned long)ms,
+                        (unsigned)M32(c->r[4]));
+                for (unsigned i = 0; i < n; ++i) {
+                    SyncObject *o = obj(h[i]);
+                    fprintf(stderr, " h=%03x%s", (unsigned)h[i],
+                            o ? (o->kind == OBJ_MUTEX ? "(mutex)" :
+                                 o->kind == OBJ_SEMAPHORE ? "(sem)" :
+                                 o->kind == OBJ_EVENT ? "(event)" : "(?)") : "(none)");
+                }
+                fputc('\n', stderr);
+            }
+        }
         int rc = blocker(h, n, all, ms);
         if (rc == 1) return WAIT_TIMEOUT;
         if (rc == 2) {
@@ -272,6 +305,9 @@ static void s_CreateSemaphoreA(CPU *c) {
     if (i < 0) FAIL(ERR_NOT_ENOUGH_MEMORY, 0, 4);
     objects[i].count = initial;
     objects[i].maximum = maximum ? maximum : SEM_MAX_DEFAULT;
+    fprintf(stderr, "[sync] sem create h=%03x caller=%08x thread=%lu\n",
+            (unsigned)(WIN32_SYNC_HANDLE_BASE + i), (unsigned)M32(c->r[4]),
+            (unsigned long)current_thread);
     set_error(c, 0);
     RET(WIN32_SYNC_HANDLE_BASE + (uint32_t)i, 4);
 }
@@ -291,6 +327,9 @@ static void s_ReleaseSemaphore(CPU *c) {
     if (previous) M32(previous) = (uint32_t)o->count;
     int64_t next = (int64_t)o->count + release;
     o->count = next > (int64_t)o->maximum ? o->maximum : (int32_t)next; /* saturate, see header */
+    fprintf(stderr, "[sync] release h=%03x count=%ld thread=%lu caller=%08x\n",
+            (unsigned)A(0), (long)o->count, (unsigned long)current_thread,
+            (unsigned)M32(c->r[4]));
     win32_sync_notify(A(0));
     RET(1, 3);
 }
@@ -321,6 +360,8 @@ static void s_SetEvent(CPU *c) {
     SyncObject *o = obj(A(0));
     if (!o || o->kind != OBJ_EVENT) FAIL(ERR_INVALID_HANDLE, 0, 1);
     o->signaled = 1;
+    fprintf(stderr, "[sync] set h=%03x thread=%lu\n", (unsigned)A(0),
+            (unsigned long)current_thread);
     win32_sync_notify(A(0));
     RET(1, 1);
 }
@@ -389,6 +430,40 @@ const FnEntry *win32_sync_lookup(uint32_t addr) {
 int win32_sync_close(uint32_t handle) {
     int i = obj_index(handle);
     if (i < 0 || objects[i].kind == OBJ_FREE) return 0;
+    fprintf(stderr, "[sync] close h=%03x kind=%u name=\"%s\" obj=%p thread=%lu\n",
+            (unsigned)handle, objects[i].kind,
+            objects[i].name[0] ? objects[i].name : "-", (void *)&objects[i],
+            (unsigned long)current_thread);
+    /* A waiter blocked on a handle that is being closed must run again; the
+     * wait loop then turns the missing object into ERROR_INVALID_HANDLE. */
+    if (waker) waker(handle);
     memset(&objects[i], 0, sizeof objects[i]);
     return 1;
+}
+/* Hang-watchdog diagnostic: every live mutex/semaphore/event with its owner
+ * and count. Read-only and safe to call while guest threads are suspended. */
+void win32_sync_dump(FILE *f) {
+    if (!f) return;
+    static const char *kind_name[] = {"free", "mutex", "semaphore", "event"};
+    unsigned live = 0;
+    for (unsigned i = 0; i < MAX_OBJECTS; ++i) {
+        SyncObject *o = &objects[i];
+        if (o->kind == OBJ_FREE) continue;
+        ++live;
+        fprintf(f, "[hang] sync 0x%03x %-9s name=\"%s\"",
+                (unsigned)(WIN32_SYNC_HANDLE_BASE + i),
+                o->kind <= OBJ_EVENT ? kind_name[o->kind] : "?",
+                o->name[0] ? o->name : "-");
+        if (o->kind == OBJ_MUTEX)
+            fprintf(f, " owner=%lu rec=%lu", (unsigned long)o->owner,
+                    (unsigned long)o->recursion);
+        else if (o->kind == OBJ_SEMAPHORE)
+            fprintf(f, " count=%ld max=%ld", (long)o->count, (long)o->maximum);
+        else if (o->kind == OBJ_EVENT)
+            fprintf(f, " manual=%u signaled=%u", (unsigned)o->manual,
+                    (unsigned)o->signaled);
+        fputc('\n', f);
+    }
+    fprintf(f, "[hang] sync live objects=%u current_thread=%lu\n", live,
+            (unsigned long)current_thread);
 }

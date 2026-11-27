@@ -36,6 +36,7 @@ enum {
     FN_FORCED = 1u << 2,
     FN_COMPLETE = 1u << 3,
     FN_INVALID = 1u << 4,
+    FN_PREENTRY = 1u << 5,
 };
 
 enum {
@@ -110,7 +111,7 @@ static size_t align8(size_t v) { return (v + 7u) & ~(size_t)7u; }
 
 /* ----------------------------------------------------------------- data */
 
-typedef struct { uint32_t lo, hi; } Range;
+typedef struct { uint32_t lo, hi; int closure; } Range;
 
 typedef struct {
     uint32_t entry, end;
@@ -129,6 +130,7 @@ typedef struct {
     uint32_t x86_len;
     uint32_t insn_count;
     uint32_t nwords;
+    uint16_t term_op;
     uint32_t *words;
 } PackBlock;
 
@@ -136,6 +138,10 @@ static int range_cmp(const void *a, const void *b) {
     const Range *x = (const Range *)a, *y = (const Range *)b;
     if (x->lo != y->lo) return x->lo < y->lo ? -1 : 1;
     if (x->hi != y->hi) return x->hi < y->hi ? -1 : 1;
+    /* A closure copy has the same span as the discovery leader it promotes;
+     * keep the promoted copy first so the excluded discovery range cannot
+     * shadow it in the build loop. */
+    if (x->closure != y->closure) return x->closure ? -1 : 1;
     return 0;
 }
 
@@ -208,6 +214,89 @@ static void free_blocks(PackBlock *b, uint32_t n) {
     free(b);
 }
 
+/* Queue an already discovered cold leader after a conditional branch proves
+ * it is reachable. Do not invent missing ranges: jmp-root entries can share
+ * code with an enclosing function, and guessing their frame would change guest
+ * control flow. A genuinely absent target remains a named runtime refusal. */
+static int promote_closure_range(Fn *fn, uint32_t start) {
+    if (start >= fn->entry) return 0;
+    int base = -1;
+    for (uint32_t i = 0; i < fn->nranges; ++i) {
+        if (fn->ranges[i].lo != start) continue;
+        /* Discovery can list the same leader more than once. Return as soon as
+         * any copy is already promoted; appending per duplicate (or once per
+         * decoded edge) would grow the range list without bound. */
+        if (fn->ranges[i].closure) return 0;
+        if (base < 0) base = (int)i;
+    }
+    if (base < 0) return 0;
+    if (fn->nranges >= 0xffffu) {
+        snprintf(fn->error, sizeof fn->error, "more than 65535 closure leaders");
+        return -1;
+    }
+    Range *grown = (Range *)realloc(fn->ranges, (fn->nranges + 1u) * sizeof *grown);
+    if (!grown) {
+        snprintf(fn->error, sizeof fn->error, "out of memory");
+        return -1;
+    }
+    fn->ranges = grown;
+    fn->ranges[fn->nranges] = fn->ranges[base];
+    fn->ranges[fn->nranges].closure = 1;
+    fn->nranges++;
+    return 1;
+}
+
+/* Return the final instruction's signed direct-branch displacement. */
+static int block_displacement(const PackBlock *b, int32_t *out) {
+    size_t p = 0;
+    uint32_t core = 0, imm = 0;
+    int have = 0;
+    while (p < b->nwords) {
+        core = b->words[p++];
+        uint32_t addr = 0;
+        if (IR_HAS_ADDR(core)) {
+            if (p >= b->nwords) return -1;
+            addr = b->words[p++];
+            if (IR_A_DISPK(addr) == 2 && p >= b->nwords) return -1;
+            if (IR_A_DISPK(addr) == 2) p++;
+        }
+        if (IR_IMMK(core) == 2) {
+            if (p >= b->nwords) return -1;
+            imm = b->words[p++];
+        } else {
+            imm = IR_IMM8U(core);
+        }
+        have = 1;
+    }
+    if (!have || p != b->nwords) return -1;
+    *out = IR_IMMK(core) == 2 ? (int32_t)imm : IR_IMM8(core);
+    return 0;
+}
+
+/* Discovery normally supplies every leader, but optimized CRT code can list a
+ * backward cold exit block before the callable entry. Promote only such an
+ * already discovered leader when the real decoded terminator proves the edge;
+ * a missing target is not guessed into this frame. */
+static int add_closure_edges(Fn *fn, const PackBlock *b) {
+    uint32_t op = b->term_op;
+    int conditional = (op >= IR_OP_JCC_BASE && op < IR_OP_JCC_BASE + 16) ||
+                      op == IR_OP_LOOP || op == IR_OP_LOOPE ||
+                      op == IR_OP_LOOPNE || op == IR_OP_JECXZ;
+    if (!conditional) return 0;
+    int32_t disp;
+    if (block_displacement(b, &disp)) {
+        snprintf(fn->error, sizeof fn->error, "malformed direct-branch stream");
+        return -1;
+    }
+    uint32_t fallthrough = b->start + b->x86_len;
+    uint32_t target = fallthrough + (uint32_t)disp;
+    /* Discovery already covers ordinary in-frame leaders and fallthroughs.
+     * Only close the observed cold-block-before-entry gap; treating every
+     * omitted edge as internal would swallow shared/tail-call code. */
+    if (target >= fn->entry) return 0;
+    return promote_closure_range(fn, target) < 0 ? -1 : 0;
+}
+
 /* Decode one function into a record. Returns 0 on success, -1 on decode
  * failure (fn->status set). */
 static int build_record(Fn *fn, uint8_t **out, size_t *out_size) {
@@ -230,13 +319,16 @@ static int build_record(Fn *fn, uint8_t **out, size_t *out_size) {
          * branch target inside a later block). The interpreter decodes from
          * whichever address control flow reaches, so every leader must have
          * its own record block. Only exact duplicate starts are merged. */
+        /* Explicit discovery ranges before the entry remain excluded: they
+         * are shared cold blocks owned by other functions. A closure-added
+         * pre-entry leader is different: a decoded conditional branch in this
+         * function proved that it is reachable in this frame. Check this before
+         * the duplicate-start merge: the closure copy intentionally has the
+         * same start as the excluded discovery range. */
+        if (start < fn->entry && !fn->ranges[r].closure) continue;
         if (have_start && start == last_start) continue;
         last_start = start;
         have_start = 1;
-        /* Discovery ranges may include a shared cold block before the entry.
-         * The interpreter's frame starts at the exact entry, so such blocks
-         * are not reachable in this frame; other functions index them. */
-        if (start < fn->entry) continue;
         if (start >= fn->end) {
             failed = 1; status = DEC_BAD_RANGE;
             snprintf(fn->error, sizeof fn->error, "leader %08x outside entry..end", start);
@@ -268,6 +360,15 @@ static int build_record(Fn *fn, uint8_t **out, size_t *out_size) {
             size_t n = n3ds_ir_encode_block(NULL, pos, fn->end, words, words_cap, &info, 1);
             if (!n || info.end_ip <= pos) {
                 free(words);
+                /* Closure is an enrichment, not a reason to invalidate an
+                 * otherwise decoded function when discovery excluded a shared
+                 * or non-decodable pre-entry target. If control flow reaches
+                 * it, the runtime still raises a named missing-block fault. */
+                if (fn->ranges[r].closure) {
+                    fn->error[0] = 0;
+                    pos = hi;
+                    break;
+                }
                 failed = 1;
                 status = classify(info.error);
                 snprintf(fn->error, sizeof fn->error, "%s", info.error);
@@ -289,7 +390,13 @@ static int build_record(Fn *fn, uint8_t **out, size_t *out_size) {
             b->x86_len = info.end_ip - pos;
             b->insn_count = info.insn_count;
             b->nwords = (uint32_t)(n / 4);
+            b->term_op = info.term_op;
             b->words = words;
+            if (add_closure_edges(fn, b)) {
+                failed = 1;
+                status = DEC_BAD_RANGE;
+                break;
+            }
             if ((info.term_op != IR_OP_CALL && info.term_op != IR_OP_CALL_IND) ||
                 info.end_ip >= hi)
                 break;
@@ -370,11 +477,13 @@ static int build_record(Fn *fn, uint8_t **out, size_t *out_size) {
         memcpy(rec + off, b->words, (size_t)b->nwords * 4);
         off += (size_t)b->nwords * 4;
     }
+    int preentry = nblocks && blocks[0].start < fn->entry;
     free_blocks(blocks, nblocks);
     *out = rec;
     *out_size = total;
     fn->status = DEC_OK;
     fn->flags = (fn->flags & (FN_AOT | FN_FORCED)) | FN_DECODED | FN_COMPLETE;
+    if (preentry) fn->flags |= FN_PREENTRY;
     fn->blocks = (uint16_t)nblocks;
     fn->insns = (uint32_t)insns;
     return 0;
@@ -552,7 +661,7 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "pack: truncated ranges\n");
                 return 2;
             }
-            if (rs) { rs[k].lo = lo; rs[k].hi = hi; }
+            if (rs) { rs[k].lo = lo; rs[k].hi = hi; rs[k].closure = 0; }
         }
         fns[i].entry = entry;
         fns[i].end = fend > entry ? fend : entry + 1;
