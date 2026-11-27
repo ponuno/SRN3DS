@@ -89,16 +89,13 @@
    "owner": "sm3-agent-skinning",
    "chunks": 2162,
    "unique_hashes": 1194,
-   "translated": 174,
+   "translated": 199,
    "draw_enabled": 3,
-   "refused": 1017,
-   "contract_only": 14,
+   "refused": 992,
+   "contract_only": 0,
    "refused_classes": {
     "def_literal_out_of_range": 962,
-    "unsupported_opcode": 30,
-    "pica_vs": 14,
-    "too_many_vs_varyings (8 > 7)": 9,
-    "too_many_vs_varyings (9 > 7)": 2
+    "unsupported_opcode": 30
    },
    "needs": [
     "literal range rewrite (def outside RGBA8 [0,1])",
@@ -146,9 +143,9 @@
   }
  },
  "total": {
-  "translated": 460,
+  "translated": 485,
   "draw-enabled": 10,
-  "refused": 6189,
+  "refused": 6164,
   "chunks": 10475,
   "unique_hashes": 6659
  },
