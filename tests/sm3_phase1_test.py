@@ -117,7 +117,14 @@ class PlanSchemaTest(unittest.TestCase):
         self.assertEqual(plan_verify.verify_document(self.doc, self.schema), [])
         status = plan_verify.status_table(self.doc)
         self.assertEqual(sum(status.values()), len(self.doc["entries"]))
-        self.assertEqual(status["draw-enabled"], 1)
+        # The canonical copy is always draw-enabled; pack catalogs may add
+        # exact runtime descriptors on top of it.
+        self.assertGreaterEqual(status["draw-enabled"], 1)
+        for entry in self.doc["entries"]:
+            if entry.get("draw_enabled") == 1:
+                self.assertEqual(entry["kind"], "tev", entry["id"])
+                if entry.get("quality") is not None:
+                    self.assertEqual(entry["quality"], "exact", entry["id"])
 
     def test_status_is_derived_not_trusted(self):
         doc = copy.deepcopy(self.doc)
@@ -166,7 +173,15 @@ class PackPartitionTest(unittest.TestCase):
                 + coverage["refused"], data["unique_hashes"], name)
         total_draws = sum(d["coverage"]["draw-enabled"]
                           for d in index["packs"].values())
-        self.assertEqual(total_draws, 1)
+        # The canonical copy is always draw-enabled; certified one-stage
+        # post-process plans may add more.
+        self.assertGreaterEqual(total_draws, 1)
+        runtime = json.load(open(plan_verify.PLANS_PATH, encoding="utf-8"))
+        for entry in runtime["entries"]:
+            if entry.get("draw_enabled") == 1:
+                self.assertEqual(entry["kind"], "tev", entry["id"])
+                if entry.get("quality") is not None:
+                    self.assertEqual(entry["quality"], "exact", entry["id"])
 
 
 class MeasuredDifferentialTest(unittest.TestCase):

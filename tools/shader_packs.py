@@ -207,7 +207,7 @@ def write_manifests(built: dict) -> dict:
         pack_dir = os.path.join(PACKS_DIR, name)
         os.makedirs(pack_dir, exist_ok=True)
         with open(os.path.join(pack_dir, "manifest.json"), "w",
-                  encoding="utf-8") as handle:
+                  encoding="utf-8", newline="\r\n") as handle:
             json.dump(manifest, handle, indent=1)
             handle.write("\n")
         _write_readme(pack_dir, manifest)
@@ -220,7 +220,7 @@ def write_manifests(built: dict) -> dict:
         index["chunks"] += bucket["chunks"]
         index["unique_hashes"] += len(hashes)
     os.makedirs(PACKS_DIR, exist_ok=True)
-    with open(INDEX_PATH, "w", encoding="utf-8") as handle:
+    with open(INDEX_PATH, "w", encoding="utf-8", newline="\r\n") as handle:
         json.dump(index, handle, indent=1)
         handle.write("\n")
     return index
@@ -249,7 +249,8 @@ and append-only; add entries, never rewrite another pack's rows.
 
 def _write_readme(pack_dir: str, manifest: dict) -> None:
     coverage = manifest["coverage"]
-    with open(os.path.join(pack_dir, "README.md"), "w", encoding="utf-8") as handle:
+    with open(os.path.join(pack_dir, "README.md"), "w", encoding="utf-8",
+                  newline="\r\n") as handle:
         handle.write(README.format(
             pack=manifest["pack"], owner=manifest["owner"],
             description=manifest["description"],
@@ -346,6 +347,42 @@ def check() -> list:
     return errors
 
 
+def _extra_plans(index: dict) -> dict:
+    """Plans whose hashes are not in the census.
+
+    GFx's built-in menu programs live in `TESV.exe` tables, not in the shader
+    BSA, so the census partition cannot see them.  They still consume runtime
+    slots and can be draw-enabled; report them separately instead of letting
+    the census total claim there is one draw plan when there are four.
+    """
+    census_hashes = set()
+    for name in index["packs"]:
+        manifest = _load_json(os.path.join(PACKS_DIR, name, "manifest.json"))
+        census_hashes.update(row[0] for row in manifest["hashes"])
+    by_pack = {}
+    for name in PACKS:
+        path = os.path.join(PACKS_DIR, name, "plans.json")
+        if not os.path.isfile(path):
+            continue
+        entries = [entry for entry in _load_json(path).get("entries", [])
+                   if entry.get("sha256") not in census_hashes]
+        if entries:
+            by_pack[name] = {
+                "plans": len(entries),
+                "draw_enabled": sum(1 for entry in entries
+                                    if entry.get("draw_enabled") == 1),
+                "exact": sum(1 for entry in entries
+                             if entry.get("quality") == "exact"),
+                "approx": sum(1 for entry in entries
+                              if entry.get("quality") == "approx"),
+            }
+    return {
+        "plans": sum(row["plans"] for row in by_pack.values()),
+        "draw_enabled": sum(row["draw_enabled"] for row in by_pack.values()),
+        "by_pack": by_pack,
+    }
+
+
 def coverage_report(built_or_none=None) -> dict:
     index = _load_json(INDEX_PATH)
     merged_plans = _plan_index()
@@ -380,6 +417,7 @@ def coverage_report(built_or_none=None) -> dict:
         "census_chunks": census["chunks"],
         "census_hashes": census["distinct_hashes"],
         "packs": rows,
+        "extra_plans": _extra_plans(index),
         "total": dict(total),
         "note": ("translated = offline plan/contract exists; draw-enabled = "
                  "certified runtime plan; refused = named software refusal; "
@@ -436,7 +474,7 @@ def main(argv=None) -> int:
     if args.command == "coverage":
         report = coverage_report()
         os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
-        with open(args.out, "w", encoding="utf-8") as handle:
+        with open(args.out, "w", encoding="utf-8", newline="\r\n") as handle:
             json.dump(report, handle, indent=1)
             handle.write("\n")
         print(json.dumps(report["total"], indent=1))

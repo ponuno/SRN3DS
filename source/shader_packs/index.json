@@ -17,10 +17,10 @@
    "chunks": 131,
    "unique_hashes": 69,
    "coverage": {
-    "translated": 1,
-    "draw-enabled": 1,
-    "refused": 67,
-    "contract_only": 8
+    "translated": 27,
+    "draw-enabled": 7,
+    "refused": 35,
+    "contract_only": 0
    }
   },
   "sky_water": {
@@ -28,9 +28,9 @@
    "chunks": 82,
    "unique_hashes": 45,
    "coverage": {
-    "translated": 0,
+    "translated": 14,
     "draw-enabled": 0,
-    "refused": 45,
+    "refused": 31,
     "contract_only": 0
    }
   },
@@ -39,9 +39,9 @@
    "chunks": 327,
    "unique_hashes": 247,
    "coverage": {
-    "translated": 0,
+    "translated": 19,
     "draw-enabled": 0,
-    "refused": 247,
+    "refused": 228,
     "contract_only": 0
    }
   },
@@ -50,10 +50,10 @@
    "chunks": 2162,
    "unique_hashes": 1194,
    "coverage": {
-    "translated": 0,
+    "translated": 83,
     "draw-enabled": 0,
-    "refused": 1194,
-    "contract_only": 97
+    "refused": 1111,
+    "contract_only": 14
    }
   },
   "lighting": {
@@ -61,9 +61,9 @@
    "chunks": 7459,
    "unique_hashes": 4991,
    "coverage": {
-    "translated": 2,
+    "translated": 34,
     "draw-enabled": 0,
-    "refused": 4989,
+    "refused": 4957,
     "contract_only": 130
    }
   }
