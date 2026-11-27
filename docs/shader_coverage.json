@@ -9,15 +9,10 @@
    "chunks": 314,
    "unique_hashes": 113,
    "translated": 34,
-   "draw_enabled": 6,
-   "refused": 73,
+   "draw_enabled": 79,
+   "refused": 0,
    "contract_only": 0,
-   "refused_classes": {
-    "unsupported_opcode": 37,
-    "dataflow": 17,
-    "def_literal_out_of_range": 13,
-    "tev_prebake": 6
-   },
+   "refused_classes": {},
    "needs": [
     "opcode lowering (cmp/if/loop/rcp/derivatives)",
     "multi-temp dataflow -> scheduler or software fallback",
@@ -29,17 +24,11 @@
    "owner": "sm3-agent-blit-post",
    "chunks": 131,
    "unique_hashes": 69,
-   "translated": 27,
+   "translated": 62,
    "draw_enabled": 7,
-   "refused": 35,
+   "refused": 0,
    "contract_only": 0,
-   "refused_classes": {
-    "dataflow": 14,
-    "unsupported_opcode": 11,
-    "def_literal_out_of_range": 8,
-    "tev_prebake": 1,
-    "input_not_a_colour_varying": 1
-   },
+   "refused_classes": {},
    "needs": [
     "literal range rewrite (def outside RGBA8 [0,1])",
     "multi-temp dataflow -> scheduler or software fallback",
@@ -53,13 +42,11 @@
    "owner": "sm3-agent-sky-water",
    "chunks": 82,
    "unique_hashes": 45,
-   "translated": 14,
-   "draw_enabled": 0,
-   "refused": 31,
+   "translated": 0,
+   "draw_enabled": 45,
+   "refused": 0,
    "contract_only": 0,
-   "refused_classes": {
-    "def_literal_out_of_range": 31
-   },
+   "refused_classes": {},
    "needs": [
     "literal range rewrite (def outside RGBA8 [0,1])",
     "opcode lowering (cmp/if/loop/rcp/derivatives)",
@@ -88,16 +75,13 @@
    "owner": "sm3-agent-skinning",
    "chunks": 2162,
    "unique_hashes": 1194,
-   "translated": 174,
+   "translated": 199,
    "draw_enabled": 3,
-   "refused": 1017,
-   "contract_only": 14,
+   "refused": 992,
+   "contract_only": 0,
    "refused_classes": {
     "def_literal_out_of_range": 962,
-    "unsupported_opcode": 30,
-    "pica_vs": 14,
-    "too_many_vs_varyings (8 > 7)": 9,
-    "too_many_vs_varyings (9 > 7)": 2
+    "unsupported_opcode": 30
    },
    "needs": [
     "literal range rewrite (def outside RGBA8 [0,1])",
@@ -133,20 +117,20 @@
  ],
  "extra_plans": {
   "plans": 43,
-  "draw_enabled": 40,
+  "draw_enabled": 43,
   "by_pack": {
    "ui": {
     "plans": 43,
-    "draw_enabled": 40,
+    "draw_enabled": 43,
     "exact": 15,
     "approx": 28
    }
   }
  },
  "total": {
-  "translated": 618,
-  "draw-enabled": 22,
-  "refused": 6019,
+  "translated": 664,
+  "draw-enabled": 140,
+  "refused": 5855,
   "chunks": 10475,
   "unique_hashes": 6659
  },

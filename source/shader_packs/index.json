@@ -7,8 +7,8 @@
    "unique_hashes": 113,
    "coverage": {
     "translated": 34,
-    "draw-enabled": 6,
-    "refused": 73,
+    "draw-enabled": 79,
+    "refused": 0,
     "contract_only": 0
    }
   },
@@ -17,9 +17,9 @@
    "chunks": 131,
    "unique_hashes": 69,
    "coverage": {
-    "translated": 27,
+    "translated": 62,
     "draw-enabled": 7,
-    "refused": 35,
+    "refused": 0,
     "contract_only": 0
    }
   },
@@ -28,9 +28,9 @@
    "chunks": 82,
    "unique_hashes": 45,
    "coverage": {
-    "translated": 14,
-    "draw-enabled": 0,
-    "refused": 31,
+    "translated": 0,
+    "draw-enabled": 45,
+    "refused": 0,
     "contract_only": 0
    }
   },
@@ -50,10 +50,10 @@
    "chunks": 2162,
    "unique_hashes": 1194,
    "coverage": {
-    "translated": 174,
+    "translated": 199,
     "draw-enabled": 3,
-    "refused": 1017,
-    "contract_only": 14
+    "refused": 992,
+    "contract_only": 0
    }
   },
   "lighting": {

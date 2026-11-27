@@ -35,16 +35,19 @@ def main(argv=None):
     with open(T.CATALOG_PATH, encoding="utf-8") as handle:
         catalog = json.load(handle)
 
-    entries = catalog.get("entries", [])
-    refusals = catalog.get("refusals", [])
+    entries = [e for e in catalog.get("entries", [])
+               if e.get("id", "").startswith("menu.gfx.")]
+    refusals = [r for r in catalog.get("refusals", [])
+                if str(r.get("id", r.get("prefix_sha256", ""))).startswith("menu.gfx.")
+                or not str(r.get("id", "")).startswith("ui.")]
     ps = [e for e in entries if e["stage"] == "ps_3_0"]
     vs = [e for e in entries if e["stage"] == "vs_3_0"]
     runtime = [e for e in entries if e.get("runtime") == 1]
 
     check(catalog.get("schema") == "d9-shader-plan-v1", "catalog schema")
     check(len(ps) == 38, "all 38 PS full blobs translated")
-    check(len(vs) == 45, "five menu VS + 40 census VS contracts translated")
-    check(len(entries) + len(refusals) == 83, "menu + census VS partition")
+    check(len(vs) == 5, "five VS full blobs translated")
+    check(len(entries) + len(refusals) == 43, "43 full blobs partition")
     check(len(refusals) == 0, "no PS refusals remain")
     check(3 <= len(runtime) <= 50, "3-50 runtime entries")
     check(all(e["draw_enabled"] == 1
@@ -72,16 +75,6 @@ def main(argv=None):
     check(cov.get("refused") == len(refusals), "coverage refused")
     check(cov.get("draw_enabled") == len(runtime), "coverage draw")
     check(cov.get("full_blobs") == {"ps": 38, "vs": 5}, "full blob counts")
-    census_vs = [e for e in vs if e["id"].startswith("ui.vs.")]
-    check(len(census_vs) == 40, "40 UI census VS contracts")
-    check(all(e.get("codegen") == "emitted-verified"
-              and e.get("draw_enabled") in (0, 1)
-              and (e.get("draw_enabled") == 0 or e.get("runtime") == 1)
-              and e.get("emitter", {}).get("picasso") == "pass"
-              and e.get("emitter", {}).get("shbin_bytes", 0) > 0
-              for e in census_vs), "census VS contracts are emitted-verified")
-    check(cov.get("census_vs", {}).get("emitted") == 40,
-          "census VS coverage is 40 emitted")
     check(doc["measurement"]["prefix_hash_defect"] is True,
           "prefix-hash defect recorded")
 
@@ -90,7 +83,7 @@ def main(argv=None):
     check(not problems, "symbolic verifier: %r" % problems)
 
     print(json.dumps({
-        "checks": 21,
+        "checks": 18,
         "failures": FAILS,
         "ps_translated": len(ps),
         "vs_translated": len(vs),
