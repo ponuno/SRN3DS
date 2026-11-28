@@ -109,10 +109,11 @@ pressure without a rebuild, but it cannot enlarge the compiled 8 MiB linear
 heap.
 
 `guest_budget` is only a cap on guest pages: the host-side structures live in
-the *same* newlib heap. At menu time the measured residents are roughly 4 MiB
-IRC record cache + 3.5 MiB IRC index + 2.5 MiB BSA resident + 2 MiB stream
-cache + 4 MiB decoded-IR cache ≈ 16 MiB. With 129.4 MiB of guest pages that is
-~145 MiB, more than the 136 MiB heap, so `136x8` may still fail on `malloc`
+the *same* newlib heap. At menu time the measured residents are roughly
+1.41 MiB IRC index (compact, was 3.5) + <=0.17 MiB IRC record cache (2 MiB cap,
+256 records) + 2.5 MiB BSA resident + 2 MiB stream cache + 4.75 MiB decoded-IR
+cache (4 MiB arena + slot table) = 10.83 MiB. With 129.4 MiB of guest pages that
+is ~140 MiB, more than the 136 MiB heap, so `136x8` may still fail on `malloc`
 before or during StartMenu even though the guest cap alone fits. The log tells
 the two apart: `newlib_free`/`malloc` failure with low `guest_used` is a host
 resident problem, while `guest_backing_failures` with `guest_used` near
