@@ -1241,3 +1241,29 @@ Two process notes for the next session:
 
 Artifact for the next run: `sdmc:/cias/Skyrim_N3DS_tesv_dev29ak.cia`
 (1 443 264 B, `289cc9e9...27a5`).
+
+### Update: dev29ak on hardware (gfx fix measured)
+
+First run with `gfxInitDefault()` restored:
+
+```
+[init] gfx ready
+[init] citro open begin
+[init] citro open done gpu=0x8041fd0
+[pica] upload lvl=0 8x8 sync begin
+[pica] upload lvl=0 sync done
+[beat] wd blocks=26198816 stall=24s … ip=00cd3605 last_call=ff000448
+       inside=thunk ff000448@ff000448
+```
+
+* The VBlank theory is now **measured and rejected for this call**: the first
+  `C3D_FrameSync()` returns (`sync begin` + `sync done`), so gfx/GSP is alive.
+* The guest moved past the old freeze point: `blocks` 26 197 461 -> 26 198 816
+  and `ip` changed from `00ce6b71` to `00cd3605`, so the `gfxInitDefault()`
+  regression was real and its removal did block progress.
+* The new freeze is inside a different host thunk, `0xff000448`.  That is
+  `WIN32_THUNK_BASE + 4*274`, past the named shim table (`K` 182 + `C` 65),
+  i.e. the unresolved-import trap window; the next step is to name it
+  (`traps[t]` text, or `win32_unresolved_trap_text(274 - NDEFS)`) instead of
+  guessing.  A trap call should fault with a diagnostic, so either the index
+  arithmetic in the beat label is off or the call never reaches `trap_fn`.
