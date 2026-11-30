@@ -104,6 +104,15 @@ So the editor-ID map lives at `[0x12e59d8]+4` and `0x458550` is the lookup.
 The insert sibling and the FormID-keyed map are the next static targets; until
 they are proven, no loader code is written.
 
+### Start-cell ini path (measured)
+
+`TESV_INI_TRACE=1` shows the engine reads
+`Documents\My Games\Skyrim\Skyrim.INI`, which maps to
+`harness_skyrim\Documents\My Games\Skyrim\Skyrim.INI`.
+`LocalAppData\Skyrim\Skyrim.ini` only supplies `Plugins.txt`; a `sStartingCell`
+placed there is ignored (the first attempt read three empty strings at
+`0x6982c0`).  The key now lives in the correct file.
+
 ## 4. The hard boundary (the actual work)
 
 The native loader cannot "just draw" the refs: the engine's teleport, script and
