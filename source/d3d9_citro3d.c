@@ -566,7 +566,24 @@ static int tex_create(void *ctx,unsigned w,unsigned h,unsigned levels,void **han
 static int tex_upload_format(void *ctx,void *handle,unsigned level,const void *data,size_t bytes){
     D9Citro *c=ctx;NativeTex *n=handle;C3D_Tex *t=&n->tex;
     if(c->scene||level>=n->levels||bytes!=C3D_TexCalcLevelSize(t->size,(int)level))return -1;
-    C3D_FrameSync();t->maxLevel=(u8)(n->levels-1);t->minLevel=0;C3D_TexLoadImage(t,data,GPU_TEXFACE_2D,(int)level);C3D_TexFlush(t);return 0;
+    /* Markers around the VBlank wait: C3D_FrameSync() has no timeout, so a
+     * missing GSP event thread (gfxInitDefault not called) parks the guest
+     * here with no further log output.  Bounded so a texture-heavy run stays
+     * readable. */
+    static unsigned sync_logged;
+    int sync_mark = sync_logged < 6u;
+    if (sync_mark) {
+        ++sync_logged;
+        fprintf(stderr, "[pica] upload lvl=%u %ux%u sync begin\n", level,
+                (unsigned)t->width, (unsigned)t->height);
+        fflush(stderr);
+    }
+    C3D_FrameSync();
+    if (sync_mark) {
+        fprintf(stderr, "[pica] upload lvl=%u sync done\n", level);
+        fflush(stderr);
+    }
+    t->maxLevel=(u8)(n->levels-1);t->minLevel=0;C3D_TexLoadImage(t,data,GPU_TEXFACE_2D,(int)level);C3D_TexFlush(t);return 0;
 }
 static int tex_upload(void *ctx,void *handle,unsigned level,const void *data,size_t bytes){
     return tex_upload_format(ctx,handle,level,data,bytes);
