@@ -92,6 +92,14 @@ remaining cost is the interpreted tail.  At the measured device block rate this
 is **roughly 2-4 hours, estimated, not measured**; the CIA built from
 `gen_top3` is the artifact to test that on hardware.
 
+Artifact built 2026-11-30: `dev30` (gen_top3, mem profile 96x24):
+`Skyrim_N3DS_tesv_dev30.cia`, 3,889,088 bytes,
+sha256 `ec22d72bf77af345ea1148ea8572cc9a596a002b60d44abb6ca45c0a06f3f5ca`,
+title `000400000F0D5900`.  The ELF `.text` grew to 8.62 MB (AOT + IR), still
+inside the 178 MB exheader budget.  It is a host-selected AOT set, not yet
+measured on the console: no device frame or time claim is made here.
+
+
 
 ### Instrumentation that made this visible
 
