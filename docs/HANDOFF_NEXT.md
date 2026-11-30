@@ -154,6 +154,12 @@ Guest fault at 00000000: unmapped guest memory
   reproduce it exactly: this is **not** an IR/AOT decode bug, it is the stream
   request/accessor semantics (5th argument / block table) that must be
   understood next.
+* Static ABI check (negative): the calls inside `0xce45d0` that could shift its
+  frame all carry matching stack cleanup: `[edi+0xa0]` = `0xce20a0`
+  (`ret 8`), `0xcec3b0` (`ret 4`), `0xc9df30` (`ret 4`), `0xceb270` (`ret 8`).
+  A missing cdecl cleanup / `ret N` mismatch is therefore **not** supported;
+  the next lead is the value loaded at `0xce464e` (`[esp+0x60]`, arg5) in the
+  faulting instance itself, not the cleanup.
 * IP-watch on the stream call block (`N3DS_IP_WATCH=0xcd73df`, the block that
   pushes the 10 args to `0xce45d0`) with a 20-word stack dump per hit: 12 hits,
   all thread 9.  The request entries read
