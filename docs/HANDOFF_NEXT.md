@@ -103,6 +103,17 @@ Guest fault at 00000000: unmapped guest memory
   - So the `0x0` blocker is a **port stream/request bug**, not the archive
     reader; the archive path has its own, separate failure.  No world frame is
     claimed.
+* A stream fallback probe was tried and **removed**: a hook in
+  `n3ds_rt_dispatch` for `0xc9df30` that rewrites an out-of-range index to 0
+  (`TESV_STREAM_INDEX_FALLBACK=1`, measurement only) never fired; the accessor
+  is reached through a dispatch path outside that hook, so it is not a working
+  instrument.  The `0x0` fault therefore still stands after the gate.
+* Night device run (started 19:44, `azcell400b`, full master + valid loose
+  data, top-400 AOT): `[beat] t=261 s blocks=10,184,174 host=233,412 ms
+  threads=7 ip=00a3c8e9 frames=0 draws=0`, `sp8=4`.  The 64-bit beat fields
+  are coherent in this run (the earlier "garbled" lines were not reproduced),
+  but only ~42k guest blocks/s and no gate yet.  No device frame or world is
+  claimed; the run is left going overnight.
 * Async file I/O: `ReadFile` now honours `lpOverlapped` offsets and
   `CreateFileA` still **rejects** `FILE_FLAG_OVERLAPPED`.  Accepting the flag
   makes the engine take an async completion path that has no shim and faults
