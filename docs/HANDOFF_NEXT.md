@@ -154,6 +154,11 @@ Guest fault at 00000000: unmapped guest memory
   reproduce it exactly: this is **not** an IR/AOT decode bug, it is the stream
   request/accessor semantics (5th argument / block table) that must be
   understood next.
+* IP-watch on `0xce4642` (the callee block that reads `[esp+0x60]` = arg5)
+  produced **0 hits** under the AOT callee: the block hook does not cover that
+  label in generated code.  Capturing arg5 needs a different hook (or the IR
+  tier with the same address).  The stack dump width is now 34 words behind
+  `N3DS_IP_WATCH` (bounded), enough to reach `+0x60` when the label fires.
 * Static ABI check (negative): the calls inside `0xce45d0` that could shift its
   frame all carry matching stack cleanup: `[edi+0xa0]` = `0xce20a0`
   (`ret 8`), `0xcec3b0` (`ret 4`), `0xc9df30` (`ret 4`), `0xceb270` (`ret 8`).

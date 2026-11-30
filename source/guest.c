@@ -203,7 +203,7 @@ static void ip_watch_note(uint32_t pc, unsigned thread, uint32_t esp,
              * start, so the arguments a call site is about to push are
              * visible without a guest debugger. */
             GuestMemory *memory = guest_watch.memory;
-            for (unsigned k = 0; k < 20u; ++k) {
+            for (unsigned k = 0; k < 34u; ++k) {
                 uint32_t v = 0;
                 if (memory) (void)guest_read32(memory, esp + 4u * k, &v);
                 fprintf(stderr, " %08x", (unsigned)v);
