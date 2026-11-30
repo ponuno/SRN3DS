@@ -1,4 +1,9 @@
 #include "n3ds_lift_runtime.h"
+/* Lowest address that is a host thunk rather than guest code:
+ * the D3D9 bridge sits at 0xfe000000, the shim windows at
+ * 0xff000000 (WIN32_THUNK_BASE).  The host-call watchdog must
+ * cover both or a stuck D3D9 call looks like a stuck guest. */
+#define RT_HOST_THUNK_MIN 0xfe000000u
 #include "win32_shims.h"
 #include "ir_core.h"
 /* Optional measurement hook; absent from ordinary host/ARM test binaries. */
@@ -133,6 +138,34 @@ static int menu_trace_on(void){
     return v;
 }
 static uint32_t menu_rd32(uint32_t a){uint32_t v=0;if(memory)(void)guest_read32(memory,a,&v);return v;}
+/* Bounded guest strlen for the 0x6982c0 menu/load gate diagnostic. */
+static unsigned menu_strlen(uint32_t a){
+    unsigned n=0;
+    if(!a)return 0;
+    while(n<64){
+        uint32_t d=0;
+        if(!memory||guest_read32(memory,a+n,&d))break;
+        for(unsigned k=0;k<4;++k)if((unsigned char)(d>>(8*k))==0)return n+k;
+        n+=4;
+    }
+    return n;
+}
+static void menu_gate_trace(void){
+    static const uint32_t g[3]={0x1272fb4u,0x1272fd8u,0x1272fe4u};
+    fprintf(stderr,"[menu] gate");
+    for(unsigned i=0;i<3;++i){
+        uint32_t p=menu_rd32(g[i]);unsigned n=menu_strlen(p);
+        char text[25];unsigned k=0;
+        for(;k<n&&k<24;++k){
+            uint32_t d=0;guest_read32(memory,p+k,&d);
+            unsigned char ch=(unsigned char)d;
+            text[k]=(ch>=0x20&&ch<0x7f)?(char)ch:'.';
+        }
+        text[k]=0;
+        fprintf(stderr," s%u=%08x len=%u \"%s\"",i,(unsigned)p,n,text);
+    }
+    fputc('\n',stderr);
+}
 static void menu_trace(CPU *c,uint32_t addr){
     if(!menu_trace_on()||!c)return;
     static const uint32_t va[]={
@@ -163,6 +196,7 @@ static void menu_trace(CPU *c,uint32_t addr){
             (unsigned)(inload&0xffu),(unsigned)(lstate&0xffu),(unsigned)phase,
             (unsigned)sing,(unsigned)(flag94&0xffu),
             (unsigned)a0,(unsigned)a1,(unsigned)c->r[1]);
+    if(addr==0x006982c0u)menu_gate_trace();
     if(addr==0x008779d0u){
         /* The menu message switch (vtable slot 4).  [a0+4] is the message
          * type and [a0+8] the movie/view pointer; the fade-in is one case in
@@ -517,6 +551,7 @@ static int container_ensure(CPU *c, int can_fault);
 static int container_dispatch(CPU *c, uint32_t addr);
 static int container_aot_pred(void *user, uint32_t addr);
 static void trace_indirect_fault(CPU *c, uint32_t target);
+static void trace_unknown_call(CPU *c, uint32_t addr, const char *what);
 
 /* Guest code lives only in the main image (0x00400000..0x02000000), an
  * imported DLL image (0x08000000..0x0C000000), a record the bound container
@@ -772,6 +807,22 @@ void *n3ds_guest_ptr(uint32_t addr,size_t bytes) {
                     addr,(unsigned long)bytes,g_last_call,
                     (unsigned)n3ds_irc_last_function,(unsigned)n3ds_irc_last_block,
                     (unsigned)g_ir_ip);
+            if (memory) {
+                /* Distinguish "no such reservation/slab" from "reserved but
+                 * never committed" and from "committed, backing allocation
+                 * failed": each points at a different owner. */
+                uint32_t prot = 0;
+                int st = guest_slab_state(memory, addr, &prot);
+                GuestSlab *sl = guest_slab_find(memory, addr, (uint32_t)bytes);
+                fprintf(stderr, "[guest] page state=%d protect=%02x slab=%s",
+                        st, (unsigned)prot, sl ? "yes" : "no");
+                if (sl)
+                    fprintf(stderr, " slab_base=%08x slab_size=%08x page=%u/%u",
+                            (unsigned)sl->base, (unsigned)sl->size,
+                            (unsigned)((addr - sl->base) / GUEST_PAGE_SIZE),
+                            (unsigned)sl->pages);
+                fputc('\n', stderr);
+            }
             /* The slice executor records its own CPU; g_last_cpu is only the
              * last dispatcher and may belong to another thread that blocked in
              * a shim. Prefer the running interpreter's CPU. */
@@ -859,6 +910,38 @@ void *n3ds_guest_ptr(uint32_t addr,size_t bytes) {
                             fprintf(stderr, " [+%02x]=%08x", offs[k], f[k]);
                         }
                         fputc('\n', stderr);
+                        /* Which field actually holds the faulting value?  The
+                         * dump used to show fixed offsets only, which cannot be
+                         * turned into a watchpoint.  Scan the frame and the
+                         * stack window for the exact bad word so the next run
+                         * (same configuration, stable heap layout) can arm
+                         * N3DS_WATCH_ADDR on it. */
+                        {
+                            uint32_t hit = 0;
+                            unsigned hits = 0;
+                            for (unsigned k = 0; k < 0x200u / 4u; ++k) {
+                                uint32_t a = ebp + 4u * k, v = 0;
+                                if (guest_read32(memory, a, &v)) break;
+                                if (v == addr) { if (!hit) hit = a; ++hits; }
+                            }
+                            if (hit)
+                                fprintf(stderr, "[guest] bad word %08x at ebp+%02x=%08x (%u hit(s) in ebp[0..0x200])\n",
+                                        (unsigned)addr, (unsigned)(hit - ebp),
+                                        (unsigned)hit, hits);
+                            else
+                                fprintf(stderr, "[guest] bad word %08x not in ebp[0..0x200] (ebp=%08x)\n",
+                                        (unsigned)addr, (unsigned)ebp);
+                            hit = 0; hits = 0;
+                            for (unsigned k = 0; k < 0x100u / 4u; ++k) {
+                                uint32_t a = esp + 4u * k, v = 0;
+                                if (guest_read32(memory, a, &v)) break;
+                                if (v == addr) { if (!hit) hit = a; ++hits; }
+                            }
+                            if (hit)
+                                fprintf(stderr, "[guest] bad word %08x at esp+%02x=%08x (%u hit(s) in esp[0..0x100])\n",
+                                        (unsigned)addr, (unsigned)(hit - esp),
+                                        (unsigned)hit, hits);
+                        }
                         /* 0x5fc640 saves `this` at its [esp+0x48]; the call to
                          * 0x60aa70 pushed one return address, so the caller's
                          * frame is at esp+4.  Print what the frame points at
@@ -894,6 +977,39 @@ void *n3ds_guest_ptr(uint32_t addr,size_t bytes) {
                                     fprintf(stderr, " %08x", e[k]);
                                 }
                                 fputc('\n', stderr);
+                            }
+                        }
+                        const char *dump_text = getenv("N3DS_DUMP_ADDR");
+                        if (dump_text && *dump_text) {
+                            const char *dump_p = dump_text;
+                            unsigned dump_count = 0;
+                            while (*dump_p && dump_count < 4) {
+                                while (*dump_p == ',' || *dump_p == ' ' ||
+                                       *dump_p == '\t') ++dump_p;
+                                if (!*dump_p) break;
+                                char *dump_end = NULL;
+                                unsigned long dump_addr = strtoul(dump_p, &dump_end, 0);
+                                if (!dump_end || dump_end == dump_p ||
+                                    (dump_end && *dump_end && *dump_end != ',' &&
+                                     *dump_end != ' ' && *dump_end != '\t') ||
+                                    dump_addr > 0xfffffffful) break;
+                                const uint8_t *dump = guest_ptr(memory,
+                                    (uint32_t)dump_addr, 16u * 4u);
+                                if (dump) {
+                                    fprintf(stderr, "[guest] dump@%08lx:",
+                                            (unsigned long)dump_addr);
+                                    for (unsigned k = 0; k < 16; ++k) {
+                                        uint32_t value;
+                                        memcpy(&value, dump + 4u * k, 4);
+                                        fprintf(stderr, " %08x", value);
+                                    }
+                                    fputc('\n', stderr);
+                                } else {
+                                    fprintf(stderr, "[guest] dump@%08lx: unreadable\n",
+                                            (unsigned long)dump_addr);
+                                }
+                                ++dump_count;
+                                dump_p = dump_end;
                             }
                         }
                     }
@@ -1086,6 +1202,21 @@ static const FnEntry *lookup(uint32_t addr) {
     }
     return NULL;
 }
+int n3ds_lift_probe_ptr(uint32_t address, size_t bytes) {
+    return memory && guest_ptr(memory, address, bytes) != NULL;
+}
+/* Diagnostics must never turn a wrong guess about guest data into a fault:
+ * a traced argument is frequently not a pointer at all (a char* name, a
+ * handle, a packed string).  This is the fault-free read used by every
+ * diagnostic that follows a guest value.  guest_range_mapped() also keeps a
+ * speculative peek from committing a reserved page, which would otherwise
+ * change the memory measurements (and could itself raise NO_MEMORY). */
+const uint8_t *n3ds_lift_peek(uint32_t address, size_t bytes) {
+    if (!memory || !bytes || bytes > 0xffffffffu) return NULL;
+    if (!guest_range_mapped(memory, address, (uint32_t)bytes)) return NULL;
+    return (const uint8_t *)guest_ptr(memory, address, bytes);
+}
+
 int n3ds_lift_has_function(uint32_t address){
     if(lookup(address))return 1;
     if(container_ensure(NULL,0)){
@@ -1160,8 +1291,64 @@ static void mem_sample_dispatch(void) {
  * explicitly declares a pre-entry cold block must precede slice IR, whose
  * frame starts at the exact entry and cannot execute that block. All other
  * calls keep the verified slice IR before the all-functions container. */
+static void call_trace_enter(CPU *c, uint32_t addr);
+
+/* TESV_FORCE_CONTAINER=0xADDR[,0xADDR...]: measurement-only.  Serves the listed
+ * exact entry addresses from the IR container even when the AOT table or the
+ * slice IR has them, so a fault inside those functions reports the interpreter
+ * register/stack dump ("Guest fault at ..." with the pc ring, ebp fields and
+ * ecx dereference) instead of the generated-code one-line fault.  Never used by
+ * a shipping build. */
+#define FORCE_CONTAINER_MAX 8u
+static struct {
+    int state;
+    unsigned count;
+    uint32_t addr[FORCE_CONTAINER_MAX];
+} g_force_container = {-1, 0, {0}};
+
+static int force_sep(char ch) {
+    return ch == ',' || ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n';
+}
+static void force_container_read_env(void) {
+    if (g_force_container.state >= 0) return;
+    g_force_container.state = 0;
+    const char *spec = getenv("TESV_FORCE_CONTAINER");
+    if (!spec || !*spec) return;
+    const char *p = spec;
+    while (*p && g_force_container.count < FORCE_CONTAINER_MAX) {
+        while (*p && force_sep(*p)) ++p;
+        if (!*p) break;
+        char *end = NULL;
+        unsigned long value = strtoul(p, &end, 0);
+        if (!end || end == p || (end && *end && !force_sep(*end)) || value > 0xfffffffful) {
+            g_force_container.count = 0;
+            fprintf(stderr, "[force-container] invalid TESV_FORCE_CONTAINER '%s'\n", spec);
+            return;
+        }
+        g_force_container.addr[g_force_container.count++] = (uint32_t)value;
+        p = end;
+    }
+    if (!g_force_container.count) return;
+    g_force_container.state = 1;
+    fprintf(stderr, "[force-container] %u address(es) served from the container\n",
+            g_force_container.count);
+}
+static int forces_container(uint32_t addr) {
+    if (g_force_container.state < 0) force_container_read_env();
+    if (g_force_container.state != 1) return 0;
+    for (unsigned i = 0; i < g_force_container.count; ++i)
+        if (g_force_container.addr[i] == addr) return 1;
+    return 0;
+}
+
 int n3ds_rt_dispatch(CPU *c,uint32_t addr) {
+    call_trace_enter(c, addr);
     mem_sample_dispatch();
+    if (forces_container(addr)) {
+        /* TESV_FORCE_CONTAINER.  A fault inside the interpreter prints the full
+         * register/stack dump, which a generated-code fault cannot. */
+        if (container_dispatch(c, addr) == 0) { ++n3ds_lift_tier_container; return 0; }
+    }
     if (tesv_cube_probe_dispatch && tesv_cube_probe_dispatch(c, addr)) return 0;
     menu_trace(c, addr);
     if (addr == 0x00ac6c10u && getenv("TESV_STREAM_TRACE")) stream_trace(c);
@@ -1197,23 +1384,161 @@ int n3ds_rt_dispatch(CPU *c,uint32_t addr) {
     const FnEntry *e=lookup(addr);
     if(e){
         ++n3ds_lift_tier_aot;
+        int host=addr>=RT_HOST_THUNK_MIN && win32_host_call_begin;
+        if(host)win32_host_call_begin(addr);
         if(a43f_on()&&addr==0x00a43f80u){
             n3ds_a43f_trace_aot_pre(c);
             e->fn(c);
             n3ds_a43f_trace_aot_post(c);
         } else e->fn(c);
+        if(host)win32_host_call_end();
         return 0;
     }
     int slice = n3ds_ir_has(addr) != 0;
+    /* A gap-only address is "code" because the interpreter guessed its extent
+     * (the next table entry).  That guess must not outrank a complete
+     * container record: measured at 0x646130 the slice table listed only a
+     * bogus in-function root (0x646153), so the guessed extent 0x646153 cut
+     * the real body (container end 0x6461b3) and the block at 0x646153 was
+     * refused after 118 MiB of guest progress.  Exact slice entries keep
+     * their established priority; only the gap guess defers to the container. */
+    int slice_exact = slice && n3ds_ir_has_exact(addr);
     if (slice && container_has_preentry(addr)) {
+        if (!container_dispatch(c, addr)) { ++n3ds_lift_tier_container; return 0; }
+    }
+    if (slice && !slice_exact) {
         if (!container_dispatch(c, addr)) { ++n3ds_lift_tier_container; return 0; }
     }
     if (slice) { ++n3ds_lift_tier_slice; n3ds_ir_call(c,addr); return 0; }
     if(!container_dispatch(c,addr)){ ++n3ds_lift_tier_container; return 0; }
+    {
+        /* N3DS_UNKNOWN_TRACE: name the miss, not just the fault address.  A
+         * target can be absent from every tier because the bound module table
+         * does not actually contain it; printing the table ranges separates a
+         * discovery miss from a dispatch bug. */
+        static int miss_trace = -1;
+        if (miss_trace < 0) {
+            const char *v = getenv("N3DS_UNKNOWN_TRACE");
+            miss_trace = (v && *v && strcmp(v, "0")) ? 1 : 0;
+        }
+        if (miss_trace) {
+            fprintf(stderr, "[dispatch-miss] addr=%08lx memory=%p modules=%p count=%u aot=%p ir=%d\n",
+                    (unsigned long)addr, (void *)memory, (const void *)modules,
+                    module_count, (const void *)lookup(addr), n3ds_ir_has(addr));
+            for (unsigned k = 0; k < module_count; ++k)
+                fprintf(stderr, "[dispatch-miss]   %s: count=%u first=%08lx last=%08lx\n",
+                        modules[k].name ? modules[k].name : "?",
+                        modules[k].count,
+                        (unsigned long)modules[k].table[0].addr,
+                        (unsigned long)modules[k].table[modules[k].count - 1].addr);
+        }
+    }
     return -1;
 }
+#define N3DS_CALL_TRACE_MAX_ADDRS 32u
+#define N3DS_CALL_TRACE_DEFAULT_LIMIT 128u
+#define N3DS_CALL_TRACE_MAX_LIMIT 4096u
+static struct {
+    int state;
+    uint32_t addr[N3DS_CALL_TRACE_MAX_ADDRS];
+    unsigned count, emitted, limit;
+} g_call_trace = {-1, {0}, 0, 0, N3DS_CALL_TRACE_DEFAULT_LIMIT};
+
+static int call_trace_sep(char ch) {
+    return ch == ',' || ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n';
+}
+
+static void call_trace_read_env(void) {
+    if (g_call_trace.state >= 0) return;
+    g_call_trace.state = 0;
+    const char *spec = getenv("N3DS_CALL_TRACE");
+    if (!spec || !*spec) return;
+    const char *limit_text = getenv("N3DS_CALL_TRACE_LIMIT");
+    if (limit_text && *limit_text) {
+        char *end = NULL;
+        unsigned long value = strtoul(limit_text, &end, 0);
+        if (!end || *end || value == 0 || value > N3DS_CALL_TRACE_MAX_LIMIT) {
+            fprintf(stderr, "[call-trace] invalid N3DS_CALL_TRACE_LIMIT '%s'; using %u\n",
+                    limit_text, N3DS_CALL_TRACE_DEFAULT_LIMIT);
+        } else {
+            g_call_trace.limit = (unsigned)value;
+        }
+    }
+    const char *p = spec;
+    while (*p && g_call_trace.count < N3DS_CALL_TRACE_MAX_ADDRS) {
+        while (*p && call_trace_sep(*p)) ++p;
+        if (!*p) break;
+        char *end = NULL;
+        unsigned long value = strtoul(p, &end, 0);
+        if (!end || end == p || (end && *end && !call_trace_sep(*end)) ||
+            value > 0xfffffffful) {
+            g_call_trace.count = 0;
+            fprintf(stderr, "[call-trace] invalid N3DS_CALL_TRACE '%s'\n", spec);
+            return;
+        }
+        g_call_trace.addr[g_call_trace.count++] = (uint32_t)value;
+        p = end;
+    }
+    if (!g_call_trace.count) return;
+    g_call_trace.state = 1;
+    fprintf(stderr, "[call-trace] enabled: %u address(es), limit %u\n",
+            g_call_trace.count, g_call_trace.limit);
+}
+
+static void call_trace_enter(CPU *c, uint32_t addr) {
+    if (g_call_trace.state < 0) call_trace_read_env();
+    if (g_call_trace.state != 1 ||
+        g_call_trace.emitted >= g_call_trace.limit) return;
+    int match = 0;
+    for (unsigned i = 0; i < g_call_trace.count; ++i) {
+        if (g_call_trace.addr[i] == addr) { match = 1; break; }
+    }
+    if (!match) return;
+    ++g_call_trace.emitted;
+    uint32_t sp = c ? c->r[4] : 0;
+    uint32_t from = 0, arg0 = 0, a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+    uint32_t b0 = 0, b1 = 0, b2 = 0, b3 = 0;
+    int arg_readable = 0, base_readable = 0;
+    if (c) {
+        const uint8_t *stack = n3ds_lift_peek(sp, 8);
+        if (stack) {
+            memcpy(&from, stack, 4); memcpy(&arg0, stack + 4, 4);
+        }
+        /* A traced call's first argument is often a char* or a handle, not a
+         * pointer to an object.  Tracing it used to dereference the value
+         * twice through n3ds_guest_ptr(), which raised "Guest fault at
+         * 64616f4c" for the four characters "Load" of the literal
+         * "LoadingMenu" (CreateMovie 0xa60c80 -> 0xa60c10) and ended the run.
+         * Diagnostics observe, they never fault: unreadable input prints as
+         * such and the guest continues. */
+        const uint8_t *arg = n3ds_lift_peek(arg0, 16);
+        if (arg) {
+            arg_readable = 1;
+            memcpy(&a0, arg, 4); memcpy(&a1, arg + 4, 4);
+            memcpy(&a2, arg + 8, 4); memcpy(&a3, arg + 12, 4);
+            const uint8_t *base = n3ds_lift_peek(a0, 16);
+            if (base) {
+                base_readable = 1;
+                memcpy(&b0, base, 4); memcpy(&b1, base + 4, 4);
+                memcpy(&b2, base + 8, 4); memcpy(&b3, base + 12, 4);
+            }
+        }
+    }
+    fprintf(stderr,
+            "[call-trace] target=%08lx from=%08lx eax=%08lx ecx=%08lx edx=%08lx "
+            "ebx=%08lx esp=%08lx arg0=%08lx arg1=%08lx,%08lx,%08lx,%08lx "
+            "base0=%08lx,%08lx,%08lx,%08lx readable=arg%u/base%u\n",
+            (unsigned long)addr, (unsigned long)from,
+            (unsigned long)(c ? c->r[0] : 0), (unsigned long)(c ? c->r[1] : 0),
+            (unsigned long)(c ? c->r[2] : 0), (unsigned long)(c ? c->r[3] : 0),
+            (unsigned long)sp, (unsigned long)arg0,
+            (unsigned long)a0, (unsigned long)a1, (unsigned long)a2, (unsigned long)a3,
+            (unsigned long)b0, (unsigned long)b1, (unsigned long)b2, (unsigned long)b3,
+            arg_readable, base_readable);
+}
+
 void rt_call(CPU *c,uint32_t addr) {
-    if(n3ds_rt_dispatch(c,addr))rt_unimpl(c,addr,"unknown function/import");
+    if(n3ds_rt_dispatch(c,addr)){trace_unknown_call(c,addr,"unknown function/import");rt_unimpl(c,addr,"unknown function/import");}
 }
 /* Diagnostic only: N3DS_INDIRECT_TRACE=1 dumps the failing indirect target,
  * the caller (return address on the guest stack), all registers and, for a
@@ -1234,15 +1559,46 @@ static void trace_indirect_fault(CPU *c,uint32_t target){
         c?(unsigned long)c->r[4]:0,(unsigned long)(c?c->r[0]:0),(unsigned long)(c?c->r[3]:0),
         (unsigned long)(c?c->r[1]:0),(unsigned long)(c?c->r[2]:0),
         (unsigned long)(c?c->r[6]:0),(unsigned long)(c?c->r[7]:0),(unsigned long)(c?c->r[5]:0));
-    const uint8_t *p=n3ds_guest_ptr(target,6);
+    const uint8_t *p=n3ds_lift_peek(target,6);
     if(!p)return;
     fprintf(stderr,"[indirect] bytes=%02x %02x %02x %02x %02x %02x\n",p[0],p[1],p[2],p[3],p[4],p[5]);
     if(p[0]==0xff&&p[1]==0x25){
         uint32_t slot=(uint32_t)p[2]|((uint32_t)p[3]<<8)|((uint32_t)p[4]<<16)|((uint32_t)p[5]<<24);
-        const uint8_t *q=n3ds_guest_ptr(slot,4);uint32_t val=0;
+        const uint8_t *q=n3ds_lift_peek(slot,4);uint32_t val=0;
         if(q)val=(uint32_t)q[0]|((uint32_t)q[1]<<8)|((uint32_t)q[2]<<16)|((uint32_t)q[3]<<24);
         fprintf(stderr,"[indirect] thunk-slot=%08lx value=%08lx\n",(unsigned long)slot,(unsigned long)val);
     }
+}
+/* Diagnostic (N3DS_UNKNOWN_TRACE=1): describe a call target that dispatch
+ * rejected, including the caller's return address and the bytes at the target.
+ * The 3DS/cold-call path otherwise prints only the fault text. */
+static void trace_unknown_call(CPU *c, uint32_t addr, const char *what) {
+    static int on = -1;
+    if (on < 0) {
+        const char *v = getenv("N3DS_UNKNOWN_TRACE");
+        on = (v && *v && strcmp(v, "0")) ? 1 : 0;
+        if (on) fprintf(stderr, "[unknown] trace on\n");
+    }
+    if (!on || !c) return;
+    uint32_t caller = 0;
+    if (memory) (void)guest_read32(memory, c->r[4], &caller);
+    fprintf(stderr, "[unknown] %s target=%08lx caller=%08lx esp=%08lx "
+                    "eax=%08lx ebx=%08lx ecx=%08lx edx=%08lx esi=%08lx edi=%08lx ebp=%08lx\n",
+            what ? what : "?", (unsigned long)addr, (unsigned long)caller,
+            (unsigned long)c->r[4], (unsigned long)c->r[0], (unsigned long)c->r[3],
+            (unsigned long)c->r[1], (unsigned long)c->r[2], (unsigned long)c->r[6],
+            (unsigned long)c->r[7], (unsigned long)c->r[5]);
+    uint32_t w[8];
+    for (unsigned i = 0; i < 8; ++i)
+        if (memory && !guest_read32(memory, c->r[4] + i * 4, &w[i])) w[i] = 0xffffffffu;
+    fprintf(stderr, "[unknown] stack %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx\n",
+            (unsigned long)w[0], (unsigned long)w[1], (unsigned long)w[2],
+            (unsigned long)w[3], (unsigned long)w[4], (unsigned long)w[5],
+            (unsigned long)w[6], (unsigned long)w[7]);
+    const uint8_t *p = n3ds_lift_peek(addr, 8);
+    if (p)
+        fprintf(stderr, "[unknown] bytes %02x %02x %02x %02x %02x %02x %02x %02x\n",
+                p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
 }
 void rt_call_ic(CPU *c,uint32_t addr,const FnEntry **cache) {
     mem_sample_dispatch();
@@ -1251,9 +1607,22 @@ void rt_call_ic(CPU *c,uint32_t addr,const FnEntry **cache) {
     g_last_call=addr; g_last_cpu=c;
     n3ds_ir_note_pc(addr, c?c->r[4]:0, c?c->r[1]:0, c?c->r[0]:0);
     const FnEntry *e=lookup(addr);
-    if(e){*cache=e;e->fn(c);return;}
+    if(e){
+        *cache=e;
+        int host=addr>=RT_HOST_THUNK_MIN && win32_host_call_begin;
+        if(host)win32_host_call_begin(addr);
+        e->fn(c);
+        if(host)win32_host_call_end();
+        return;
+    }
     int slice = n3ds_ir_has(addr) != 0;
+    int slice_exact = slice && n3ds_ir_has_exact(addr);
     if (slice && container_has_preentry(addr)) {
+        if (!container_dispatch(c, addr)) { *cache=NULL; return; }
+    }
+    /* Same rule as n3ds_rt_dispatch: a gap-only extent is a guess, so a real
+     * container record runs first. */
+    if (slice && !slice_exact) {
         if (!container_dispatch(c, addr)) { *cache=NULL; return; }
     }
     if(slice){
@@ -1263,6 +1632,7 @@ void rt_call_ic(CPU *c,uint32_t addr,const FnEntry **cache) {
     }
     if(!container_dispatch(c,addr)){*cache=NULL;return;}
     trace_indirect_fault(c,addr);
+    trace_unknown_call(c,addr,"unknown indirect function");
     rt_unimpl(c,addr,"unknown indirect function");
 }
 /* Nonlocal returns for recompiled code.  setjmp.c owns the guest jmp_buf
@@ -1280,7 +1650,10 @@ void rt_cpuid(CPU *c,uint32_t *a,uint32_t *b,uint32_t *cc,uint32_t *d) {
     else if(leaf==1){*a=0x00000f29;*d=(1u<<0)|(1u<<4)|(1u<<15)|(1u<<23)|(1u<<25)|(1u<<26);}
 }
 uint64_t rt_rdtsc(void) {
-    /* A monotonic host tick source, not a calibrated emulated x86 TSC. */
+    /* A monotonic tick source, not a calibrated emulated x86 TSC.  The
+     * scheduler installs a virtual source under N3DS_VCLOCK so timer-based
+     * guest logic is reproducible. */
+    if (n3ds_rdtsc_hook) return n3ds_rdtsc_hook();
 #ifdef __3DS__
     return svcGetSystemTick();
 #else
@@ -1325,7 +1698,7 @@ static int invoke_common(CPU *c,uint32_t address,uint32_t ir_end,int reentrant,
      * epilogue.  The guest stack/registers were restored by rt_longjmp(). */
     for (;;) {
         if(ir_end)n3ds_ir_run(c,address,ir_end);
-        else if(n3ds_rt_dispatch(c,address))rt_unimpl(c,address,"unknown function/import");
+        else if(n3ds_rt_dispatch(c,address)){trace_unknown_call(c,address,"unknown function/import");rt_unimpl(c,address,"unknown function/import");}
         if (!g_guest_resume_pending) break;
         g_guest_resume_pending = 0;
         address = g_guest_resume_eip;

@@ -33,7 +33,24 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "staged"))
 
-CLANG = Path(r"C:\Program Files\LLVM\bin\clang.exe")
+def find_compiler():
+    candidates = [
+        Path(r"C:\Program Files\LLVM\bin\clang.exe"),
+        Path(r"C:\llvm-mingw\bin\clang.exe"),
+        Path(r"C:\msys64\ucrt64\bin\clang.exe"),
+        Path(r"C:\msys64\clang64\bin\clang.exe"),
+    ]
+    import os
+    if os.environ.get("CC"):
+        candidates.insert(0, Path(os.environ["CC"]))
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    found = shutil.which("clang")
+    return Path(found) if found else None
+
+
+CLANG = find_compiler()
 
 
 # ---------------------------------------------------------------- inputs
@@ -161,7 +178,7 @@ def build_input(exe, funcs, path, expected_base=None, name="ir_container_input.b
 
 
 def compile_packer(work):
-    if not CLANG.exists():
+    if not CLANG or not CLANG.exists():
         found = shutil.which("clang")
         if not found:
             raise SystemExit("clang not found")
@@ -359,11 +376,9 @@ def analyze_profile(entries, profile_path, capacities, record_limits):
 def main():
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--exe", type=Path, default=Path(r"E:\skyr\TESV.exe"))
-    ap.add_argument("--functions", type=Path,
-                    default=Path(r"E:\Skyrim_N3DS_build\analysis\tesv\functions.json"))
-    ap.add_argument("--out", type=Path,
-                    default=Path(r"E:\Skyrim_N3DS_build\ir_container"))
+    ap.add_argument("--exe", type=Path, default=None)
+    ap.add_argument("--functions", type=Path, default=None)
+    ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--work", type=Path, default=None)
     ap.add_argument("--aot", type=Path, help="hex addresses that stay AOT")
     ap.add_argument("--forced", type=Path, help="hex addresses forced AOT")
@@ -381,6 +396,12 @@ def main():
     ap.add_argument("--no-index-csv", action="store_true")
     ap.add_argument("--keep-work", action="store_true")
     args = ap.parse_args()
+    if not args.exe:
+        args.exe = Path(r"E:\skyr\TESV.exe") if Path(r"E:\skyr\TESV.exe").exists() else Path(r"C:\skyr\TESV.exe")
+    if not args.functions:
+        args.functions = Path(r"E:\Skyrim_N3DS_build\analysis\tesv\functions.json") if Path(r"E:\Skyrim_N3DS_build\analysis\tesv\functions.json").exists() else Path(r"C:\SkyrimN3DS_build\analysis\tesv\functions.json")
+    if not args.out:
+        args.out = Path(r"E:\Skyrim_N3DS_build\ir_container") if Path("E:/").exists() else Path(r"C:\SkyrimN3DS_build\ir_container")
 
     if not args.exe.exists():
         raise SystemExit(f"missing exe: {args.exe}")

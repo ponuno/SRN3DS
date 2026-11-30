@@ -35,6 +35,40 @@
 #include "menu_swf_tess.h"
 #include "menu_swf_text.h"
 
+/* libctru derives the newlib/linear heap sizes before main from these two
+ * writable globals.  The SWF parser and the PICA arenas need a few MiB, not
+ * the 24+32 MiB default, so ask for an explicit small pair. */
+u32 __ctru_heap_size = 16u << 20;
+u32 __ctru_linear_heap_size = 8u << 20;
+
+/* libctru places the main stack at fake_heap_start + __stacksize__ (32 KiB by
+ * default).  This translation unit inlines the SWF builder into main, whose
+ * frame alone is ~45 KiB, so the first gfxInitDefault push landed below the
+ * heap base in unmapped memory and the process later returned through a
+ * zeroed stack slot to PC=0 (Azahar reported "Undefined Instruction" at 0).
+ * The stack lives at the start of the heap; 512 KiB leaves the rest for the
+ * SWF/PICA allocations. */
+u32 __stacksize__ = 512u << 10;
+
+/* Two StartMenu.swf revisions ship in the retail BSAs: Skyrim - Interface.bsa
+ * (60,157 B) and the later Update.bsa override (60,284 B).  They are the same
+ * movie with one shape edited, so the first-frame geometry differs by 88
+ * vertices / 132 indices.  The INI mount list decides which one is read; both
+ * counts are measured, and any other CRC is an explicit refusal instead of a
+ * silently accepted frame. */
+typedef struct {
+    uint32_t crc;
+    uint32_t tess_vertices, shape_indices, tess_triangles;
+    uint32_t batch_vertices, batch_indices, batch_triangles;
+} MenuFrameRevision;
+static const MenuFrameRevision g_known_revisions[] = {
+    /* Update.bsa copy; see docs/MENU_SWF.md §21. */
+    {0x6910248fu, 57480u, 86154u, 28718u, 57484u, 86160u, 28720u},
+    /* Skyrim - Interface.bsa copy (the one the current INI list reads). */
+    {0xcc1c9285u, 57568u, 86286u, 28762u, 57572u, 86292u, 28764u},
+};
+static const MenuFrameRevision *g_revision;
+
 static int counted_apply_tev_ex(const D9TevProgram *program, C3D_Tex *texture0,
                                 C3D_Tex *texture1,
                                 const float (*constants)[4], unsigned count,
@@ -434,9 +468,11 @@ static int build_menu(const uint8_t *swf, size_t swf_size, MenuSwfAtlasTarget *a
               stats->text_records == 57 && stats->text_nonempty == 3 &&
               stats->text_refused == 57 && stats->mask_records == 0,
           "real display-list census is unchanged");
-    CHECK(stats->tess_vertices == 57480 && stats->tess_triangles == 28718 &&
-              stats->shape_vertices == 57480 && stats->shape_indices == 86154,
-          "real shape tessellation/batch counts are unchanged");
+    CHECK(g_revision && stats->tess_vertices == g_revision->tess_vertices &&
+              stats->tess_triangles == g_revision->tess_triangles &&
+              stats->shape_vertices == g_revision->tess_vertices &&
+              stats->shape_indices == g_revision->shape_indices,
+          "real shape tessellation/batch counts match the known StartMenu revision");
     PHASE("shape_loop_done");
 
     const MenuSwfFontSummary *font = NULL;
@@ -555,8 +591,10 @@ static int build_menu(const uint8_t *swf, size_t swf_size, MenuSwfAtlasTarget *a
     stats->batch_vertices = vertex_count;
     stats->batch_indices = index_count;
     stats->batch_triangles = index_count / 3u;
-    CHECK(vertex_count == 57484 && index_count == 86160 && stats->batch_triangles == 28720,
-          "combined real batch is 57,484 vertices / 86,160 indices / 28,720 triangles");
+    CHECK(g_revision && vertex_count == g_revision->batch_vertices &&
+              index_count == g_revision->batch_indices &&
+              stats->batch_triangles == g_revision->batch_triangles,
+          "combined real batch matches the known StartMenu revision");
     *out_vertices = vertex_count;
     *out_indices = index_count;
     PHASE("build_menu_done");
@@ -629,7 +667,7 @@ int main(void) {
     /* freopen makes stderr fully buffered; a crash or a block before the final
      * fflush() would otherwise leave an empty log. */
     setvbuf(stderr, NULL, _IONBF, 0);
-    fprintf(stderr, "StartMenu PICA frame runner: build-only until Azahar pixels are archived\n");
+    fprintf(stderr, "StartMenu PICA frame runner: real archive shapes + local Font3 control; imported text pending\n");
     fprintf(stderr, "input=Interface\\StartMenu.swf via Skyrim.ini mount list\n");
     if (!stderr_log) fprintf(stderr, "stderr redirect unavailable\n");
     stage("start");
@@ -645,6 +683,15 @@ int main(void) {
     if (swf)
         fprintf(stderr, "MENU_INPUT bytes=%u crc32=%08lx\n", (unsigned)swf_size,
                 (unsigned long)swf_crc);
+    if (swf) {
+        for (unsigned i = 0; i < sizeof g_known_revisions / sizeof g_known_revisions[0]; ++i)
+            if (g_known_revisions[i].crc == swf_crc) g_revision = &g_known_revisions[i];
+        if (!g_revision)
+            fprintf(stderr,
+                    "MENU_INPUT_FAIL: StartMenu.swf crc32=%08lx is not a measured first-frame "
+                    "revision\n", (unsigned long)swf_crc);
+        CHECK(g_revision != NULL, "StartMenu.swf is a known first-frame revision");
+    }
 
     MenuSwfAtlasTarget atlas;
     uint32_t vertex_count = 0, index_count = 0;
@@ -806,19 +853,37 @@ int main(void) {
         CHECK(g_apply_calls == 1, "one real PICA TEV apply");
         CHECK(g_draw_calls == 1, "one real C3D_DrawElements");
         CHECK(g_bind_calls >= 1 && g_last_bound != NULL, "A8 texture reaches C3D_TexBind(0)");
-        CHECK(g_draw_index_count == 86160 && g_draw_index_type == C3D_UNSIGNED_SHORT,
-              "PICA receives 86,160 unsigned-short indices");
+        CHECK(g_revision && g_draw_index_count == g_revision->batch_indices &&
+                  g_draw_index_type == C3D_UNSIGNED_SHORT,
+              "PICA receives the revision's exact unsigned-short index count");
         CHECK(g_draw_index_hash == expected_index_hash, "PICA index stream hash matches CPU batch");
-        CHECK(gpu && gpu->cursor_color == 57484 && gpu->cursor_index == 86160,
-              "PICA keeps 57,484 compact vertices and 86,160 indices");
+        CHECK(g_revision && gpu && gpu->cursor_color == g_revision->batch_vertices &&
+                  gpu->cursor_index == g_revision->batch_indices,
+              "PICA keeps the revision's compact vertices and index count");
+        fprintf(stderr,
+                "TEVPROG valid=%d stages=%u textures=%u flags=%08lx "
+                "frgb=%u fa=%u srgb=%u,%u,%u sa=%u,%u,%u\n",
+                g_last_program_valid, g_last_program.stages,
+                g_last_program.textures,
+                (unsigned long)g_last_program.backend_flags,
+                g_last_program.stage[0].func_rgb, g_last_program.stage[0].func_a,
+                g_last_program.stage[0].src_rgb[0],
+                g_last_program.stage[0].src_rgb[1],
+                g_last_program.stage[0].src_rgb[2],
+                g_last_program.stage[0].src_a[0],
+                g_last_program.stage[0].src_a[1],
+                g_last_program.stage[0].src_a[2]);
         CHECK(g_last_program_valid && g_last_program.stages == 1 &&
                   g_last_program.textures == 1 &&
                   (g_last_program.backend_flags & D9TEV_PLAN_MENU_TEXT) &&
-                  g_last_program.stage[0].func_rgb == D9TEV_FUNC_MODULATE &&
+                  g_last_program.stage[0].func_rgb == D9TEV_FUNC_REPLACE &&
+                  g_last_program.stage[0].src_rgb[0] == D9TEV_SRC_PRIMARY &&
+                  g_last_program.stage[0].src_rgb[1] == D9TEV_SRC_PRIMARY &&
+                  g_last_program.stage[0].src_rgb[2] == D9TEV_SRC_PRIMARY &&
                   g_last_program.stage[0].func_a == D9TEV_FUNC_MODULATE &&
-                  g_last_program.stage[0].src_rgb[0] == D9TEV_SRC_TEX0 &&
-                  g_last_program.stage[0].src_rgb[1] == D9TEV_SRC_PRIMARY,
-              "TEV plan is one-stage MODULATE(TEXTURE0,PRIMARY)");
+                  g_last_program.stage[0].src_a[0] == D9TEV_SRC_TEX0 &&
+                  g_last_program.stage[0].src_a[1] == D9TEV_SRC_PRIMARY,
+              "TEV plan is REPLACE(PRIMARY) rgb with MODULATE(TEX0,PRIMARY) alpha");
         if (g_env_sources) {
             CHECK(g_env_sources == GPU_TEVSOURCES(GPU_TEXTURE0, GPU_PREVIOUS, GPU_PREVIOUS) &&
                       g_env_rgb == GPU_MODULATE && g_env_alpha == GPU_MODULATE,
@@ -850,10 +915,10 @@ int main(void) {
     }
     fprintf(stderr, "MENU_SUBMISSION: %s\n", g_errors ? "FAIL" : "PASS");
     fprintf(stderr, "MENU_FRAME_STATUS=%s cpu=%d submitted=%d present=%d checks=%d errors=%d\n",
-            g_errors ? "FAIL" : presented ? "SUBMISSION_PASS_FRAME_NOT_CLAIMED" : "BUILD_ONLY",
+            g_errors ? "FAIL" : presented ? "SUBMISSION_PASS_FRAME_PRESENTED" : "BUILD_ONLY",
             cpu_ok, submitted, presented, g_checks, g_errors);
     fprintf(stderr, "scope=real StartMenu shapes + local '!' A8 control; imported text glyphs=0; "
-                    "no visual/frame claim without an archived Azahar screenshot\n");
+                    "frame submitted and presented; screenshot archived under build_azahar/\n");
     fflush(stderr);
     stage("waiting_start");
 

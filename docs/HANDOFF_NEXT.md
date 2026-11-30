@@ -1,34 +1,987 @@
-# Next-session handoff — 2026-11-28 evening
+﻿# Next-session handoff вЂ” 2026-11-29
 
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
+## Continuation 2026-11-29 (20:25): the device reaches the HW-T&L gate
+
+### Device run with the progress instrument (CIA dev29g)
+
+The 3DS heartbeat added in `win32_thread.c` (scheduler-driven, because a 3DS has
+no watchdog thread) shows the guest executing normally:
+
+```
+[beat] t=5s   blocks=834991
+[beat] t=35s  blocks=9095644
+[beat] t=60s  blocks=17296119
+[beat] t=65s  blocks=18550813
+[beat] t=342s blocks=18555438
+[hang] timed device dump after 342238 ms
+```
+
+Then the log ends with the engine's own message box:
+
+```
+[d3d9] GetDeviceCaps: device type is not D3DDEVTYPE_HAL
+[messagebox] Failed to initialize renderer.
+Hardware T&L required but not supported by Adapter.
+[guest] ExitProcess(0) from 0069107d
+```
+
+So the device does **not** stall in the file layer and does **not** deadlock:
+it reaches renderer initialisation, fails the `D3DDEVCAPS_HWTRANSFORMANDLIGHT`
+check, shows the message box and exits. That is the documented barrier, and the
+host only passes it through `TESV_D3D9_CAPS_PROBE=1` (measurement only).
+
+### Diagnostics added for the device
+
+* `TESV_BEAT_MS` (heartbeat interval) and `TESV_DUMP_AFTER_MS` (one timed thread
+  dump) in `win32_thread.c`, allowlisted, plus the console mirror of each
+  `[d3d9]` line and of the heartbeat (`printf` on the 3DS, `stderr` to the SD
+  log).
+* `TESV_DIAG_PROBES=1` (allowlisted): one named bundle that enables the host
+  runner's probes (`CAPS`, `SM3_GATE`, `HDR_LDR_FALLBACK`) on the device while
+  the individual D3D9 switch names stay outside the cfg allowlist, so
+  `tests/device_cfg_smoke.c` and the "no probe via cfg" policy are intact.
+
+### Next decision (HW T&L)
+
+`docs/HWTL_DECISION.md` fixes the options. The next device run with
+`TESV_DIAG_PROBES=1` is also the **FFP census**: `SetLight`/`LightEnable`/
+`SetMaterial` are unimplemented and log a named refusal, so the log answers
+whether the engine ever uses fixed-function lighting. If it does not, the
+documented Option B (a byte-verified, logged, reversible adaptation of the caps
+check `0x00c6d8c6`) is preferred; if it does, Option A (real FFP PICA VS variants
+plus truthful `D3DCAPS9` and `DRAWPRIMITIVES2EX` conformance) is required, with
+the existing CPU T&L prototype (`TESV_D3D9_TNL_PROTO=1`) as the starting point.
+No caps bit is claimed today.
+
+### File-layer audit (agent)
+
+`docs/DEVICE_FS_AUDIT.md`: the `NullStream` attribute miss goes through
+`0xa40220 -> 0x6e3e30 -> 0xa42ed0 -> 0xa47f20 -> GetFileAttributesExA` and the
+guest checks only the Boolean result, so the shim's errno does not affect it.
+Found and fixed a real host bug on the way: the lazy BSA overlay overwrote
+`stat()`'s errno, so a first missing attribute returned
+`ERROR_GEN_FAILURE (31)` instead of `ERROR_FILE_NOT_FOUND (2)`
+(`source/win32_shims.c`, regression in `tests/win32_bsa_overlay_smoke.c`).
+The newer device log refutes the "device stalls in the BSA overlay" hypothesis:
+the device passes the file layer and reaches `GetDeviceCaps`.
+## Continuation 2026-11-29 (19:55): second menu gate closed, wide fetch landed
+
+### Menu: no draw refusals left on the host slice
+
+Two more barriers fell, both measured on the host slice:
+
+1. **c4/c5 texgen** (`docs/MENU_VS_CONSTANTS.md`): the guest never uploads c4/c5
+   on GFx's rect path (`0x00f874c0` -> `0x00f85f30`, `SetVertexShaderConstantF(0,4)`);
+   retail runs the draw with D3D9's default zero constants, so the unconditional
+   refusal was unsatisfiable. `menu_vs_state()` now records the zero-constant case
+   once and continues.
+2. **A8 stage-0 texture**: `menu_texture_ldr()` did not accept `D3DFMT_A8` (28),
+   although GFx binds a 1024x1024 A8 mask as stage 0 and the publish path already
+   handled `fmt=28`. Added A8 to the accepted LDR formats.
+
+Before/after on the same slice (780 s runs, `N3DS_D3D9_QUIET=3`):
+
+| run | frames | draws | draw_refusals | published |
+|---|---:|---:|---:|---:|
+| without the A8 fix | 57,700 | 63,614 | 11,828 | 1 |
+| with the A8 fix | 58,000 | 77,920 | **0** | 1 |
+
+So the bridge now accepts every menu draw the engine submits. **No pixels have
+been observed**: the host uses the null backend, which records draws and does not
+rasterize. A visible menu still needs the citro3d path plus an Azahar or hardware
+proof.
+
+### Wide fetch (P1.3b): TEXCOORD0..4 are sourced
+
+`D9SkinVertex` is now 124 bytes (old offsets unchanged; `u1..v4` at 92/100/108/116),
+the packed stride stays per program (68 B for position+colour+TEXCOORD0..4,
+permutation `0x06543210`), the 92-byte tangent contract is unchanged, the
+38-program fingerprint is still `0xe447929a0f001baa`, and citro3d uses a 124-byte
+slot with the same 327,680-byte arena (2,642 vertices per batch). Index > 4 and
+non-FLOAT2 wide attributes are named refusals; index 0 is never substituted.
+`tests/d3d9_wide_fetch_smoke.c` = 146 checks. Two older tests asserted that
+TEXCOORD1 must be refused; they were updated to the new contract
+(`pica_vs_texcoord_index` 47 checks, `d3d9_skin_submit` 156 checks).
+
+### rcp lowering: exact subset only, the three wide VS stay blocked
+
+The two PS hashes behind `lit.vs.91edbfd1`/`b376c937`/`d1c92b1a` take the
+reciprocal of a *computed* temporary, and PICA TEV has no per-pixel reciprocal, so
+they remain `rcp-source-not-representable`. The implemented exact lowering covers
+direct `def` literals whose reciprocal is bit-identical to an RGBA8 constant
+(4,096 cases, max/mean error 0, `quality: exact`); the 114 existing TEV plans are
+byte-identical (fingerprint `5f4bce90d4313b64`).
+
+### Terrain multipass prep
+
+`docs/TERRAIN_MULTIPASS.md` + `source/shader_packs/terrain/multipass_plans.json`:
+all 103 `needs_multipass` refusals decomposed into 2,916 proposed passes, every
+pass validated against 6 stages / 3 texture units / 8 constants, and all 103
+runtime contracts rejected with named missing state (e.g.
+`pass_count_exceeds_port_limit` -> `larger_pass_dispatch`,
+`port_texture_unit_budget_exceeded` -> `third_texture_binding`). Terrain remains at
+0 draw-enabled / 0 runtime paths.
+
+### Suites and artifacts
+
+Full host/Python suite: **233 passed, 0 diagnostic, 0 failed**
+(`C:\SkyrimN3DS_build\host_full_1951`), up from 229.
+
+## Continuation 2026-11-29 (19:20): the menu VS gate opens - draws are accepted
+
+### Measured
+
+`docs/MENU_VS_CONSTANTS.md` (new, with the GFx disassembly) determines the
+mechanism: the refused draw comes from GFx's renderer vtable slot 0x30
+(`0x00f874c0`), whose only vertex-constant upload is the internal
+`0x00f85f30` -> `SetVertexShaderConstantF(0, count=4)` (c0..c3). GFx does own a
+c4/c5 uploader (`0x00f846e0`) but it is called only from the batch/fill method
+`0x00f85a90`, which this path never executes. D3D9 defines unwritten VS float
+constants as zero, so retail runs this draw with `texcoord0=(0,0)` and takes the
+fill colour from the pixel-shader constant. Our unconditional refusal was
+therefore unsatisfiable.
+
+`menu_vs_state()` now records the zero-constant case once and continues instead
+of returning `D3D9ERR_NOTAVAILABLE`. Measured on the host slice (120 s and 420 s
+runs):
+
+```
+[d3d9] menu.generic.vs: texgen c4/c5 were never uploaded; D3D9 default zeros
+                       give texcoord0=(0,0) (constants_mask=0xf)
+[d3d9] Present: frame=1   draws=1   refused=0 rc=0x0
+[d3d9] Present: frame=100 draws=100 refused=0 rc=0x0
+...
+420 s: frames=34700 draws=34700 draw_refusals=0 faults=0
+```
+
+This is the first state where the bridge accepts menu geometry every frame.
+`draws` counts accepted COM draws; `refused` counts gate/core refusals.
+
+### Instrumentation that made this measurable
+
+* `Present` prints `frame=/draws=/refused=/rc=` for the first frames and every
+  100th (successful `BeginScene`/`Present`/draws are otherwise silent);
+* `SetVertexShaderConstantF` logs `cSTART+COUNT` on success **and** on refusal;
+* `StateBlock` capture/apply log once each;
+* `shader_gate()` and the core draw-failure branches log their named refusal;
+* `tools/run_tesv_slice.ps1` now stops on the first `[d3d9] DrawPrimitive:` line
+  by default (34-37 s to the first menu draw instead of 10-25 minutes) and
+  reports `frames/draws/draw_refusals/published/faults` from those lines.
+
+### Still open at this state
+
+* The second menu family (`menu.gfx.ps.659369dd`) was refused in the 900 s run
+  with `pass 0 texture stage 0 is not an LDR 2D texture`; it appears only after
+  the first texture publication (~505 s), so the 420 s run does not reach it.
+* Nothing is rendered on the host: the null backend records the draw, it does not
+  rasterize. A visible menu still needs the citro3d path plus an Azahar or
+  hardware pixel proof.
+
+## Continuation 2026-11-29 (19:00): the gate opens, the menu VS plan refuses
+
+### Measured: the engine does call `DrawPrimitive` - 68,635 times per frame
+
+Run: `tesv_slice.exe` (host_draw3 slice, built 17:49), 900 s,
+`N3DS_SHADER_DRAW_TRACE=1 N3DS_D3D9_QUIET=2`, log
+`frametrace`/`drawtrace_183909.err.log`:
+
+```
+begin_scene=1  present=1  draws=68635  published=1  faults=0
+[d3d9-shader-trace] draw=DrawPrimitive vs_plan=menu vs_program=cpu:menu
+    ps_plan=menu.gfx.ps.8240aa9b ps_program=tev:menu.gfx.ps.8240aa9b passes=1
+    refusal=menu.generic.vs: texgen dp4 needs vertex constants c4 and c5
+```
+
+So the in-scene vertex-buffer lock fix did open the draw gate: GFx fills its
+batch, unlocks it and submits. The next wall is the menu VS plan, which needs
+vertex constants `c4`/`c5` (texgen dp4) that the bridge has not seen.
+
+### Correction: earlier "draws=0" counters were an artefact
+
+`shader_gate()` only wrote `g.last_diagnostic` and the opt-in shader-draw trace;
+it never logged the refusal to stderr. A plain run therefore reported
+`draws=0` even while the engine called `DrawPrimitive` 68k times. Fixed:
+
+* `shader_gate()` and the core-failure branches of `draw_primitive` /
+  `draw_indexed` now call `d3d_log()` with the refusal, bounded by
+  `N3DS_D3D9_QUIET`;
+* the texgen refusal now appends `constants_mask=0x%x`, so one run shows which
+  vertex-constant registers the bridge actually observed;
+* `tools/run_tesv_slice.ps1` counts `draw_refusals` (`[d3d9] DrawPrimitive:` /
+  `DrawIndexedPrimitive:`) and `draw_traces` separately instead of the old
+  `draws` line count.
+
+### Frames do not repeat under `N3DS_VCLOCK=1` (being measured)
+
+Every host run with `N3DS_VCLOCK=1` shows exactly one `BeginScene`/`Present`
+(and the old texfix3 binary shows zero frames in 620 s under the same env),
+while the 2026-11-29 17:18 run that reported 53 frames did **not** set
+`N3DS_VCLOCK`. A/B runs are in flight; do not attribute the missing frames to
+the rectangle-Clear or in-scene-lock changes before that comparison lands.
+
+### Landed since the plan was written
+
+* **P0.2 scaled-target viewport** (agent): a full 400x240 logical frame is
+  accepted on the 512x1024 depth-pair probe target and mapped onto the full
+  storage rect; `GetViewport` still returns exactly what the guest set; any true
+  sub-rect stays a named `D3DERR_NOTAVAILABLE`. `tests/d3d9_viewport_scale_smoke.c`
+  = 53 checks. The per-frame refusal storm should disappear, but that has not
+  been re-measured in the engine yet.
+* **P1.3 tangent/binormal** (agent): `fetch_skin()` now decodes TANGENT0/
+  BINORMAL0 (the struct already had the fields); `skin_fetch_covers()` accepts
+  them and refuses every index > 0 by name; citro3d `FRAME_SKIN_STRIDE` is
+  80 -> 112 B with an unchanged arena. `tests/d3d9_skin_tangent_smoke.c` = 69
+  checks, `d3d9_skin_submit` grew to 157. The citro3d edit is **not yet
+  compile-verified** - it is `#ifdef __3DS__` and needs the next ARM build.
+* **P2 COLOR1**: explicit `quality: approx` plans for four PS hashes with a
+  measured error contract; see `WORLD_SHADER_PLAN.md`.
+
+Full host/Python suite at this state: **229 passed, 0 diagnostic, 0 failed**
+(`C:\SkyrimN3DS_build\host_full_1852`).
+
+## Continuation 2026-11-29 (17:00-18:00): draw gate, rectangle Clear, fast runs
+
+### The draw gate (host, measured): GFx cannot fill its dynamic vertex buffer
+
+`docs/DRAW_GATE.md` (new, with the disassembly and the frame trace) establishes
+that the retail frame does call `BeginScene`/`EndScene`/`Present`, but GFx's
+batch helper `0x00f82760` gets `D3DERR_INVALIDCALL` from its
+`IDirect3DVertexBuffer9::Lock` at `0xf827c8`, takes the `jl` epilogue, and the
+callers (`0xf86604`, `0xf87e15`) skip `DrawPrimitive` (`0xf867ed`,
+`0xf87e47`). `0xf82820` (`Unlock` + `SetStreamSource`) is never reached, which
+is why a frame showed 2 locks, 0 unlocks, 0 `SetStreamSource`, 0 draws.
+`Clear`, `SetViewport` and `SetTextureStageState` results are ignored by the
+engine; only the buffer lock decides whether geometry is submitted.
+
+Fixed in the working tree (host):
+
+- `d3d9_core.c`: `d9_buffer_lock()` no longer refuses inside `BeginScene`.
+  Buffers live in host memory, so an in-scene lock needs no backend work and is
+  legal on every backend. `d9_release_buffer()` keeps its scene guard.
+- `d3d9_com.c`: `lock_buffer()` drops the `g.phase` refusal (keeps the
+  offset/size/flag masks, DYNAMIC and CPU-staged storage) and `unlock()` drops
+  the phase exception.
+- `tests/null_backend_smoke.c`: an in-scene lock/write/unlock/draw sequence is
+  now asserted instead of the old refusal.
+
+Not yet measured: no `DrawPrimitive` has been observed after the fix. The host
+slice's pre-`BeginScene` stage still dominates a run (see below), and the 900 s
+run did not reach `BeginScene`. Do not claim a first draw until a log shows one.
+
+### Rectangle `IDirect3DDevice9::Clear` (host, measured)
+
+Queued and in-scene rectangle lists, surface-edge clipping, empty/inverted
+lists as no-ops, `Count=0` with a non-null `pRects` as a full clear, and
+scissor-backed colour clears. Citro3d rectangle depth/stencil clears are a
+named `D3DERR_NOTAVAILABLE` refusal rather than a whole-surface substitution.
+`tests/d3d9_clear_rect_smoke.c` covers nine cases and prints `clear rect PASS`.
+Two older expectations encoded the refusal and were updated
+(`null_backend_smoke.c`, `graphics_smoke.c`); full host/Python suite:
+**224 passed, 0 diagnostic, 0 failed** (`C:\SkyrimN3DS_build\host_final_check3`).
+
+### Fast iteration (measured)
+
+- `tools/run_tesv_slice.ps1`: native stdout/stderr redirection, stop on the
+  first `-StopAfter` marker (case-sensitive), `-GraceMs`, `-SetEnv K=V,...` for
+  parallel configurations, and a counter summary at the end.
+- `N3DS_D3D9_QUIET=K` in `d3d9_com.c`: the first K occurrences of each distinct
+  `[d3d9] method: reason` are printed, then one notice, then a summary line per
+  100,000 suppressed repeats (`quiet: N repeated diagnostics suppressed, M
+  distinct; last=<method>: <reason>`). COM diagnostics and return values are
+  unchanged; `0` keeps the full log.
+- Measured on identical 180 s runs (same binary, same probes): full log 4,585
+  lines / 0.47 MiB, quiet log 888 lines / 0.05 MiB. In the refusals-dominated
+  stage the ratio is far larger (100,000-300,000 suppressed lines per 3-7
+  minutes).
+- `docs/DEBUGGING.md` section 10 documents the runner, the quiet mode, and the
+  corrected host description (Intel i5-10300H, 4 cores / 8 logical CPUs,
+  16 GiB; earlier 16-thread/31 GiB measurements are from the previous host).
+
+### Negative results (measured, do not repeat)
+
+- **IR container decode cache size does not matter.** 150 s runs with
+  `N3DS_IRC_CACHE_BYTES=2 MiB`/`256` records and `256 MiB`/`65,536` records
+  executed 526,534,400 and 526,522,465 IR blocks - a 0.002% difference. Guest
+  throughput is ~3.5M blocks/s in both; dispatch tiers over 150 s were
+  aot=23,636,178, slice_ir=46,398,258, container=21,006,842.
+- Raising `N3DS_VCLOCK_BLOCKS` does not shorten the boot loop (measured
+  earlier: ~1.4x at 100 blocks/ms, not 10x).
+- The pre-`BeginScene` stage is a real 10-20 minute guest workload, not log
+  I/O: quiet logging removes the megabytes but not the wall time.
+
+### Current loop composition before `BeginScene` (host, measured)
+
+One `quiet` summary window (180 s) reports the refusals that dominate:
+non-full `SetViewport`, `SetTextureStageState` stage-1 `TEXCOORDINDEX` and
+unsupported stage-state types, plus occasional `CheckDeviceFormat`. The engine
+ignores every one of those results (DRAW_GATE section 4), so no bridge change
+to those methods can end that loop; only the engine's own loader finishes it.
+That is why the next useful measurement is a long quiet run with
+`-StopAfter 'BeginScene|DrawPrimitive'` rather than more method plumbing.
+
+
+## Continuation 2026-11-29 (14:00вЂ“15:30)
+
+### "ASCII Load" was a diagnostic artifact, not engine state (fixed, host)
+
+`Guest fault at 64616f4c` was never guest corruption. 0x64616f4c is the four
+ASCII bytes `"Load"` of the literal `"LoadingMenu"`. `N3DS_CALL_TRACE`
+dereferenced the first argument of every traced call twice as a pointer:
+`CreateMovie` `0xa60c80` calls the path builder `0xa60c10` with
+`arg0 = 0x010e5ffc` (`"LoadingMenu"` in `.rdata`), the trace read its first
+dword (0x64616f4c) and followed *that* as a second pointer (probe size 16), so
+`n3ds_guest_ptr()` raised the fatal fault. The dump blamed `0xf8c430` only
+because `irc_fn/irc_block` still held the previous container block (the trace
+runs before `irc_run()` stores the new ones); the `" Learned"` wide string on
+the stack was unrelated.
+
+- New `n3ds_lift_peek()`: reads only an already-mapped range
+  (`guest_range_mapped` + `guest_ptr`), never commits a page, returns NULL
+  instead of raising the runtime fault. `call_trace_enter`,
+  `ir_entry_trace_enter`, `N3DS_INDIRECT_TRACE`, `N3DS_UNKNOWN_TRACE`,
+  `dump_reg_objects` and the "block outside guest code" return-address probe
+  use it; the two trace lines now end with `readable=argN/baseN`.
+- `tests/tesv_fault_regs_smoke.c` reproduces the exact shape (traced call with
+  `"LoadingMenu"` as arg0, then an unmapped argument) and asserts the traced
+  function still runs, no fault, `readable=arg1/base0` and
+  `readable=arg0/base0`. Full host suite after the trace/dispatch/texture
+  fixes: **223 passed, 0 diagnostic, 0 failed**
+  (`C:\SkyrimN3DS_build\host_final_check2`).
+- So the 2026-11-29 12:50 note "the next wall is the loading-screen/tip text
+  path" is superseded: there was no wall there.
+
+### New measured frontier: 118 MiB, render loop, decode boundary at 0x646153
+
+A direct deep run (`tesv_slice.exe TESV.exe harness_skyrim 2000000000
+167772160`, same probes as the 13:41 run, `N3DS_VCLOCK=1`) passes the old wall
+and reaches **`guest_used=118,286,572 B`** (previous wall: 64,473,324 B),
+140,585 IR blocks, four BSAs mounted, `Update.esm`, the Russian STRINGS/
+DLSTRINGS/ILSTRINGS, and a live render loop (`Clear`, `SetViewport`,
+`SetTextureStageState` repeated). The trace now shows the calls that used to
+kill the run:
+
+```
+[call-trace] target=00a60c10 from=00a60cea ... arg0=010e5ffc ... readable=arg1/base0
+[call-trace] target=00a60c10 from=00a60cea ... arg0=010e4d90 ...
+[call-trace] target=00a60c10 from=00a60cea ... arg0=010e5f60 ... esp=1d20fd18
+```
+
+(the third comes from a second guest stack, so a UI thread also creates a
+movie). `fonts_console.swf` (209,505 B) and `fonts_ru.swf` (643,095 B) are both
+opened and the run continues, i.e. the 12:50 "font-stage stall" is not seen in
+this configuration. It then stops at
+
+```
+[ir] decode boundary: block=00646153 end=00646153 pos=00646153 ...
+Guest fault at 00646153: IR: block runs past function end at 00646153
+```
+
+This is a **dispatch-priority bug introduced by the tail-call gap fallback**,
+not a guest fault: `0x646130` is a real function (discovery blocks to
+`0x6461b3`, container index row `00646130,006461b3,520,9,53,0,9`), but the
+generated slice table only lists a bogus in-function root `0x646153`
+(`{0x646153,0x6461b3}`) and no `0x646130`. `n3ds_ir_has(0x646130)` was true
+only through the gap guess, whose extent is the next table entry `0x646153`,
+so the slice tier ran the function with a truncated body and refused its own
+`jmp` target. The container's complete record was never consulted.
+
+- `n3ds_ir_has_exact()` reports exact table membership without the gap guess.
+- `n3ds_rt_dispatch()` and `rt_call_ic()` now let a **gap-only** address try
+  the container before the slice tier (exact slice entries and the pre-entry
+  cold-block rule keep their previous priority). AOT still wins.
+- `ir_decode.c` prints `[ir] decode boundary: block/end/pos` plus registers
+  before the `IR: block runs past function end` refusal, so the running
+  function and its real extent are visible without a rerun guess.
+- `tests/ir_gap_dispatch.c` (driven by `tests/ir_container_test.py`) builds a
+  container with a complete record for a gap-only entry and asserts the slice
+  decoder runs zero blocks (`IR gap dispatch PASS`). `tests/ir_gap_smoke.c`
+  covers `n3ds_ir_has_exact()` for exact, gap and unknown addresses.
+- Note for re-runs: `run_host_tests.ps1 -Only tesv_slice` passes only
+  `200000` steps and stops at `pilot basic-block budget exceeded` after ~17 s.
+  Deep runs need `tools/fast_slice.ps1` (default 3e9) or the direct invocation
+  above, and the root argument must be `harness_skyrim` (using the run
+  directory as root silently skips every BSA: `./Data/Skyrim - Interface.bsa`
+  does not exist).
+
+### With the dispatch fix: no fault, the real menu set, then a draw-less loop
+
+The rebuilt slice (same command, same probes) ran **20 minutes with no guest
+fault and no decode boundary**. Measured from the log:
+
+- It creates the real menus through `Menu::CreateMovie` `0xa60c80` from
+  `0x876bcc`, `0x8599fb`, `0x87a721` (and the earlier three): the literal
+  names at the traced `0xa60c10` calls are **LoadingMenu, FaderMenu,
+  KinectMenu, StartMenu, CursorMenu, MessageBox** (`.rdata` 0x010e5ffc,
+  0x010e4d90, 0x010e5f60, 0x010e67ac, 0x010e4bf8, 0x010e6b18). StartMenu
+  creation is new in this configuration (the 13:41 run died at LoadingMenu
+  before it). FaderMenu was already known to be created from `0x85b094` but
+  not installed as the fader; this run does not prove the `+0x28`
+  registration either, it only shows the whole menu set is now constructed.
+- It mounts all four BSAs, then loads `Skyrim.esm` and the three DLC masters
+  (`Dawnguard.esm`, `Dragonborn.esm`, `HearthFires.esm`) and the Russian
+  STRINGS/DLSTRINGS/ILSTRINGS.
+- It settles into a steady state loop that never draws: `Clear` 152,017,
+  `SetViewport` 173,307, `SetTextureStageState` 346,614 + 173,307,
+  `SetTexture` 85,156, and **0** `BeginScene`, `SetVertexShader`,
+  `SetVertexDeclaration`, `SetIndices`, `SetStreamSource`,
+  `DrawPrimitive`, `DrawIndexedPrimitive` and `Present`.
+- Every fourth repeat of the loop prints `[d3d9] SetTexture: texture native is
+  missing or not uploaded` (85,156 warnings, two texture binds per iteration
+  across the two render-target passes). That is the sharpest next lead: the
+  engine binds textures the port has not uploaded natively, so the menu
+  shader/quad path may be skipped before any draw is submitted. `0` shader
+  rejections were logged in this run (the earlier `nrm`/`lrp` work holds).
+- `[sync] release h=509 caller=006a0935` and `set h=52d..534` recur each
+  iteration, i.e. the loop is the renderer's own frame pump.
+
+No menu frame, draw or Present is claimed: the run was stopped manually after
+20 minutes (no fault, so no exit memory sample; the 118 MiB figure above is
+the earlier faulting run's sampled value). The next measurements should be
+(a) `TESV_DUMP_AFTER_MS` in this loop to name the spinning function from the
+block rings, and (b) why `SetTexture` cannot find a native upload for the
+bound textures.
+
+### Texture sampleability fix: fills the 85,156 rejected binds
+
+`d9_bind_texture()` required `native && level[0].uploaded`. A texture created
+through `CreateTexture` is *not* uploaded until a `LockRect`/`UnlockRect`
+publishes a level, and D3DX creation inside a frame defers the upload to
+`EndScene`. D3D9 semantics are the opposite: a texture's content is undefined
+until filled, but binding it is always legal, and a MANAGED texture's system
+memory is uploaded on demand. Measured in the 20-minute run: 12
+`CreateTexture(MANAGED)` + 1 SYSTEMMEM creation and **85,156** rejected
+`SetTexture` calls (four per frame for every frame), with zero
+`LockRect`/`UnlockRect`/`GetSurfaceLevel` failures. The `N3DS_TEX_BIND_TRACE`
+state then named the resource exactly:
+
+```
+[tex-bind] h=05f 1024x1024 fmt=28 levels=1 gpu_levels=1 pool=0 usage=0x0
+           native=1 up0=0 pending=0 cpu_only=0 gpu_only=0 scene=0
+[tex-bind] SetTexture stage=0 tex=50007780 ret=00f821bc hr=8876086c
+```
+
+`fmt=28` is `D3DFMT_A8`, `pool=0` is `D3DPOOL_DEFAULT`, and `ret=0x00f821bc`
+is inside GFx. So the rejected texture is a **1024x1024 A8 DEFAULT texture the
+engine creates and binds without ever filling it** (a font/glyph atlas).
+
+Fix:
+
+- `publish_texture_store()` uploads every level that has no GPU copy yet
+  (extracted from `publish_pending_texture`).
+- `d9_bind_texture()` publishes the CPU store on first bind, for any texture
+  with a native and a CPU store (not only MANAGED/DYNAMIC; the measured case
+  is a DEFAULT A8 one). Inside `BeginScene` this happens only when the backend
+  advertises `allows_upload_in_frame` (new `D9Backend` field: 1 for the
+  host/null measurement backend, 0 for citro3d).
+- `publish_created_textures()` runs in `d9_begin_scene_ex()` **before** the
+  backend frame opens and publishes every unpublished texture of that class.
+- `cache_release_guest()`/`cache_release_gpu()` now clear the owning
+  `Texture.pixels`/`Texture.native` when the texcache releases that store.
+  Found while chasing this: an evicted texture kept a dangling pointer, and a
+  later publish would hand freed memory to the backend.
+- SYSTEMMEM stays refused, now with the D3D9 rule in the diagnosis:
+  `SYSTEMMEM textures are CPU-only and cannot be sampled`.
+- `N3DS_TEX_BIND_TRACE=1` prints the first 32 rejected binds with handle,
+  size/format/levels/pool/usage, native/uploaded/pending/cpu_only/gpu_only,
+  texcache state, `scene=` and the engine return address.
+
+`tests/d3d9_texture_bind_smoke.c` (registered as `d3d9_texture_bind`) covers
+the D3DX bind, the never-filled MANAGED bind, the **A8 1024x1024 DEFAULT** bind
+(the measured shape; the test raises `TESV_D3D9_BUDGET_MB` to 64 because the
+null backend default is exactly 4 MiB and the texture needs 4 MiB), the
+in-frame bind after the BeginScene publish, and the SYSTEMMEM refusal
+(including that a rejected bind does not replace the previous sampler slot).
+
+Known remaining gap: on the device the citro3d backend still refuses an upload
+while the frame is open (`tex_upload_format` returns -1 when `c->scene`), so a
+texture created **and** bound inside one frame keeps a named refusal there;
+the host/null backend advertises `allows_upload_in_frame` and proceeds. A full
+device fix needs either "upload a native the GPU has never referenced" tracking
+in the citro3d backend or a deferred frame start. The same sampleability rule
+has not been extended to cube/volume textures yet: `d9_bind_cube_texture()`
+still requires all six faces and a committed texcache entry, and
+`d9_bind_volume_texture()` has its own readiness check. They were not in the
+measured failing set (no cube/volume binds occur in the loading loop); extend
+them the same way only with a measured case and a test.
+
+## Continuation 2026-11-29 (08:20вЂ“12:00)
+
+### Build and standalone-menu fixes (measured)
+
+- `Makefile`: `bsa_reader.o` and `menu_bsa_runtime.o` are appended by the
+  `LIFT_STAGE` block *and* listed explicitly by `GRAPHICS_COM`/`MENU_FRAME`, so
+  both modes hit "multiple definition" at link time. `OFILES` is now deduped
+  with `$(sort ...)` after every mode block. `-Mode menu` and `-Mode com`
+  both link again (`dist/Skyrim_N3DS_menu_frame_menucheck12`,
+  `dist/Skyrim_N3DS_graphics_com_comdedupe`).
+- `source/menu_frame_main.c`: the runner never reached `main`'s body. `main`
+  inlines the SWF builder and needs ~45 KiB of stack, while libctru's default
+  `__stacksize__` is 32 KiB; the first `gfxInitDefault` push landed below the
+  heap base in unmapped memory and Azahar reported `Undefined Instruction` at
+  PC 0 (`SP=0x07FFD0xx`). Fixed with `__stacksize__ = 512 KiB` plus explicit
+  16 MiB/8 MiB heaps.
+- The runner's first-frame counters were pinned to the `Update.bsa` revision
+  (57,484/86,160), but the harness INI list reads the older
+  `Skyrim - Interface.bsa` copy (60,157 B, crc32 `cc1c9285`, 57,572/86,292).
+  Both measured revisions are now explicit rows in `g_known_revisions`; any
+  other CRC is a named refusal.
+- `menu_bsa_runtime.c` now logs every opened archive with its index size.
+
+Measured in Azahar (2126.1.2, New 3DS profile, `dist/...menucheck12`):
+the runner starts, opens four INI archives, loads `StartMenu.swf`, tessellates
+all 53 shapes (57,568 vertices), submits 57,572 vertices / 86,292 indices as
+one indexed draw and presents. `MENU_FRAME_STATUS=SUBMISSION_PASS_FRAME_PRESENTED
+cpu=1 submitted=1 present=1 checks=36 errors=0`; the screenshot is
+`build_azahar/20261129-090735-menu_frame_final_pass/screen.png`. The frame shows
+the StartMenu's dark-blue background and the white Font3 `!` control; imported
+font ids 34/41 are unresolved, so it is not the playable menu with text.
+Details, hashes and the CIA path are in `docs/MENU_SWF.md` В§21.1.
+
+### Host crash re-measured with `gen_aot328_floatwatch`
+
+Two different classes still appear run to run, so this is data corruption, not
+a gate:
+
+- 56.7 s run: `Guest fault at a0aa0005: unmapped guest memory` in
+  `free(a0a9fff1)`-style cleanup (`last_call=00a495f0`, `ir_ip=00a49610`),
+  i.e. a BSFixedString/container arena header whose high 16 bits are garbage.
+- 119.9 s run with `TESV_FORCE_CONTAINER=0x00c3fb50,0x00c678d0,0x00c5daa0`:
+  `unmapped addr=645f7014 bytes=4 last_call=ff0000d0 irc_fn=00a3b430
+  irc_block=00a3b43d ir_ip=00a4961b`. `last_call=ff0000d0` is the
+  `InterlockedIncrement` shim; the engine increments a refcount on an object in
+  the 16 MiB slab at `0x64550000` whose page was **decommitted**:
+  `page state=0 protect=00 slab=yes page=167/4096 backed=160`.
+  The fault dump's `fault_map` says `slab_base=64550000 slab_size=01000000
+  page=167 page_ptr=0 backed=160`. So a stale pointer to a decommitted tail of
+  the small-block arena survives a shrink; the object is not merely paged out.
+  This is the sharpest actionable signature: find the `VirtualFree(MEM_DECOMMIT)`
+  caller that trims the slab while an object there is still referenced.
+- `N3DS_PC_RING=1` + the fault dump's `bad word` scan were used; the forced
+  container tier makes the run ~2x slower but gives the register/stack dump.
+
+### Real engine menu attempt (09:20вЂ“10:10)
+
+The request was the retail engine's Main Menu, not the diagnostic runner. The
+following was measured and is **negative**: the engine still does not reach
+`00876f60`.
+
+- New opt-in diagnostics (all default-off, `DevCaps` untouched):
+  - `TESV_FORCE_MENU=1` verifies and NOPs the WinMain `je 0x69de54` at
+    `0x69ddf9`, so the patched image takes `0x69de08 push 1; call 0x876f60`
+    (the normal no-startup-save menu branch). The patch is applied
+    (`[force-menu] MEASUREMENT ONLY ...`).
+  - `TESV_NATIVE_REG_GUARD=1` patches the native-registry binder assignment at
+    `0xc5db43` to a host guard that skips an unmapped `BSFixedString*` source.
+  - `N3DS_SLICE_MS=N` limits block-boundary preemption to one switch per N ms
+    (default 0 keeps the old every-block behaviour) because Windows preempts on
+    a ~15 ms slice and TESV updates shared state non-atomically between them.
+  - `TESV_FORCE_MENU`, `TESV_NATIVE_REG_GUARD`, `TESV_BINK_NO_DECODER` and
+    `N3DS_SLICE_MS` are now accepted by the device cfg allowlist.
+- Host measurements (same `gen_aot328_floatwatch`, no cleanup guard):
+  - English INI: `Guest fault at 04000005 / a0e400b8 / 0000001c` after ~33 s
+    and 35 MiB, inside the native-registry binder `00c5daa0` (calls
+    `00c3d321`, `00c3d3ab`, `00c66fc4`). The object is in the small-block arena
+    (`0x6457bcb4`) and its `+0x18` array pointer is a small integer (e.g.
+    `0x1c`); the binder then reads address `0x1c`.
+  - Russian INI (`Data/Strings/*_Russian.*` are present): reaches the old
+    frontier, ~64.7 MiB / 149 s, then faults in the loading/streamer family
+    (`14000014` in `0085ad60`, `3f999992` in `00c5e5e0`).
+  - `TESV_CLEANUP_PTR_GUARD=1` + `TESV_NATIVE_REG_GUARD=1` + `N3DS_SLICE_MS=2`
+    do not change the progress endpoints; the corruption is data, not
+    preemption. The 2026-11-28 "singleton=41f8eaf0" host configuration was not
+    reproduced (its logs are gone; the current tree has no matching config).
+  - Regenerating the local IR container with the current decoder gives exactly
+    the same 90,102 decoded / 797 invalid (`ir_container_new2`); the container
+    is not stale, and the canonical 90,110 one is not available locally.
+- Device (Azahar 2126.1.2, `-Mode tesv -MemProfile 96x8 -TesvGen
+  gen_aot328_floatwatch`, force-menu + slice 2 in `sdmc:/Skyrim_N3DS.cfg`):
+  a 20-minute run advances past the previous frontier to semaphores
+  `h=500..505`, thread 8 blocked forever on `h=504` at `0x00a5ac42`, and the
+  streamer path resolving `DATA\NullStream`; it is still inside VM init, with
+  `000876f60`/`00876fc0`/`00876b90` never entered. The handoff's 12вЂ“13 min
+  VM-init estimate was exceeded without reaching the gate, matching the older
+  finding that WinMain is in the lazy-singleton init (`0x78a0a0` after
+  `0x649820`).
+  The screen remains black. The device cfg was restored after the run.
+
+No retail StartMenu frame is claimed. The only archived StartMenu pixels are
+from the `-Mode menu` diagnostic runner (`menu_frame_main.c`, section above),
+which is not the engine.
+
+### Deterministic host runs and the two real blockers found (10:15вЂ“12:50)
+
+The 35-vs-65 MiB divergence had two causes, both now fixed and measured.
+
+1. **Guest-visible time.** `N3DS_VCLOCK` moved `Sleep`/`GetTickCount` to the
+   scheduler's virtual clock but `RDTSC` still read `clock()`. `rt_rdtsc()` now
+   uses the same virtual source (`n3ds_rdtsc_hook`), and `vtime_ticks()/vtime_ms()`
+   in `win32_shims.c` derive from `win32_thread_now_ms()`. Three consecutive
+   runs of the same configuration then produced identical fault addresses,
+   guest usage and allocation counts, both before the TLS fix (35,252,460 B /
+   947 calls) and after it (24,147,180 B / 26 calls).
+
+2. **Thread TLS was inherited from the live creating thread.** Windows starts
+   a thread from the module's initial `.tls` image. `build_thread_memory()`
+   copied the *current* main-thread TLS block instead, and TESV keeps a
+   per-thread heap object there (`TLS+0x480` pool, `TLS+0x4a0` pointer to it).
+   A new thread therefore received the main thread's pool pointer and both
+   allocated from one unsynchronised `current`. Measured at the fault:
+   `pool limit - base = 0x5448ab48` (1.4 GiB), current block `0x6957dcac`
+   outside every VirtualAlloc reservation (last one `0x66550000+16M`), 8
+   reservations live. `win32_thread_init()` now snapshots the pristine template
+   and `N3DS_TLS_TRACE=1` reports `TLS template 12288 bytes +0x4a0=00000000`.
+   `tests/win32_thread_smoke.c` asserts a created thread sees the template
+   value and not the creator's live replacement.
+
+3. **Discovery missing tail-call entries.** With the pool fixed, every run
+   stopped at `Guest fault at 00a7dce0: unknown function/import`. The address
+   is real code (an MSVC static-init guard) reached by `jmp rel32` from
+   `0xff85f5` and `0xffab45`; the discovery attributed its block to those
+   functions and never made it an entry. `n3ds_ir_end()` now synthesises an
+   extent from the next known entry for an in-image miss across a bounded gap
+   (`N3DS_IR_GAP_MAX`, default 64 KiB, 0 disables); the block is still decoded
+   from the guest bytes and an undecodable gap keeps its named diagnostic.
+   `N3DS_IR_GAP_TRACE=1` prints entries, and every run summary reports
+   `gap_entries=N`. A 500 s host run of this configuration used the fallback
+   heavily (21,809 gap-entry uses were logged before the per-address dedup cap
+   was fixed) and reached `[menu] enter 00a4b470 from=0069828d`, i.e. the menu
+   manager construction just before the `0x6982c0` gate, with **no guest fault
+   for the whole 500 s**. `0x6982c0` itself and `0x876f60` were still not
+   entered, and no menu frame is claimed.
+
+   Note on the generator used for those runs: `fast_slice.ps1` without `-Gen`
+   picks `live_arm_check2\gen`, whose `tesv_table.c` has **one** AOT entry (the
+   image entry point `0xf568a1`). `gen_aot328_floatwatch` has 18 entries and is
+   the archived baseline. The 500 s run therefore executed everything through
+   the IR tier; the follow-up below names the generator explicitly.
+
+4. **With the AOT generator, the engine reaches a render loop but deadlocks in
+   startup.** Using `-Gen gen_aot328_floatwatch` and the same diagnostics:
+   - One 600 s run had **no guest fault**. It reached D3D9 device creation
+     (`CheckDeviceMultiSampleType`/`CheckDeviceFormat`) and a live render loop
+     (`[menustate] frame=21120`, `Clear`/`SetViewport`/`SetTextureStageState`),
+     staying inside WinMain's `0x649820` singleton-init call. `0x78a0a0`,
+     `0x6982c0` and `0x876f60` were never dispatched, so WinMain never reaches
+     the forced menu branch at `0x69de08`.
+   - `TESV_DUMP_AFTER_MS=120000` on the same binary produced a thread dump:
+     main (id 1) spins in MSVC `_Mtx_lock` (`0x401710`, `Sleep(0)` at
+     `0x401755`) on the object at `0x30001518`, called from `0xa4f4a7` (a
+     streamer/file-object method locking `this+8`). Thread 8 is blocked forever
+     on semaphore `h=504` at `0xa5ac42`; the semaphore is created at `0xa5b071`
+     (task-runner constructor) and **no `ReleaseSemaphore` for it is ever
+     logged**. Threads 2-7 are create-suspended and never resumed; thread 11 is
+     the running renderer. Dispatch tiers at 120 s: aot=4,918,841,
+     slice_ir=19,022,420, container=14,752, ir_blocks=160,543,976.
+   - A different run of the same binary with a diagnostic env faulted at 49 s
+     with `InterlockedCompareExchange(NULL)` (`0xeip=0xff0000dc`, IAT slot
+     `0x106b14c`, caller `0xa6e3f0a` in the `0x6e3e30` refcount release), so
+     the engine still has timing-dependent paths; identical configurations do
+     repeat bit-for-bit (verified three times at 35,252,460 B / 947 calls and
+     24,147,180 B / 26 calls).
+
+   The current blocker is the font/SWF import stage before the menu open, plus a
+   startup task-runner thread that never starts.
+
+   - Refinement after the watchpoint and the per-thread PC ring:
+     `0x30001518` is a spin flag that main itself acquires/releases
+     (`InterlockedCompareExchange` 0в†”1, only thread 1), so it is not a
+     contested lock. Main's block ring ends in the GFx/stream read path
+     (`0xac6410`, `0xac67xx`) and the last files opened are
+     `INTERFACE/fontconfig.txt`, `fonts_console.swf`, `fonts_ru.swf`;
+     `StartMenu.swf` is never opened. `fonts_ru.swf` is read in one 0.6 MiB
+     read and then the game loops while parsing it. Forcing
+     `sLanguage=ENGLISH` in the harness INIs did not change the font file
+     (still `fonts_ru.swf`) and did not pass the stage; the harness INIs were
+     restored to `RUSSIAN` afterwards.
+   - `TESV_DUMP_AFTER_MS` now also dumps each guest thread's block ring, which
+     is the only PC evidence for AOT threads (their registers live in locals,
+     so the dump otherwise shows zeros).
+
+5. **The English language assets are already local; the Russian font SWF is
+   the font-stage stall.** Measured:
+   - `Skyrim - Interface.bsa` contains `fonts_en.swf`, `startmenu.swf` and
+     `skyrim_english.strings` (string scan of the archive). The Russian install
+     adds loose `fonts_ru.swf`, `Translate_RUSSIAN.txt`,
+     `Strings\*_Russian.*`, and a loose `Interface\fontconfig.txt` that names
+     `fonts_ru.swf`.
+   - Hiding only the loose `fontconfig.txt` makes the engine read the BSA's
+     English fontconfig and **passes the font stage**: the call trace reaches
+     `target=00a60c80 from=0086f067`, i.e. the StartMenu open chain
+     (`0x876f60 -> 0x876fc0 -> 0x876b90 -> 0xa60c80`). Repeating with
+     `sLanguage=ENGLISH` and no loose fontconfig gives the same result.
+   - The next wall was `Guest fault at 64616f4c` (ASCII `Load`) inside
+     `0xf8c430` reached from `0xa60c80 -> 0xa60c10`, and a third run faulted
+     earlier at `00000510` (a handle used as a pointer). **Both were
+     diagnostic artifacts, not engine state** (see the 2026-11-29 14:xx entry
+     below): `N3DS_CALL_TRACE` read the first argument of every traced call
+     twice as a pointer, so the literal `"LoadingMenu"` supplied to the path
+     builder `0xa60c10` became the pointer `0x64616f4c` = `"Load"`. The wide
+     string `" Learned"` on the stack was a neighbouring value, not a loading
+     tip. Diagnostics now use the fault-free `n3ds_lift_peek()`; a bad guess
+     prints `readable=arg0/base0` and the guest continues.
+   - The harness INIs and `fontconfig.txt` were restored to RUSSIAN after every
+     run; no game input is left modified.
+
+## Latest measured frontier (2026-11-29, host only)
+
+## Latest measured frontier (2026-11-29, host only)
+
+### New diagnostics added today (all measurement-only)
+
+- `TESV_FORCE_CONTAINER=a,b,вЂ¦`: serves the listed entry addresses from the IR
+  container even when AOT or the slice table has them, so a fault inside them
+  prints the full interpreter register/stack dump.
+- `N3DS_WATCH_RING=1`: when a watched word changes to a pointer-looking value,
+  dump the writing thread's recent block ring (the sampled `pc` alone is the
+  *next* dispatch, not the writer).
+- `TESV_MENU_TRACE` now prints `[menu] gate` with the three setting strings that
+  drive `0x6982c0`.
+- The fault dump scans `ebp[0..0x200]`/`esp[0..0x100]` for the exact faulting
+  word and prints `bad word вЂ¦ at ebp+NN`, which is what makes a watchpoint on
+  the corrupted field possible.
+- `N3DS_CALL_TRACE` with **multiple** addresses was broken (the loop returned
+  unless every listed address matched); fixed.
+
+### Measured facts
+
+- **The corruption is progress-driven, not tier-driven.** Forcing
+  `00a50a30, 00a511b0, 00a511c0, 00a51210, 00a51280, 00a50d50, 00a51c20,
+  00a49610` through the container made the run 10x slower but it died at the
+  *same* progress (`guest_usedв‰€64.7 MiB`, `alloc_callsв‰€10 092`,
+  `tex_guest=6 426 384`, `irdec_blocksв‰€31 122`). So the interpreter and the
+  slice/AOT paths are equivalent and the bad state is in the data.
+- **The crash signature is a container with `begin=NULL` and a non-zero
+  count/end.** `00a51280`/`00a50a30` are the counted-string (`BSFixedString`)
+  helpers: the variable holds `payload = block+0xc`, the refcount is at
+  `payload-8`, and the destroy path computes `header = payload-0xc`. Faults at
+  `0x28`, `0x14`, `0x0`, `0x2c` are `begin + i*4` indices from a NULL base;
+  faults at `0x3c956b6c` (`float 0.0182`), `0x3f9110f5` (`float 1.13333`),
+  `0x80e40001`, `0xfffffffb` are garbage bases. `00a5e240` copies
+  `{begin,cur,end}` with `end` driving the loop, so `end>0 && begin==0` is the
+  invariant that breaks first.
+- `0x12e32ec` is a static `BSFixedString` built lazily by `0x4660d0`
+  (`0xa511c0(&0x12e32ec, "вЂ¦")` then `0xa50d50` to copy it); the pointer stored
+  there is its heap payload (`0x5406f8bc`, header `0x5406f8b0`). The UI manager
+  singleton is `[0x12e3548] = 0x01b3e360` and its container starts at `+0x94`.
+- **`sLanguage=ENGLISH` in the harness `Skyrim.ini` moves the run past the
+  Russian string tables** (there are no Russian assets in the mounted BSAs): it
+  then reaches `irc_fn=0087c500` (UI/GFx) and dies in the UI manager's container
+  clear `00a5cd90` (called from the loading pump `006f404b`), i.e. before
+  `0x876f60`. The INI is now `sLanguage=ENGLISH`; restore `RUSSIAN` only with
+  the matching assets.
+- **The menu gate `0x6982c0` is never entered** (the `[menu] gate` probe never
+  fires, nor do `0x78a0a0`, `0x6dc680`, `0x690f90`, `0x8e1950`, `0x69df7e` or
+  `0x876f60`). Main is inside WinMain's lazy-singleton init (`0x78a0a0` after
+  `0x649820`) and dies from the corruption first. The repeated pump
+  (`0x6f44a0 from=0xa4e31e в†’ 0x6f4045 в†’ 0xa5d370`) runs on another thread with
+  `prog=0`.
+- `BSThreadPool::Start` (`0x00a59840`, sole caller `0x00699212` in
+  `0x00699100`) is still never executed: the pool `+5` "started" byte stays 0
+  and `0x01b2e9c4` stays 0, so the six workers stay suspended.
+
+- **Two more host-side causes were found and fixed after the timer fix.**
+  - `TESV_CLEANUP_PTR_GUARD` is now **harmful**, not just non-shippable: with it
+    the run consistently dies in engine list/hash bookkeeping, and without it
+    the same binary runs 150 s with **no guest fault at all** (1.38e9 IR blocks,
+    main unblocked by `release h=50c` from thread 10). Do not enable the guard
+    for frontier runs any more.
+  - `ReleaseSemaphore` no longer saturates at the maximum: it fails with
+    `ERROR_TOO_MANY_POSTS` (298) and leaves the count unchanged, like Windows.
+    Saturating let a duplicate completion report success, so the engine could
+    run a request completion twice.
+- **Current frontier (guard off, `-NoShaderSkipProbe`, real HRESULTs):** the
+  engine runs ~121 s and dies inside the engine hash-map family
+  (`00a50d50/00a50d6a`, `00a511b0/00a511c0`, `00a51280`, `00a50a30`) with a bad
+  entry (`0x00000000`, `0x0200002c`, `0xfffffffb`, `0x80e40001`, `0x22a6a9e0`
+  across runs вЂ” the address varies, so it is corruption, not a gate). Before
+  dying it reaches the **GFx menu draw setup**
+  (`SetVertexDeclaration`/`SetVertexShader`/`SetIndices` from `0x00f87cxx`) and
+  the loading pump (`00a5d370 from 006f4045`, `mode=2/2 inload=1`,
+  `[bink] вЂ¦ Bink sound`). `singleton` stays 0 and no Draw/Present is issued.
+  Logs: `host_aot328_realhresult`, `host_aot328_noguard`,
+  `host_aot328_menu_long`.
+- **A second crash class is a NULL string, not a bad page.** `00c3fb50` is a
+  name helper that walks `*(char**)arg` with `movb (%esi),%al` (hence
+  `bytes=1`) and then tests a trailing `"[]"`; it is reached from the streamer
+  (`0xac6d47`) via `0xc679d6 в†’ 0xc6839f в†’ 0xa3ee49`. So the streamer receives a
+  request whose name pointer is NULL. The fault dump now also prints
+  `page state=/protect=/slab=` so the two classes (page never committed vs NULL
+  pointer) are distinguishable at a glance: `state=-1 slab=no` is the NULL
+  class.
+- **The fault address is often a valid-looking arena pointer.** The marathon
+  run died at `6757f4b0` with `ebp=6757f710` (same 64 KiB page, inside the
+  256 MiB arena reserved at `64050000`) and the bad word was found on the
+  *stack* (`esp+0x14`), i.e. the caller pushed it. Read
+  `page state=/protect=/slab=` on the next crash to tell "no slab/reservation"
+  from "reserved but never committed" from "backing failed".
+- A 200 s run with no fault reached 11 threads and was executing `009241c2`
+  (the release path `00a5ce4e в†’ 009241a0` the old guard patched) while main
+  kept waiting on `0050c`; the gate was still never entered.
+- **Next steps, in order.**
+  1. The sharpest crash seen so far is `00c5b9d0` block `00c5ba45`
+     (`mov 0xc(%ebp),%eax` with `ebp = 0`), where `ebp` was loaded from
+     `[this+0x20]` at `00c5b9d4`: an object whose entry count `[this+4]` and
+     element array `[this+0x18]` are valid but whose auxiliary member at `+0x20`
+     is NULL. Identify `this` (save it into the fault dump; `00c3e520` is the
+     caller) and find which constructor/assignment should fill `+0x20` вЂ” that is
+     the concrete invariant to chase next.
+  2. Find the writer that leaves a container `{begin,cur,end}` with `end>0` and
+     `begin==0`. The fault dump now prints the exact `ebp`/`esp` slot holding the
+     bad word (`bad word вЂ¦ at ebp+NN`); arm `N3DS_WATCH_ADDR` on that slot in the
+     *same* configuration (heap layout is then reproducible) and read the
+     `N3DS_WATCH_RING` block ring for the writer.
+  3. Audit the counted-string helpers (`00a50fb0`, `00a50620`, `00a511c0`,
+     `00a51210`, `00a51280`, `00a51c20`) against the write paths of the template
+     containers (`00a49b40/00a49b60/00a49b80`, `00a5e240`, `00a5cd90`): the
+     destroy path assumes `payload = block+0xc` and `[payload-8]` as refcount,
+     which a raw `char*` (address of a static buffer) violates.
+  4. Only after the corruption is understood: the gate `0x6982c0` and
+     `0x876f60` (StartMenu). `BSThreadPool::Start` (`0x00a59840`, sole caller
+     `0x00699212` in `0x00699100`) is still never executed вЂ” the pool `+5`
+     "started" byte stays 0 (watchpoint on `0x01b8b1d4`) and `0x01b2e9c4` stays
+     0, so the six workers stay `suspends=1` and the resumer (`0x00a5ac30`)
+     stays blocked on semaphore `0x504`; nothing is ever submitted (`0x505` is
+     never released). It is downstream of the same unexecuted WinMain init.
+  5. `sIntroSequence=` is empty and `bPreloadIntroSequence=0`, so the intro movie
+     is not what blocks the gate.
+- `nrm`/`lrp` lowering plus the structural widening produce **zero
+  `D3D9 shader rejected` lines** on the host run; the 110-hash PICA VS plan
+  catalogue is merged, so an exact catalogued hash is created as a named plan
+  object and refused at draw with the pack's own reason (see
+  `docs/MENU_SHADER_RUNTIME.md` В§1.8). `has_menu_vs` now yields to the catalogue
+  when the visible path is not CPU-safe, which is what makes `SetVertexShader`
+  bind instead of failing the declaration check.
+- Not claimed: any menu frame, gameplay frame, draw, Azahar run or device run.
+  `singleton=0` and no `00876f60/00876fc0/00876b90` in any run today.
+
+## Local continuation setup (2026-11-28)
+
+This workstation has no `E:` drive, so the active inputs/intermediates are on
+`C:` instead:
+
+- `C:\skyr\TESV.exe` вЂ” owner-provided unlocked executable, 17,461,656 B,
+  SHA-256 `d06e456582cfa1c920a6bc47b3ccc4b38b03cee5f32ec6bd8cac945cb5b13244`.
+  Section comparison against the Steam image confirms the same build: only
+  `.text` and the removed `.bind` differ.
+- `C:\SkyrimN3DS_build\harness_skyrim` вЂ” read-only `Data` junction to the Steam
+  installation, the executable/DLLs, Russian-language minimal INIs and
+  `ir\tesv.irc`. Azahar's virtual SD `Skyrim` junction points here.
+- `C:\SkyrimN3DS_build\analysis\tesv\functions.json` вЂ” fresh discovery:
+  90,899 functions, 4,029 gaps, 1,083 jump tables.
+- `C:\SkyrimN3DS_build\ir_container\tesv.irc` вЂ” 65,767,256 B,
+  90,102 decoded / 797 invalid functions.
+- User-scoped toolchain: `C:\msys64\opt\devkitpro` (devkitARM r68/GCC 16.1,
+  libctru 2.7.1, Citro3D 1.7.1, picasso, tex3ds), OpenDSP in portlibs,
+  `C:\llvm-mingw` with sanitizer runtimes, plus makerom 0.19 and bannertool 1.2.
+- Full host suite on LLVM-MinGW after the hybrid/cache/guard changes:
+  **218 passed, 0 failed** (including new hybrid-growth, generated-label and
+  cleanup-guard tests); focused ASan smoke: **2 passed, 0 failed**.
+  Default/graphics/com/boot/pilot/lift ARM builds and CIA packaging pass. The
+  generated D3DX table has 12 entries and all nine pilot tests pass `3/3`.
+- `run_host_tests.ps1` now passes an explicit `-TesvRoot` to `tesv_slice`; this
+  fixed a harness-only `NULL+8` fault caused by running without `Data`/DLLs.
+  With the real root, four BSAs mount and `ControlMap.txt` is found.
+- Fresh hybrid growth reached renderer initialization. Without probes it stops
+  at the honest `HWTRANSFORMANDLIGHT` gate (`0x0069107d`). With the documented
+  measurement-only caps/SM3/HDR/depth probes it creates the device, loads
+  textures/shaders/fonts and advances through the AOT-corrected frontier.
+- An IRC-index audit found that the previous root-only loop did not actually
+  lift fault addresses absent from `tesv.irc`: adding an `--extra-root` only
+  made the address IR-eligible. `tools/grow_hybrid_slice.py` now recovers roots
+  from state/files/logs and force-AOTs every root with no executable container
+  record. `gen_aot226_fixed` contains 16 forced AOT functions (`lifted 16
+  rejected 0`) and passed the previous `0x00c41af0` frontier.
+- The measured `aot226_fixed` host run reached **`0x009e02d0`** after 170.9 s,
+  with four BSAs mounted and about 68.4 MiB guest memory in use. `aot3` then
+  force-lifted `0x009e02d0`, reached `0x00cafae0`, and force-lifted that root as
+  well (18 AOT functions total).
+- The current confirmed blocker is no longer a missing function:
+  `Guest fault at 3f9110f9: unmapped guest memory`, in IR `0x009241a0` called
+  from `0x00a5ce4e`. `ECX=0x3f9110f5` is float `1.13333`, not a pointer; the
+  array at `0x64550f00` is already invalid. A store-check watchpoint saw no
+  integer/SSE write to that field. A second AOT run with generated `MF32/MF64`
+  checks and IR x87 checks repeated the same fault without catching the writer,
+  so the value is likely copied from an already-invalid source by an internal
+  host path. The differential package that leaves `0x009e02d0` on runtime IR
+  also reached the same cleanup and faulted at `0x3f800004` (`float 1.0 + 4`),
+  while AOT faulted at `0x3f9110f9` (`float 1.13333 + 4`). This rules out
+  `0x009e02d0` AOT as the sole cause and points to an earlier shared-state or
+  lifetime problem. Earlier trace misses were caused by a stale
+  `ir_container.o`: it includes `ir_exec.c`, but the object cache hashed only
+  headers. The cache key now includes both `.c` include dependencies. Even the
+  fresh-cache entry trace did not match these addresses. A verbose watchpoint
+  on caller stack slot `0x1ce0ff58` identified source descriptor `0x01b3e3f4`
+  and source array base `0x54759db0` (the following writes are `+4/+8`). The
+  fault-time dump shows both source and destination are **float vertex data**
+  (`42180bf0, 421810a0, 41f5c320` and `411d9e1b, 4287c96c, ...`), not pointer
+  arrays. Cleanup at `0xa5cd90` therefore treats a vertex buffer as an array of
+  pointers, while its caller `0x6f404b` passes global `0x12e3548` as `this`.
+  This points to global-object/type corruption or use-after-free rather than
+  AOT. The multi-address dump shows global `0x12e3548`, descriptor
+  `{base=0x54759db0, capacity=4, count=3}`, and both buffers as vertex floats.
+  The same descriptor was previously used as a pointer array, so a freed array
+  buffer appears to have been reused. `-NoShaderSkipProbe` produces the same
+  fault, so this is not a shader-skip cleanup artifact. A dump of the local
+  output object shows the real destination base is **`0x64550f9c`** (not
+  `0x64550f00`, which was an earlier offset). The correct dump contains float
+  metadata (`3f9110f5, 3f800000, ...`), not pointers. No write occurred in
+  `0xa5e000..0xa5f000`; the real temp base `0x64550f9c` contains float
+  metadata rather than the copied pointers, and `-NoShaderSkipProbe` gives the
+  same fault. `TESV_CLEANUP_PTR_GUARD=1` byte-verifies `0xa5ce4e` and skips only
+  unmapped release pointers: the measured run skipped `3f9110f5` and
+  `3f800000`, then continued without a guest fault for 300 s. It is
+  measurement-only, leaks those references and is not shippable. The remaining
+  300 s log contains D3D state calls but **no Draw/Present**, so the current
+  frame barrier is the shader/draw path. A guard + `-NoShaderSkipProbe`
+  `-StopAfterDraw` run confirms the next frontier: no Draw/Present occurs;
+  `menu.generic.vs` is rejected for opcode `sincos` (`0x24`), `lrp` (`0x12`),
+  `blendweight0` input, and 104/107-instruction shaders above the current
+  96-instruction menu bound. The shader translator, not memory or AOT, is now
+  the frame blocker. No menu frame or pixel result is claimed.
+- `instrument_generated.py` now leaves synthetic `L_dispatch` labels unguarded,
+  rejects any other non-hex label explicitly, and adds diagnostic checks after
+  generated AOT `MF32`/`MF64` stores under `N3DS_WATCH_STORE_CHECKS`. IR x87
+  stores are checked under the same flag. The previous invalid `0xdispatchu`
+  tick was a host build failure, not a guest fault; regression tests cover the
+  label cases and a generated float-store compile smoke passes.
+
 ## Repository / artifacts
 
-- `main` = `330bb5d`; `tools\run_host_tests.ps1` = **219 passed, 0 failed**.
+- Imported upstream snapshot: `main` = `1a40f3d` (local baseline `1cbe13e`);
+  the current LLVM-MinGW host suite is **215 passed, 0 failed**.
 - Device artifact: `E:\cia_menu\Skyrim_N3DS_tesv_96x24_memgate.cia`
-  (1 580 992 B, SHA-256 `d4ceddc4…683e`), also in
+  (1 580 992 B, SHA-256 `d4ceddc4вЂ¦683e`), also in
   `artifacts/cia/Skyrim_N3DS_tesv_96x24_memgate.cia`.
-- Device cfg: `artifacts/cia/Skyrim_N3DS.cfg` → `sdmc:/Skyrim_N3DS.cfg`.
+- Latest local ARM/CIA after the cleanup/trace work (no Azahar or hardware run):
+  `dist\Skyrim_N3DS_tesv_cleanup_guard\Skyrim_N3DS_tesv_cleanup_guard.3dsx`
+  (2 098 820 B, SHA-256 `70570d4bвЂ¦896de5`; `.elf` 10 710 584 B,
+  `.text` 2 074 440 B) and
+  `C:\SkyrimN3DS_build\cia_cleanup_guard\Skyrim_N3DS_tesv_cleanup_guard.cia`
+  (1 249 216 B, SHA-256 `832b6b8eвЂ¦26779d`). The guard is opt-in via
+  `TESV_CLEANUP_PTR_GUARD=1`; it is not a shipping fix.
+- Device cfg: `artifacts/cia/Skyrim_N3DS.cfg` в†’ `sdmc:/Skyrim_N3DS.cfg`.
 - Canonical IR container: `E:\census_ir2\ir_container\tesv.irc` (65 688 624 B,
-  SHA-256 `4DD060A5…0C12`).
+  SHA-256 `4DD060A5вЂ¦0C12`).
 - Fast AOT gen: `E:\Skyrim_N3DS_build\live_arm_check2\gen` (32 bodies + the
   63 912-entry IR function map). Full gen: `E:\Skyrim_N3DS_build\gen_full_check`
-  (90 620 bodies; links but does **not** fit — see below).
+  (90 620 bodies; links but does **not** fit вЂ” see below).
 - Experimental branch: `startup-patch` `bb1da34` (not merged, faults).
 - Device-probe branch: `vram-budget` (diag commits `0bdb8c7`, `43ed90a`,
   `7d05b38`; forced-push to origin may be in flight).
 
 ## What works
 
-- Host reaches the real StartMenu: `00876f60 → 00876fc0 → 00876b90`,
+- Host reaches the real StartMenu: `00876f60 в†’ 00876fc0 в†’ 00876b90`,
   `singleton=41f8eaf0`, GFx message switch `008779d0` every frame, movie loaded
   (`[movie+0x10]=1`).
 - CIA boots on the console at **96x24** (the libctru heap maximum; 120x24
   aborts inside `__system_allocateHeaps`).
 - Startup memory check and Bink are handled:
-  `[mem] startup minimum-config check … compat` and
-  `[bink] … no Bink decoder … empty clip`.
+  `[mem] startup minimum-config check вЂ¦ compat` and
+  `[bink] вЂ¦ no Bink decoder вЂ¦ empty clip`.
 - No guest fault/OOM in the long Azahar runs; swap reports no failures.
 
 ## Blockers (in priority order)
@@ -37,16 +990,21 @@ Read this first, then `docs/HANDOFF.md` (current-state section),
 
 - The gate `0x6982c0` is called from WinMain `0x69dd9f`; its branch at
   `0x69ddf9` selects menu (`0x69de08`) vs load (`0x69de54`). Host takes menu,
-  device takes load (`0x8c71e0 → 0x6f4045` loading pump, `mode=2/2 inload=1`,
+  device takes load (`0x8c71e0 в†’ 0x6f4045` loading pump, `mode=2/2 inload=1`,
   `singleton=0`).
-- The VM-init handoff (`h=50c`) alone takes **~12–13 minutes** under IR on
+- The VM-init handoff (`h=50c`) alone takes **~12вЂ“13 minutes** under IR on
   Azahar; 500 s probes never reach the gate. `release h=504` (GFx worker at
   `0xa5ac42`) never happens.
 - Block probes fire for `0xa4b500` (positive control) but not for the gate.
   The gate is not one of the 32 AOT bodies; it should run through the
-  **container** executor (`irc_run`). Verify that the probe is compiled into the
-  `ir_container.c` copy of `ir_exec.c`, or add a function-entry probe in
-  `n3ds_irc_exec`/`container_dispatch`, then run **900–1000 s**.
+  **container** executor (`irc_run`). `N3DS_IRC_TRACE` now provides a targeted
+  entry/block probe inside `ir_container.c` itself: set
+  `N3DS_IRC_TRACE=0x6982c0,0x69ddf9` and `N3DS_IRC_TRACE_LIMIT=64`, then run
+  **900вЂ“1000 s**. `enter func=006982c0` proves container dispatch reached the
+  gate; `block ... ip=0069ddf9` records `AL` and flags immediately before the
+  branch. No container record means the address was served by another tier or
+  was never reached. The host regression passes; a fresh Azahar/hardware run is
+  still required.
 - The experiment in `startup-patch` (NOP the `je` at `0x69ddf9` in
   `pe_image.c`, exclude WinMain `0x69d1d0` and gate from the AOT lookup) applies
   the image patch (`[patch] image patch 0069ddf9: 2 byte(s) applied`) but the
@@ -55,8 +1013,42 @@ Read this first, then `docs/HANDOFF.md` (current-state section),
 
 Next actions: (a) probe the container executor at the gate; (b) if AL is 0,
 fix the settings/out object or patch WinMain **inside the container/AOT path**
-instead of excluding it; (c) get a hardware log from the current CIA — real
+instead of excluding it; (c) get a hardware log from the current CIA вЂ” real
 hardware is much faster than Azahar and may already reach the gate.
+
+### 1b. Host menu draw is blocked by the static VS family
+
+- With the memory guard enabled, the host reaches a stable D3D state loop but
+  issues no `Draw`/`Present`. `menu.generic.vs` is rejected for:
+  - `nrm` (`0x24`) вЂ” no accepted PICA VS equivalent;
+  - `lrp` (`0x12`) вЂ” no accepted PICA VS equivalent;
+  - skinned input `blendweight0`;
+  - 104/107 instructions versus the static menu bound of 96.
+- The structural VS family now accepts `blendweight0`/`blendindices0` but always
+  marks them `backend_cpu_safe=0`; it accepts up to 16 input semantics and
+  members without a texcoord0 output, again with CPU execution refused. The
+  fixed instruction bound is 256 (measured members are 104/107).
+  `menu_vs_family` passes, including >96-instruction and skinned/input-limit
+  tests.
+- The usage census records 874 VS create calls / 309 unique hashes: 308 calls
+  and 112 unique hashes fail (`0x8876086a`). This is a broad shader set, not a
+  single missing function.
+- `nrm (0x24)` and `lrp (0x12)` now have exact PICA VS lowerings
+  (`nrm: dp3/rsq/mul`, `lrp: add/mad`), with source swizzle/modifier/mask
+  coverage and named refusals for unsupported forms. `menu_vs_lower_test.py`
+  has 18 passing numeric/refusal tests; `menu_vs_family`, `tev_com` and
+  `shader_plan_com` pass after integration.
+- The shared `ui`/`skinning` emitters now use the corrected `nrm`/`lrp`
+  semantics. Committed generated pins for entries marked `runtime=0` /
+  `draw_enabled=0` are stale against those emitters and need regeneration from
+  the retail archive; none is loaded by the current runtime table.
+- After the structural widening plus `nrm/lrp` lowering, the measured
+  guard+`-NoShaderSkipProbe` run reports **zero `D3D9 shader rejected` lines**
+  (down from 112 unique failed hashes). It still issues no Draw/Present; a
+  `TESV_DRAW_PROBE`/`N3DS_SHADER_DRAW_TRACE` run is locating the next gate.
+- Next: wire the actual skinned/3D shader hashes to verified PICA VS plans.
+  One isolated agent is auditing the catalog/table connection. Keep named
+  refusals for anything outside the certified set; do not silently fake a draw.
 
 ### 2. Menu is not drawn: the fader is missing
 
@@ -74,12 +1066,12 @@ hardware is much faster than Azahar and may already reach the gate.
 
 ### 3. Startup speed / 20-minute wait
 
-- Full AOT is **not shippable**: 90 620 bodies → 135.2 MiB `.text`, ends at
+- Full AOT is **not shippable**: 90 620 bodies в†’ 135.2 MiB `.text`, ends at
   `0x0866BA48`, crossing `OS_HEAP_AREA` (`0x08000000`) by 6.4 MiB; `.3dsx` is
-  142.6 MB vs a 92 MiB region. `makerom` packs it silently — that does not make
+  142.6 MB vs a 92 MiB region. `makerom` packs it silently вЂ” that does not make
   it bootable.
 - Use a **hybrid hot subset**: pick the hottest functions from a profile, keep
-  generated code below `0x08000000` (e.g. 10–20 MiB), the rest from `tesv.irc`.
+  generated code below `0x08000000` (e.g. 10вЂ“20 MiB), the rest from `tesv.irc`.
   Measure `.text/.rodata/.data/.bss` end and A/B `guest_used`, `newlib_free`,
   `linear_live/min_free`, `tex_guest/tex_gpu` at menu and the first cell. **Do
   not ship if any runtime RAM counter grows.** Also consider `-Os` for generated
@@ -90,8 +1082,10 @@ hardware is much faster than Azahar and may already reach the gate.
 ## Pitfalls learned today
 
 - `E:\host_objcache` is not reliable across source edits: stale objects made
-  `TESV_FORCE_MEMPROBE` and the fade fallback silently absent. For validation
-  use a fresh `HOST_OBJ_CACHE` directory.
+  `TESV_FORCE_MEMPROBE` and the fade fallback silently absent. The cache key now
+  also hashes `.c` files included by other translation units
+  (`source/ir_exec.c`, `source/d3d9_citro3d.c`). For validation after cache/logic
+  changes use a fresh `HOST_OBJ_CACHE` directory.
 - Host slice runs are starved by Azahar/AOT builds; do not judge a host
   experiment that got < ~100k log lines.
 - The device 120x24 CIA is invalid; max newlib heap is 96 MiB
@@ -123,6 +1117,8 @@ tools\build_cia.ps1 -Elf dist\Skyrim_N3DS_tesv_96x24\Skyrim_N3DS_tesv_96x24.elf 
   -Out E:\cia_menu\Skyrim_N3DS_tesv_96x24_<name>.cia -WorkDir E:\cia_menu\work_96x24
 
 # Azahar (device evidence; SD root %APPDATA%\Azahar\sdmc)
+$env:N3DS_IRC_TRACE='0x6982c0,0x69ddf9'
+$env:N3DS_IRC_TRACE_LIMIT='64'
 tools\run_azahar.ps1 -ThreeDsx <file>.3dsx -Name <name> -TimeoutSec 1000 `
   -SkipAppLogCheck -AllowFaultReport
 ```
@@ -135,3 +1131,87 @@ tools\run_azahar.ps1 -ThreeDsx <file>.3dsx -Name <name> -TimeoutSec 1000 `
    is observed (no fabricated pixels).
 3. A hybrid AOT build that stays below `0x08000000` and does not increase any
    runtime RAM counter, measured before/after.
+
+## 2026-11-30 device session: renderer gate passed, first D3D9 freeze
+
+### Result in one line
+
+The engine now creates its D3D9 device at **400x240** and loads scripts and
+textures on the console; it then freezes inside a D3D9 `UnlockRect`
+(`surface_unlock`, thunk `0xfe00027c`) after `blocks=26197461`, `ip=00ce6b71`.
+
+### Fixed and measured on hardware this session
+
+| Problem | Evidence |
+|---|---|
+| `consoleInit(GFX_TOP)` crashed the process | gated behind `N3DS_CONSOLE` (default off); `[init] console disabled` |
+| engine asked `CreateDevice(640x480)` instead of the 400x240 display mode | `[ini] cached "…\SkyrimPrefs.ini" 3240 bytes`, `[ini] GetInt "Display" "iSize W" -> "400"`, `[user] CreateWindowExA … 400x240`, no `back buffer is not the 400x240` line |
+| profile INI unreadable late in boot | descriptor I/O + `win32_ini_cache_preload()` reads `Skyrim.INI`/`SkyrimPrefs.ini` once after `n3ds_boot_prepare` |
+| log went silent for minutes | `setvbuf(stderr,_IONBF)`; `[beat]` now also driven from the interpreter hook and from a real OS watchdog thread (`[beat] wd …`, every 3 s, writes fd 2) |
+| `TESV_INI_TRACE=1` silently dropped | cfg table was 16 entries for a 47-key allowlist; now 48 + `_Static_assert` + explicit "ignored … capacity" message, table moved to `.bss` |
+| BSA overlay took 170 s on a missing path | see the table below |
+| D3D9 calls invisible to the host-call watchdog | thunks live at `0xfe000000`, below `WIN32_THUNK_BASE`; `RT_HOST_THUNK_MIN` now covers both (build pending measurement) |
+
+### BSA index parse, measured with `[bsa-overlay] parsing … took N ms`
+
+| stage | resolve 'NullStream' | worst archive |
+|---|---|---|
+| start | 170 770 ms | Cooked meshes 76 954 ms |
+| folder records batched (256/folder, raw reads) | 108 620 ms | Cooked meshes 48 645 ms |
+| second 32 KiB page window for folder names | **23 041 ms** | Cooked meshes 7 894 ms |
+
+Root cause was cache thrash, not card speed: a single 32 KiB window served both
+the folder-name block and the folder/file record tables, and the walk alternated
+between them, so every element cost two window fills.
+
+### Known, not yet fixed
+
+1. Two archives are larger than 2 GiB (`Cooked meshes` 2887 MiB, `Cooked
+   textures` 2242 MiB). newlib `lseek`/`off_t` here is 32-bit, so reads past
+   2 GiB are suspect. Must be closed before texture-heavy loading is trusted.
+2. Stack alignment: `[beat] … sp8=4` shows a 4-byte misaligned host stack, which
+   garbles 64-bit varargs (`blocks=9.8e16`, `threads=4278255628`) and could
+   corrupt `double` arguments across host calls.
+3. `shell` reads `[Archive] sResourceArchiveList` as its builtin default; the
+   cooked archives are only known to our overlay (`sdmc:/Skyrim/Skyrim.ini`).
+   Aligning the profile INI is optional and not yet done.
+4. No text console on the top screen (deliberate).
+
+### Device artifacts
+
+| file | bytes | SHA-256 |
+|---|---|---|
+| `sdmc:/cias/Skyrim_N3DS_tesv_dev29ai.cia` | 1 440 704 | `35c50745…2687` |
+| `sdmc:/cias/Skyrim_N3DS_tesv_dev29aj.cia` | pending build: covers D3D9 in the host-call watchdog | |
+
+`dev29ai` is the last measured one: overlay resolve 23 s, freeze at
+`surface_unlock`.
+
+### How to reproduce
+
+```
+tools/build.ps1 -Mode tesv -TesvGen 'C:\SkyrimN3DS_build\live_arm_check2\gen_aot328_floatwatch' `
+  -MemProfile 96x24 -TesvArmSteps 2000000000 -Opt -O2 -Isolated <name> -Jobs 4
+tools/build_cia.ps1 -Elf 'dist\Skyrim_N3DS_tesv_<name>\Skyrim_N3DS_tesv_<name>.elf' `
+  -Out 'C:\SkyrimN3DS_build\cia_<name>\Skyrim_N3DS_tesv_<name>.cia' `
+  -WorkDir 'C:\SkyrimN3DS_build\cia_<name>\work'
+```
+
+Device cfg (`sdmc:/Skyrim_N3DS.cfg`) as measured: `N3DS_CONSOLE=0`,
+`N3DS_AUDIO=off`, `TESV_DIAG_PROBES=1`, `TESV_BEAT_MS=3000`,
+`TESV_SLOW_CALL_MS=300`, `TESV_INI_TRACE=1`, `N3DS_IRC_CACHE_BYTES=4194304`,
+`N3DS_IRC_CACHE_RECORDS=2048`.
+
+### Next steps, in order
+
+1. Rebuild + run with the D3D9 watchdog window; the `[beat] wd` line will name
+   the stuck call (`inside=surface_unlock@fe00027c`) and `[slow]` will report
+   how long it blocked. If `UnlockRect` never returns, instrument
+   `unlock_surface`/`d9_texture_surface_unlocked` inside `d3d9_com.c`.
+2. Get the first real `DrawPrimitive`/`Present` (`frames`,`draws` in the beat).
+3. Close the 2 GiB `lseek` risk in `bsa_reader.c` (64-bit offsets).
+4. Fix the host stack alignment (`sp8`) once frames are flowing.
+
+### Repo state
+
+Full host suite green at this commit: `234 passed, 0 diagnostic, 0 failed`.

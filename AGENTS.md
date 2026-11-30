@@ -1,20 +1,20 @@
-# Agent working rules
+﻿# Agent working rules
 
 ## Parallelism and throughput
 
-- This workstation has **16 logical CPUs**. Every new subagent task must
-  explicitly optimise independent work for up to 16 threads and report wall
+- This workstation has **8 logical CPUs** (Intel i5-10300H: 4 cores / 8 threads; measured 2026-11-29 via Win32_ComputerSystem). Every new subagent task must
+  explicitly optimise independent work for up to 8 threads and report wall
   time, not just CPU time.
 - Prefer process-level parallelism for independent files/functions:
-  - host C compilation: `HOST_CLANG_JOBS=6` (up to 8 on this machine);
+  - host C compilation: `HOST_CLANG_JOBS=4` (leaves threads for a concurrent host run and the agents);
   - future lift/instrument/slice shards: parallel processes with deterministic
     file partitioning and byte-identical output;
   - independent benchmarks/tests may run concurrently when they use distinct
     work dirs and bounded memory.
 - Do not spawn more workers than logical CPUs. Large generated C files can use
-  ~1–2 GiB each; keep total compile concurrency bounded and monitor memory.
+  ~1вЂ“2 GiB each; keep total compile concurrency bounded and monitor memory.
 - Measure before/after wall time for any throughput change. A single-core
-  process on a 16-thread host is a bug in the harness, not a CPU shortage.
+  process on an 8-thread host is a bug in the harness, not a CPU shortage.
 
 ## Execution safety
 

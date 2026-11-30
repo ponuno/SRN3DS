@@ -33,6 +33,14 @@ void *n3ds_guest_ptr(uint32_t addr, size_t bytes) {
     return bytes <= sizeof dummy ? dummy : NULL;
 }
 
+/* ir_exec.c reads traced values through the fault-free peek.  This fixture
+ * links the executor without the lift runtime and never enables a trace, so
+ * nothing is readable. */
+const uint8_t *n3ds_lift_peek(uint32_t addr, size_t bytes) {
+    (void)addr; (void)bytes;
+    return NULL;
+}
+
 void rt_unimpl(CPU *c, uint32_t addr, const char *what) {
     (void)c;
     snprintf(g_fault, sizeof g_fault, "fault at %08lx: %s", (unsigned long)addr,

@@ -77,8 +77,23 @@ static void put(Dec *d, uint32_t w) {
 }
 
 static uint8_t fetch(Dec *d, uint32_t addr) {
-    if (addr >= d->func_end)
+    if (addr >= d->func_end) {
+        /* Name the range, not just the refused position: the extent may be a
+         * tail-call gap guess, so the block start and the live registers are
+         * what identify the running function and its real end. */
+        CPU *c = d->c;
+        fprintf(stderr,
+                "[ir] decode boundary: block=%08lx end=%08lx pos=%08lx "
+                "eax=%08lx ebx=%08lx ecx=%08lx edx=%08lx esi=%08lx edi=%08lx "
+                "ebp=%08lx esp=%08lx\n",
+                (unsigned long)d->start, (unsigned long)d->func_end,
+                (unsigned long)addr,
+                (unsigned long)(c ? c->r[0] : 0), (unsigned long)(c ? c->r[3] : 0),
+                (unsigned long)(c ? c->r[1] : 0), (unsigned long)(c ? c->r[2] : 0),
+                (unsigned long)(c ? c->r[6] : 0), (unsigned long)(c ? c->r[7] : 0),
+                (unsigned long)(c ? c->r[5] : 0), (unsigned long)(c ? c->r[4] : 0));
         dc_fail(d, addr, "IR: block runs past function end");
+    }
     return *(const uint8_t *)n3ds_guest_ptr(addr, 1);
 }
 

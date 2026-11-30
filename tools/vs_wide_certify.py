@@ -6,20 +6,27 @@ usage_index``), but a loader-capable program is not automatically a draw path:
 the paired PS must sample the same channels and must itself be runtime-enabled.
 This tool re-derives, per program:
 
-* the emitted envelope (D3D varying set, rank map, components);
+* the source D3D output envelope (before PICA slot lowering), the emitted
+  rank map and components;
 * the 256-sample IR-vs-PICA differential;
 * every PS chunk in the retail shader package that shares the VS technique
   key, its sampled TEXCOORD/COLOR set and committed plan state;
 * a verdict: ``ok`` only when a paired PS exists, is draw-enabled, samples a
-  subset of the emitted channels, and reads no colour1 (PICA TEV has one
-  primary colour);
+  subset of the source D3D outputs, and reads no colour1.  A committed
+  ``quality: approx`` COLOR1-drop contract is reported as evidence, but does
+  not turn a raw COLOR1 reader into an ``ok`` pair;
 
 Promotion is deliberately not done here.  A non-``ok`` verdict keeps
 ``draw_enabled: 0`` and is the exact reason recorded in
-``source/shader_packs/wide_vs_certification.json``.
+``source/shader_packs/wide_vs_certification.json``.  This is a pair/envelope
+certifier, not proof that the packed fetch can source every semantic index:
+the current ``D9SkinVertex`` fetch carries index 0 only, while TANGENT0 and
+BINORMAL0 are sourced after P1.3.
 
-Run::
+Run (set ``PICASSO`` when the assembler is outside the emitter's default
+search paths)::
 
+    $env:PICASSO = 'C:\\msys64\\opt\\devkitpro\\tools\\bin\\picasso.exe'
     python tools\\vs_wide_certify.py --data E:\\SteamLibrary\\steamapps\\common\\Skyrim\\Data
 """
 
@@ -54,6 +61,41 @@ TARGETS = (
 )
 OUT = os.path.join(REPO, "source", "shader_packs",
                    "wide_vs_certification.json")
+COLOR1_APPROX_REPORT = os.path.join(
+    REPO, "source", "shader_packs", "lighting", "color1_approx_report.json")
+COLOR1_APPROX_INCLUDE = os.path.join(
+    REPO, "source", "shader_packs", "lighting", "color1_approx_plans.inc")
+
+
+def _color1_approx_contracts() -> dict:
+    """Return only measured, explicitly generated COLOR1-drop contracts."""
+    with open(COLOR1_APPROX_REPORT, encoding="utf-8") as handle:
+        report = json.load(handle)
+    with open(COLOR1_APPROX_INCLUDE, encoding="utf-8") as handle:
+        include = handle.read()
+    contracts = {}
+    for row in report.get("ps_plans", []):
+        sha = row.get("sha256")
+        error = row.get("approx_error") or {}
+        if (row.get("quality") != "approx" or
+                report.get("parity") is not False or
+                error.get("parity") is not False or
+                error.get("ok") is not True or
+                error.get("samples", 0) < 4096 or
+                error.get("max_abs_error", 2.0) >
+                error.get("tolerance_abs", 0.0) or
+                ('{"%s", "%s"' % (sha, row.get("plan_id"))) not in include):
+            continue
+        contracts[sha] = {
+            "plan_id": row["plan_id"],
+            "quality": row["quality"],
+            "parity": False,
+            "samples": error["samples"],
+            "max_abs_error": error["max_abs_error"],
+            "tolerance_abs": error["tolerance_abs"],
+            "color1_policy": row["color1_policy"],
+        }
+    return contracts
 
 
 def _plan_index() -> dict:
@@ -92,6 +134,7 @@ def main(argv=None) -> int:
                 ps_by_meta[chunk.meta][ir.sha256] = ir
 
     plans = _plan_index()
+    color1_approx = _color1_approx_contracts()
     out = []
     for pack, ids in TARGETS:
         doc = json.load(open(os.path.join(
@@ -102,7 +145,21 @@ def main(argv=None) -> int:
             entry = by_id[plan_id]
             ir = V.load_irs({entry["sha256"]}, args.data)[entry["sha256"]][0]
             meta = vs_meta.get(entry["sha256"])
-            outs = {(o["usage"], o["usage_index"]) for o in entry["outputs"]}
+            # Pairing uses the source D3D semantics, not the already-lowered
+            # PICA slots in entry["outputs"] (which may rename or drop them).
+            # Packed skin contracts keep those source outputs explicitly because
+            # their pre-packing envelope can exceed plan_vs's seven-slot limit.
+            if entry.get("packing"):
+                source_outputs = entry["contract_outputs"]
+                base = None
+            else:
+                base, _c, _w = C.plan_vs(ir)
+                if base is None:
+                    raise RuntimeError("plan_vs failed for %s: %s" %
+                                       (plan_id, _w))
+                source_outputs = base["outputs"]
+            outs = {(o["usage"], o["usage_index"])
+                    for o in source_outputs}
             tex = sorted(i for u, i in outs if u == 5)
             clr = sorted(i for u, i in outs if u == 10)
             # numeric differential with the committed lowering
@@ -112,7 +169,6 @@ def main(argv=None) -> int:
                                         rel_tolerance=1e-6,
                                         magnitude_limit=1e6)
             else:
-                base, _c, _w = C.plan_vs(ir)
                 low = V.lower_varyings(base)
                 body = [ins for ins in ir.body
                         if ins.name not in ("def", "nop")]
@@ -132,8 +188,13 @@ def main(argv=None) -> int:
             results = []
             loadable = all(i.get("usage") in (0, 1, 2, 3, 5, 6, 7, 10)
                            for i in entry.get("inputs", []))
-            unsourced = any(i.get("usage") in (6, 7)
-                            for i in entry.get("inputs", []))
+            # P1.3 added TANGENT0/BINORMAL0 to D9SkinVertex and both fetch
+            # paths.  Only a higher semantic index remains unsourced here.
+            unsourced = sorted({
+                "%s%d" % ({6: "TANGENT", 7: "BINORMAL"}[i["usage"]],
+                          i.get("usage_index", 0))
+                for i in entry.get("inputs", [])
+                if i.get("usage") in (6, 7) and i.get("usage_index", 0)})
             for psha, pir in ps_by_meta.get(meta, {}).items():
                 ins = {(x.usage, x.usage_index)
                        for x in pir.program.declarations if x.reg_type == 1}
@@ -148,9 +209,22 @@ def main(argv=None) -> int:
                         "paired PS %s has no draw-enabled runtime plan"
                         % psha[:8])
                 elif 1 in pc:
-                    kind, why = "ps_reads_color1", (
-                        "paired PS %s samples COLOR1; PICA TEV has one "
-                        "primary colour and the VS packs/drops it" % psha[:8])
+                    kind = "ps_reads_color1"
+                    approx = color1_approx.get(psha)
+                    if approx is not None:
+                        why = (
+                            "paired PS %s samples COLOR1; explicit "
+                            "quality:approx drop contract exists (%d samples, "
+                            "max RGBA error %.6f, parity=0), but this "
+                            "certifier requires a PS that reads no COLOR1"
+                            % (psha[:8], approx["samples"],
+                               approx["max_abs_error"]))
+                    else:
+                        why = (
+                            "paired PS %s samples COLOR1; no explicit "
+                            "quality:approx drop contract is committed and "
+                            "this certifier requires a PS that reads no "
+                            "COLOR1" % psha[:8])
                 elif [i for i in pt if i not in tex]:
                     kind, why = "ps_texcoord_not_produced", (
                         "paired PS %s samples texcoord%s, which the VS does "
@@ -163,18 +237,22 @@ def main(argv=None) -> int:
                         "paired PS %s plan textures %s do not follow the "
                         "ascending rank of its sampled texcoords %s"
                         % (psha[:8], tcr, pt))
-                partners.append({
+                partner = {
                     "sha256": psha, "plan": plan and plan.get("id"),
                     "draw_enabled": plan and plan.get("draw_enabled"),
                     "kind": plan and plan.get("kind"),
                     "texcoords": pt, "colors": pc,
                     "texcoord_reg": tcr, "verdict": kind,
-                })
+                }
+                approx = color1_approx.get(psha)
+                if approx is not None:
+                    partner["color1_approx"] = approx
+                partners.append(partner)
                 results.append((kind, why))
             if unsourced:
                 verdict, reason = "vs_attr_source_unsupported", (
-                    "reads TANGENT/BINORMAL; D9SkinVertex has no source for "
-                    "those attributes")
+                    "reads %s; D9SkinVertex carries TANGENT0/BINORMAL0 only"
+                    % ",".join(unsourced))
             elif not loadable:
                 verdict, reason = "vs_input_not_loadable", (
                     "the program reads an input attribute the PICA runtime "

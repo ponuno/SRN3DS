@@ -116,6 +116,10 @@ typedef struct Obj {
      * exact bytecode SHA-256; the per-draw declaration/palette gate decides
      * whether it may be submitted. */
     const D9PicaVsProgram *pica_vs;
+    /* Exact-hash catalogue of emitted-verified programs the owning pack left
+     * draw-disabled.  Such an object is created for diagnostics and always
+     * refused at draw with the catalogue reason; it is never executable. */
+    const D9PicaVsPlan *pica_plan;
     int probe_skip; /* TEST-ONLY shader-skip object: bytecode kept, no TEV/plan */
     D9Decl *declaration;
     D9ComStateBlock *state_block;
@@ -128,7 +132,10 @@ static struct {
     GuestMemory *mem;D9Device *device;const D9Backend *backend;void *backend_ctx;size_t backend_limit;int owns_device;
     Obj *o;unsigned next;unsigned object_table_logged;
     Obj *factory,*dev,*back,*rt,*depth,*streams[D9_MAX_STREAMS],*ib,*tex,*tex1,*cube,*cube1,*volume,*volume1,*vs,*ps,*declaration,*recording_block,*swapchain;
-    unsigned offsets[D9_MAX_STREAMS],strides[D9_MAX_STREAMS],phase,fvf,constants_mask,clear_pending,frame_clear;uint32_t clear,clear_flags,clear_z,clear_stencil;D9Handle clear_target;D9Matrix constants,constants_hi;float constants_c8[4];
+    unsigned offsets[D9_MAX_STREAMS],strides[D9_MAX_STREAMS],phase,fvf,constants_mask,clear_pending,frame_clear;
+    /* Frame accounting: a successful BeginScene/Present logs nothing, so a log
+     * counter can only see refusals.  These are the honest numbers. */
+    unsigned frame_no,draw_calls,draw_refusals;uint32_t clear,clear_flags,clear_z,clear_stencil;D9Handle clear_target;D9Rect *clear_rects;unsigned clear_rect_count;D9Matrix constants,constants_hi;float constants_c8[4];
     uint32_t clip_status_union,clip_status_intersection;
     int32_t cursor_hotspot_x,cursor_hotspot_y,cursor_x,cursor_y;
     uint32_t cursor_surface;unsigned cursor_shown;
@@ -150,8 +157,14 @@ static struct {
     int shader_skip_probe,shader_probe_logged; /* host-slice measurement-only */
     int shader_usage; /* TESV_D3D9_SHADER_USAGE: JSON line per Create*Shader */
 } g;
+/* Back-buffer width/height the guest asked for, recorded before
+ * presentation_parameters() applies the depth-pair probe size.  Only
+ * set_viewport() reads it: it decides whether a viewport equal to the logical
+ * 400x240 frame is "the whole target" or a true sub-rectangle. */
+static uint32_t g_asked_pp[2];
 static void upload_tev_constants(void);
 static uint32_t present_common(CPU *c);
+static void release_clear_rects(void);
 static uint32_t arg(CPU *c,unsigned n){return M32(c->r[4]+4+n*4);}
 #define A(n) arg(c,n)
 static void trace_result(uint32_t value);
@@ -162,17 +175,92 @@ static void bind_render_target(Obj *o);
 static void d3d_log(const char *method,const char *reason);
 static uint32_t hr(int rc){return rc==D9_OK?OK:rc==D9_MEMORY?OUTMEM:rc==D9_UNSUPPORTED?UNAVAILABLE:rc==D9_BACKEND||rc==D9_RELEASE_FAILED?UNAVAILABLE:INVALID;}
 static void d3d_fail(const char *method,const char *why,uint32_t result){
-    snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"%s%s%s",method?method:"D3D9",why?": ":"",why?why:"");
-    d3d_log(method?method:"D3D9",why?why:"rejected");(void)result;
+    const char *m=method?method:"D3D9",*w=why?why:"";
+    size_t n=strlen(m);
+    /* Core diagnoses already start with the method name; do not repeat it. */
+    int prefixed=*w&&strncmp(w,m,n)==0&&(w[n]==':'||w[n]==' '||w[n]==0);
+    snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"%s%s%s",
+             prefixed?"":m,(prefixed||!*w)?"":": ",w);
+    d3d_log(m,w);(void)result;
 }
 const char *d9_com_last_diagnostic(void){return g.last_diagnostic;}
+void d9_com_frame_stats(unsigned *frames,unsigned *draw_calls,unsigned *draw_refusals){
+    if(frames)*frames=g.frame_no;
+    if(draw_calls)*draw_calls=g.draw_calls;
+    if(draw_refusals)*draw_refusals=g.draw_refusals;
+}
 /* IDirect3DDevice9 methods that return a float (GetNPatchMode) place it in
  * ST(0), not EAX; the guest pops it with FSTP.  Keep the return trace honest. */
 #define RETF(v,n) do{double retval_f=(double)(v);fpush(c,retval_f);trace_result_float(retval_f);c->r[0]=0;c->r[4]+=4+4*(n);return;}while(0)
 static void *ptr(uint32_t address,size_t n){return address&&g.mem?guest_ptr(g.mem,address,n):NULL;}
 static void trace_detail(const char *fmt,...);
 static void draw_probe(CPU *c,const char *method);
-static void d3d_log(const char *method,const char *reason){fprintf(stderr,"[d3d9] %s: %s\n",method,reason);if(g.trace)trace_detail("diagnostic: %s",reason);}
+/* Boot loops repeat the same refusal ~10^5 times (per-frame Clear,
+ * SetViewport and SetTextureStageState calls).  N3DS_D3D9_QUIET=K prints the
+ * first K occurrences of each distinct method/reason pair, then one notice and
+ * a periodic summary, so a run still ends with an accurate idea of the load.
+ * Unset or 0 keeps the historical full log; the COM diagnostic string
+ * (d9_com_last_diagnostic) and every other observable stay unchanged. */
+static int g_quiet_log=-1; /* -1: env not read yet */
+#define D9_QUIET_SLOTS 64u
+static struct {uint64_t key;unsigned long count;} g_quiet_seen[D9_QUIET_SLOTS];
+static unsigned long g_quiet_suppressed,g_quiet_distinct;
+static uint64_t quiet_key(const char *method,const char *reason){
+    uint64_t h=1469598103934665603ull;const unsigned char *s;
+    for(s=(const unsigned char *)(method?method:"");*s;++s)h=(h^*s)*1099511628211ull;
+    h=(h^'|')*1099511628211ull;
+    for(s=(const unsigned char *)(reason?reason:"");*s;++s)h=(h^*s)*1099511628211ull;
+    return h?h:1u;
+}
+static int quiet_allows(const char *method,const char *reason){
+    if(g_quiet_log<0){
+        const char *v=getenv("N3DS_D3D9_QUIET");long n=v&&*v?strtol(v,NULL,10):0;
+        g_quiet_log=n>0&&n<1000000?n:0;
+    }
+    if(!g_quiet_log)return 1;
+    uint64_t key=quiet_key(method,reason);
+    unsigned slot=(unsigned)(key&(D9_QUIET_SLOTS-1));
+    for(unsigned i=0;i<D9_QUIET_SLOTS;++i){
+        unsigned s=(slot+i)&(D9_QUIET_SLOTS-1);
+        if(g_quiet_seen[s].key==key){
+            unsigned long seen=++g_quiet_seen[s].count;
+            if(seen<=(unsigned long)g_quiet_log)return 1;
+            ++g_quiet_suppressed;
+            if(seen==(unsigned long)g_quiet_log+1u)
+                fprintf(stderr,"[d3d9] %s: %s (further identical messages suppressed; N3DS_D3D9_QUIET=%d)\n",
+                        method,reason,g_quiet_log);
+            else if(g_quiet_suppressed%100000ul==0)
+                fprintf(stderr,"[d3d9] quiet: %lu repeated diagnostics suppressed, %lu distinct; last=%s: %s\n",
+                        g_quiet_suppressed,g_quiet_distinct,method,reason);
+            return 0;
+        }
+        if(!g_quiet_seen[s].key){
+            g_quiet_seen[s].key=key;g_quiet_seen[s].count=1;++g_quiet_distinct;return 1;
+        }
+    }
+    return 1; /* table full: never drop a message that was not seen yet */
+}
+static void d3d_log(const char *method,const char *reason){
+    if(!quiet_allows(method,reason))return;
+    const char *m=method?method:"D3D9",*r=reason?reason:"";
+    size_t n=strlen(m);
+    /* A core diagnosis already carries its own method prefix; printing it
+     * twice ("SetTextureStageState: SetTextureStageState: ...") made the
+     * boot-loop refusals hard to read and inflated the log. */
+    if(*r&&strncmp(r,m,n)==0&&(r[n]==':'||r[n]==' '||r[n]==0))
+        fprintf(stderr,"[d3d9] %s\n",r);
+    else
+        fprintf(stderr,"[d3d9] %s: %s\n",m,r);
+#ifdef __3DS__
+    /* Mirror the same (already quiet-bounded) line on the console so a device
+     * run shows the current gate without pulling the SD log. */
+    if(*r&&strncmp(r,m,n)==0&&(r[n]==':'||r[n]==' '||r[n]==0))
+        printf("[d3d9] %.150s\n",r);
+    else
+        printf("[d3d9] %s: %.140s\n",m,r);
+    fflush(stdout);
+#endif
+    if(g.trace)trace_detail("diagnostic: %s",r);}
 static void object_table_exhausted(void){
     char why[96];
     snprintf(why,sizeof why,"COM object table exhausted (%u objects)",MAX_OBJECTS);
@@ -600,9 +688,18 @@ static void device_caps(CPU *c){
     memcpy(ptr(out,sizeof caps),&caps,sizeof caps);RET(OK,2);
 }
 static const char *presentation_reason(const uint32_t *pp){
+    static char why[160];
     unsigned w=pp[0],h=pp[1],fmt=pp[2],count=pp[3],ms=pp[4],quality=pp[5],swap=pp[6];
     int probe_size=g.depth_pair_probe&&w==512&&h==1024;
-    if(!probe_size&&!((w==D9_DISPLAY_WIDTH&&h==D9_DISPLAY_HEIGHT)||(w==0&&h==0)))return "back buffer is not the 400x240 display mode";
+    if(!probe_size&&!((w==D9_DISPLAY_WIDTH&&h==D9_DISPLAY_HEIGHT)||(w==0&&h==0))){
+        /* Name the whole request: a device-side size mismatch was reported four
+         * times without saying which size the engine asked for. */
+        snprintf(why,sizeof why,
+                 "back buffer is not the 400x240 display mode "
+                 "(requested %ux%u fmt=%u count=%u ms=%u swap=%u windowed=%u)",
+                 w,h,fmt,count,ms,swap,pp[8]?1u:0u);
+        return why;
+    }
     if(fmt&&!SURFACE_FORMAT(fmt))return "back-buffer format is not 32-bit X8R8G8B8/A8R8G8B8";
     if(count>1)return "more than one back buffer is not implemented";
     if(ms)return "multisampling is not implemented";
@@ -620,6 +717,11 @@ static const char *presentation_reason(const uint32_t *pp){
 }
 static void presentation_parameters(uint32_t out[14],const uint32_t *pp){
     memcpy(out,pp,14*sizeof *pp);
+    /* Remember the back-buffer size the guest itself asked for before the
+     * depth-pair probe rewrites it; set_viewport() needs it to tell "the whole
+     * logical frame" from a true sub-rectangle on the scaled storage target. */
+    g_asked_pp[0]=out[0]?out[0]:D9_DISPLAY_WIDTH;
+    g_asked_pp[1]=out[1]?out[1]:D9_DISPLAY_HEIGHT;
     if(g.depth_pair_probe){out[0]=512;out[1]=1024;}
     if(!out[0])out[0]=D9_DISPLAY_WIDTH;
     if(!out[1])out[1]=D9_DISPLAY_HEIGHT;
@@ -718,6 +820,7 @@ static void create_device(CPU *c){uint32_t pp=A(5),out=A(6);
     if(g.back->handle)
         trace_detail("retained back buffer: target handle=%lu logical %lux%lu",
             (unsigned long)g.back->handle,(unsigned long)g.back->width,(unsigned long)g.back->height);
+    release_clear_rects();
     g.rt=g.back;g.fvf=g.constants_mask=g.clear_pending=g.frame_clear=0;g.clear=0xff000000u;g.clear_flags=1;g.clear_target=0;
     (void)d9_set_render_target(g.device,0);
     /* A new device starts with an unarmed, empty menu closure observation and
@@ -756,6 +859,7 @@ static void reset_device(CPU *c){uint32_t pp=A(1);
     (void)d9_set_render_target(g.device,0);
     free_palettes();g.current_palette=0;
     g.cursor_hotspot_x=g.cursor_hotspot_y=g.cursor_x=g.cursor_y=0;g.cursor_surface=0;g.cursor_shown=0;
+    release_clear_rects();
     g.fvf=g.constants_mask=g.clear_pending=g.frame_clear=0;g.clear=0xff000000u;g.clear_flags=1;g.clear_target=0;g.clear_z=g.clear_stencil=0;
     memset(g.ss_freq,0,sizeof g.ss_freq);
     memset(&g.constants,0,sizeof g.constants);memset(&g.constants_hi,0,sizeof g.constants_hi);
@@ -1199,13 +1303,48 @@ static void get_depth_stencil(CPU *c){uint32_t out=A(1);if(!ptr(out,4))RET(INVAL
     if(!g.depth)RET(NOTFOUND,2);
     retain(g.depth);M32(out)=g.depth->guest;RET(OK,2);
 }
+/* A scaled presentation target: the depth-pair probe stores the guest's
+ * 400x240 frame in a larger back buffer (512x1024) and Present samples the
+ * logical frame out of it.  The guest never sees that storage surface - it
+ * addresses its own frame - so a viewport equal to the logical frame means
+ * "the whole target" and maps onto the full storage rect (the existing
+ * full-target path, which leaves the backend viewport alone).  Every other
+ * target keeps the exact storage-size comparison in set_viewport(). */
+static int scaled_frame_target(const Obj *rt,unsigned *fw,unsigned *fh){
+    if(!rt||rt!=g.back||!g.depth_pair_probe)return 0;
+    if(g_asked_pp[0]!=D9_DISPLAY_WIDTH||g_asked_pp[1]!=D9_DISPLAY_HEIGHT)return 0;
+    if(rt->width==D9_DISPLAY_WIDTH&&rt->height==D9_DISPLAY_HEIGHT)return 0;
+    *fw=D9_DISPLAY_WIDTH;*fh=D9_DISPLAY_HEIGHT;return 1;
+}
 static void set_viewport(CPU *c){uint32_t p=A(1);
     if(!obj(A(0),DEVICE)||!ptr(p,24))RET(INVALID,2);
     uint32_t v[6];memcpy(v,ptr(p,24),24);float minz,maxz;memcpy(&minz,v+4,4);memcpy(&maxz,v+5,4);
+    unsigned fw=0,fh=0;int scaled=scaled_frame_target(g.rt,&fw,&fh);
     if(!v[2]||!v[3]||(uint64_t)v[0]+v[2]>g.rt->width||(uint64_t)v[1]+v[3]>g.rt->height||
         !isfinite(minz)||!isfinite(maxz)||minz<0.0f||maxz>1.0f||minz>maxz)RET(INVALID,2);
-    if(v[0]||v[1]||v[2]!=g.rt->width||v[3]!=g.rt->height||minz!=0.0f||maxz!=1.0f){
-        d3d_log("SetViewport","only the full render-target viewport is implemented");RET(UNAVAILABLE,2);
+    /* A full viewport is either the storage rect (the historical case, so an
+     * unscaled target makes exactly the same decision as before) or, on a
+     * scaled target only, the full logical frame.  Nothing else is accepted:
+     * a true sub-rectangle is not implemented and is never clamped or scaled. */
+    int full=!v[0]&&!v[1]&&minz==0.0f&&maxz==1.0f&&
+             ((v[2]==g.rt->width&&v[3]==g.rt->height)||
+              (scaled&&v[2]==fw&&v[3]==fh));
+    if(!full){
+        char why[224];
+        if(scaled)
+            snprintf(why,sizeof why,
+                     "only the full render-target viewport is implemented (requested x=%lu y=%lu w=%lu h=%lu minz=%g maxz=%g); "
+                     "this scaled %lux%lu target accepts only its full storage rect or the full %lux%lu logical frame",
+                     (unsigned long)v[0],(unsigned long)v[1],(unsigned long)v[2],(unsigned long)v[3],
+                     (double)minz,(double)maxz,
+                     (unsigned long)g.rt->width,(unsigned long)g.rt->height,
+                     (unsigned long)fw,(unsigned long)fh);
+        else
+            snprintf(why,sizeof why,
+                     "only the full render-target viewport is implemented (requested x=%lu y=%lu w=%lu h=%lu minz=%g maxz=%g)",
+                     (unsigned long)v[0],(unsigned long)v[1],(unsigned long)v[2],(unsigned long)v[3],
+                     (double)minz,(double)maxz);
+        d3d_fail("SetViewport",why,UNAVAILABLE);RET(UNAVAILABLE,2);
     }
     memcpy(g.viewport,v,sizeof g.viewport);(void)d9_set_viewport_size(g.device,v[2],v[3]);RET(OK,2);
 }
@@ -1592,7 +1731,9 @@ uint32_t d9_com_host_upload_volume_level(uint32_t volume,unsigned level,
 }
 static uint32_t lock_addr(Obj *o){return LOCK_BASE+(unsigned)(o-g.o)*LOCK_STRIDE;}
 static int lock_buffer(Obj *o,unsigned offset,unsigned bytes,unsigned flags){
-    if(!o||(o->kind!=VB&&o->kind!=IB)||o->lock_guest||g.phase||offset>=o->bytes||flags&~0x3010u)return D9_INVALID;
+    /* The in-scene lock is legal in D3D9 and is the measured GFx batch path;
+     * only the guest-visible copy is staged, no backend work happens here. */
+    if(!o||(o->kind!=VB&&o->kind!=IB)||o->lock_guest||offset>=o->bytes||flags&~0x3010u)return D9_INVALID;
     if(!bytes)bytes=o->bytes-offset;if(bytes>o->bytes-offset)return D9_INVALID;
     uint32_t address=lock_addr(o);if(guest_map(g.mem,address,bytes))return D9_MEMORY;
     void *host;int rc=d9_buffer_lock(g.device,o->handle,offset,bytes,&host);
@@ -1618,7 +1759,7 @@ static int lock_texture(Obj *o,unsigned level,uint32_t rect,unsigned flags){
     o->lock_guest=address;o->lock_host=src;o->lock_bytes=(unsigned)span;o->readonly=!!(flags&0x10);o->lock_level=level;
     o->lock_rows=(unsigned)rows;o->lock_pitch=(unsigned)pitch;o->lock_row_bytes=(unsigned)row_bytes;return D9_OK;
 }
-static int unlock(Obj *o){if(!o||!o->lock_guest||(g.phase&&o->kind!=TEX))return D9_INVALID;
+static int unlock(Obj *o){if(!o||!o->lock_guest)return D9_INVALID;
     if(!o->readonly){uint8_t *host=o->lock_host,*src=ptr(o->lock_guest,o->lock_bytes);for(unsigned i=0;i<o->lock_rows;++i)
         memcpy(host+(size_t)i*o->lock_pitch,src+(size_t)i*o->lock_pitch,o->lock_row_bytes);}
     int rc=o->kind==TEX?(o->readonly?d9_texture_unlock_readonly(g.device,o->handle,o->lock_level):d9_texture_unlock_level(g.device,o->handle,o->lock_level)):d9_buffer_unlock(g.device,o->handle);
@@ -2064,6 +2205,9 @@ static void surface_dc(CPU *c){Obj *o=obj(A(0),SURFACE);uint32_t out=A(1);
     d3d_log("GetDC","GDI device contexts are not implemented for D3D9 surfaces");RET(UNAVAILABLE,2);
 }
 static void surface_release_dc(CPU *c){if(!obj(A(0),SURFACE))RET(INVALID,2);RET(INVALID,2);}
+static void release_clear_rects(void){
+    free(g.clear_rects);g.clear_rects=NULL;g.clear_rect_count=0;
+}
 static void clear(CPU *c){if(!obj(A(0),DEVICE)||g.phase==2){d3d_log("Clear","Clear is only valid outside EndScene/Present");RET(INVALID,7);}
     unsigned flags=A(3),count=A(1);uint32_t rects=A(2);
     if(!flags||flags&~7u){d3d_log("Clear","invalid clear flags");RET(INVALID,7);}
@@ -2073,9 +2217,16 @@ static void clear(CPU *c){if(!obj(A(0),DEVICE)||g.phase==2){d3d_log("Clear","Cle
             d3d_log("Clear","depth/stencil clear requested but no depth-stencil surface is attached");RET(INVALID,7);}
         if(!isfinite(z)||z<0.0f||z>1.0f){d3d_log("Clear","z must be a finite value in [0,1]");RET(INVALID,7);}
     }
-    if((count==0)!=(rects==0)||(count&&(count>(UINT32_MAX-rects)/16||!ptr(rects,(size_t)count*16)))){
-        d3d_log("Clear","invalid rectangle count or pointer");RET(INVALID,7);}
-    if(count){d3d_log("Clear","rectangle clears are not implemented; use a full-target clear");RET(UNAVAILABLE,7);}
+    /* D3D9 ignores pRects when Count is zero, including a non-null pointer. */
+    if(count&&(count>(UINT32_MAX-rects)/16||!ptr(rects,(size_t)count*16))){
+        d3d_fail("Clear","invalid rectangle count or pointer",INVALID);RET(INVALID,7);}
+    if(count){
+        int vrc=d9_validate_clear_rects(g.device,ptr(rects,(size_t)count*16),count,flags,z,A(6));
+        if(vrc){
+            const char *why=d9_last_draw_diagnostic(g.device);
+            d3d_fail("Clear",why&&*why?why:"rectangle list rejected",hr(vrc));RET(hr(vrc),7);
+        }
+    }
     /* Retail GFx issues Clear between BeginScene and EndScene to wipe its UI
      * render target.  Strict D3D9 returns D3DERR_INVALIDCALL there; PICA has no
      * such ordering restriction, so the in-scene case clears the active target
@@ -2084,14 +2235,12 @@ static void clear(CPU *c){if(!obj(A(0),DEVICE)||g.phase==2){d3d_log("Clear","Cle
      * backend failure is still returned with its named reason. */
     if(g.phase==1){
         int rc=0;
-        if(flags&1u){
-            int crc=d9_clear_target(g.device,A(4));
-            if(crc)rc=crc;
-        }
-        if(!rc&&(flags&6u))rc=d9_clear_depth(g.device,flags,z,A(6));
+        if(count)rc=d9_clear_rects(g.device,ptr(rects,(size_t)count*16),count,flags,A(4),z,A(6));
+        else if(flags&1u)rc=d9_clear_target(g.device,A(4));
+        if(!rc&&!count&&(flags&6u))rc=d9_clear_depth(g.device,flags,z,A(6));
         if(rc){
             const char *why=d9_last_draw_diagnostic(g.device);
-            d3d_log("Clear",why&&*why?why:"in-scene clear rejected by the backend");
+            d3d_fail("Clear",why&&*why?why:"in-scene clear rejected by the backend",hr(rc));
             RET(hr(rc),7);
         }
         g.last_diagnostic[0]=0;
@@ -2100,17 +2249,34 @@ static void clear(CPU *c){if(!obj(A(0),DEVICE)||g.phase==2){d3d_log("Clear","Cle
         RET(OK,7);
     }
     if(g.clear_pending){d3d_log("Clear","multiple Clear calls before BeginScene are not implemented");RET(UNAVAILABLE,7);}
+    if(count){
+        D9Rect *copy=malloc((size_t)count*sizeof *copy);
+        if(!copy){d3d_fail("Clear","rectangle list allocation failed",OUTMEM);RET(OUTMEM,7);}
+        memcpy(copy,ptr(rects,(size_t)count*16),(size_t)count*sizeof *copy);
+        g.clear_rects=copy;g.clear_rect_count=count;
+    }else release_clear_rects();
     g.clear=A(4);g.clear_flags=flags;g.clear_z=A(5);g.clear_stencil=A(6);g.clear_pending=1;g.frame_clear=1;g.clear_target=d9_get_render_target(g.device);
     if(g.backend==d9_null_backend())d9_null_note_clear(flags);
+    g.last_diagnostic[0]=0;
     trace_detail("Flags=0x%lx Color=0x%08lx Rects=%lu",(unsigned long)flags,(unsigned long)g.clear,(unsigned long)count);
     RET(OK,7);
 }
 static void begin_scene(CPU *c){if(!obj(A(0),DEVICE)||g.phase)RET(INVALID,1);
     int queued=g.clear_pending;if(!queued)g.frame_clear=0;
-    /* A depth/stencil-only Clear must not clear the colour target. */
-    int color_clear=queued&&(g.clear_flags&1u);
-    int rc=d9_begin_scene_ex(g.device,g.clear,color_clear);
-    if(!rc&&queued&&(g.clear_flags&6u)){
+    unsigned rect_count=g.clear_rect_count;
+    /* A full clear keeps the historical path.  A rectangle list suppresses the
+     * DISCARD whole-target reset and depth/stencil-only clears never colour it. */
+    int color_clear=queued&&(g.clear_flags&1u)&&!rect_count;
+    int clear_back=!queued||!rect_count;
+    int rc=d9_begin_scene_ex_flags(g.device,g.clear,color_clear,clear_back);
+    if(!rc&&queued&&rect_count){
+        float z;memcpy(&z,&g.clear_z,4);
+        rc=d9_clear_rects(g.device,g.clear_rects,rect_count,g.clear_flags,g.clear,z,g.clear_stencil);
+        if(rc){
+            const char *why=d9_last_draw_diagnostic(g.device);
+            d3d_fail("BeginScene",why&&*why?why:"the backend rejected the rectangle clear",hr(rc));
+        }
+    }else if(!rc&&queued&&(g.clear_flags&6u)){
         float z;memcpy(&z,&g.clear_z,4);
         rc=d9_clear_depth(g.device,g.clear_flags,z,g.clear_stencil);
         if(rc)d3d_log("BeginScene",rc==D9_UNSUPPORTED?
@@ -2124,11 +2290,12 @@ static void begin_scene(CPU *c){if(!obj(A(0),DEVICE)||g.phase)RET(INVALID,1);
         ++g.frame_index;g.draw_index=0;
 #endif
     }else if(g.device&&g.phase==0){
-        /* A rejected depth clear happens after the backend frame started; end
-         * it so the BeginScene/EndScene state machine stays consistent. */
+        /* A rejected clear happens after the backend frame started; end it so
+         * the BeginScene/EndScene state machine stays consistent. */
         (void)d9_end_scene(g.device);
         g.clear_pending=0;g.clear_target=0;
     }
+    release_clear_rects();
     RET(hr(rc),1);}
 static void end_scene(CPU *c){if(!obj(A(0),DEVICE)||g.phase!=1)RET(INVALID,1);g.phase=2;RET(OK,1);}
 /* Device and implicit-swap-chain Present share the exact same scene state
@@ -2140,6 +2307,12 @@ static uint32_t present_common(CPU *c){
     int rc=d9_present(g.device);
     /* Once submitted, the core ends the scene even if the screen blit fails. */
     g.phase=0;
+    /* Log the first frames and every 100th: this is the only place a successful
+     * frame is visible in a log at all. */
+    ++g.frame_no;
+    if(g.frame_no<=3u||(g.frame_no%100u)==0u)
+        fprintf(stderr,"[d3d9] Present: frame=%u draws=%u refused=%u rc=0x%lx\n",
+                g.frame_no,g.draw_calls,g.draw_refusals,(unsigned long)hr(rc));
 #if D9_CAPTURE_HOOK
     if(!rc){
         g.capture_present=1;g.capture_present_flags=A(4);
@@ -2542,6 +2715,17 @@ static void texture(CPU *c){
     int rc=bind_texture_obj(A(1),o);
     if(rc){
         const char *why=d9_last_draw_diagnostic(g.device);
+        /* N3DS_TEX_BIND_TRACE=1: name the engine call site of a rejected bind
+         * (the core trace prints the resource state; this prints who asked). */
+        static int tb=-1;
+        if(tb<0){const char *v=getenv("N3DS_TEX_BIND_TRACE");tb=(v&&*v&&strcmp(v,"0"))?1:0;}
+        if(tb){
+            static unsigned shown;
+            if(shown<32u){++shown;
+                fprintf(stderr,"[tex-bind] SetTexture stage=%u tex=%08x ret=%08x hr=%08x\n",
+                        (unsigned)A(1),(unsigned)addr,(unsigned)M32(c->r[4]),
+                        (unsigned)hr(rc));}
+        }
         d3d_fail("SetTexture",why&&*why?why:"texture binding rejected by the core",hr(rc));
     }
     RET(hr(rc),3);}
@@ -2575,6 +2759,7 @@ static int state_block_same_obj(Obj *o,unsigned kind){
 static uint32_t state_block_capture(Obj *block){
     if(!block||block->kind!=STATEBLOCK||!block->state_block||!g.device||g.phase==2)
         return INVALID;
+    d3d_log("StateBlock","capture");
     D9ComStateBlock tmp={0};tmp.type=block->state_block->type;
     unsigned mask=state_block_mask(tmp.type);
     if(!mask)return UNAVAILABLE;
@@ -2694,6 +2879,7 @@ static uint32_t state_block_new(unsigned type,int capture,Obj **out){
 static uint32_t state_block_apply(Obj *block){
     if(!block||block->kind!=STATEBLOCK||!block->state_block||!block->state_block->captured||
        !g.device||g.phase==2)return INVALID;
+    d3d_log("StateBlock","apply");
     const D9ComStateBlock *sb=block->state_block;unsigned mask=state_block_mask(sb->type);
     for(unsigned i=0;i<2;++i){
         if(sb->tex[i]&&(!state_block_same_obj(sb->tex[i],sb->tex[i]->kind)||sb->tex[i]->lock_guest)){
@@ -2833,7 +3019,12 @@ static int menu_decl_has(const D9Decl *decl,unsigned usage,unsigned index){
 }
 static int menu_texture_ldr(const Obj *t){
     if(!t||!t->width||!t->height)return 0;
+    /* A8 is a 2D LDR format (D3DFMT_A8=28): GFx binds 1024x1024 A8 masks and
+     * gradients as stage-0 sources.  Refusing it here made every menu draw
+     * that uses such a mask unsatisfiable, while the texture itself uploads
+     * fine (the SetTexture publish path already handles fmt=28). */
     return t->format==D9_A8R8G8B8||t->format==D9_X8R8G8B8||
+           t->format==D9_A8||
            t->format==D9_DXT1||t->format==D9_DXT3||t->format==D9_DXT5;
 }
 static uint32_t menu_observed_preconditions(void){
@@ -2889,9 +3080,18 @@ static int menu_vs_state(void){
         return D9_UNSUPPORTED;
     }
     if(g.vs->menu.backend_uvgen&&(g.constants_mask&0x30u)!=0x30u){
-        snprintf(g.last_diagnostic,sizeof g.last_diagnostic,
-                 "%s: texgen dp4 needs vertex constants c4 and c5",g.vs->menu.id);
-        return D9_UNSUPPORTED;
+        /* Measured retail behaviour (docs/MENU_VS_CONSTANTS.md): GFx's rect
+         * method 0x00f874c0 uploads only c0..c3 through 0x00f85f30; the c4/c5
+         * uploader 0x00f846e0 belongs to the batch/fill method 0x00f85a90 and
+         * is never called on this path.  D3D9 defines unwritten VS float
+         * constants as zero, so retail runs this draw with texcoord0=(0,0) and
+         * the fill colour comes from the pixel-shader constant.  Refusing here
+         * made the draw impossible to satisfy, so record it once and continue. */
+        char why[160];
+        snprintf(why,sizeof why,
+                 "texgen c4/c5 were never uploaded; D3D9 default zeros give "
+                 "texcoord0=(0,0) (constants_mask=0x%x)",g.constants_mask);
+        d3d_log(g.vs->menu.id,why);
     }
     return 0;
 }
@@ -3152,6 +3352,7 @@ static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
      * the authority while the menu contract is armed. */
     const D9ShaderPlan *plan=NULL;int has_plan_ps=0,has_plan_vs=0;
     const D9PicaVsProgram *pvs=NULL;int has_pvs=0;
+    const D9PicaVsPlan *pvs_plan=NULL;int has_pvs_plan=0;
     if(kind==VS&&shape.saw_end&&stream_words){
         char sha[65];shader_plan_sha256_hex(code,stream_words,sha);
         const D9ShaderPlan *hit=NULL;char plan_why[160];
@@ -3188,6 +3389,13 @@ static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
                     free(code);return UNAVAILABLE;
                 }
                 has_pvs=1;
+            }else{
+                /* Emitted-verified but not runtime-certified by its pack.  The
+                 * hash is exact, so this is not an unknown shader and must not
+                 * be reported as a menu.generic.vs structural violation.  Keep
+                 * a named plan object; the draw gate refuses by name. */
+                pvs_plan=d9_pica_vs_plan_lookup(sha);
+                if(pvs_plan)has_pvs_plan=1;
             }
         }
     }
@@ -3216,8 +3424,10 @@ static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
         if(menu_result<0){
             /* An exact emitted PICA VS remains authoritative even when the
              * structural family does not describe it (for example a member
-             * that legitimately omits color1). */
-            if(has_pvs){
+             * that legitimately omits color1).  The same holds for an exact
+             * catalogue row the pack left draw-disabled: it is created as a
+             * named plan object and refused at the draw gate, not here. */
+            if(has_pvs||has_pvs_plan){
                 has_menu_vs=0;
             }else{
                 snprintf(g.last_shader_rejection,sizeof g.last_shader_rejection,
@@ -3231,8 +3441,12 @@ static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
         }else if(menu_result>0){
             /* Prefer the CPU/COM transform only when the member is provably
              * the fixed position/UV/color0 path; otherwise keep the emitted
-             * PICA VS (if any) and leave the draw to that contract. */
-            has_menu_vs=(!has_pvs||menu.backend_cpu_safe)?1:0;
+             * PICA VS (if any) and leave the draw to that contract.  An exact
+             * catalogue row outranks the structural family when that family
+             * cannot execute the visible path, so the draw refusal keeps the
+             * pack's own reason instead of a generic menu message. */
+            if(has_pvs_plan&&!menu.backend_cpu_safe)has_menu_vs=0;
+            else has_menu_vs=(!has_pvs||menu.backend_cpu_safe)?1:0;
         }
     }
     /* Exact-hash pixel plan.  The SHA-256 is taken over the validated token
@@ -3278,7 +3492,7 @@ static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
             free(code);return UNAVAILABLE;}
     }
     D9ShaderInfo info;D9TevProgram tev;int result;
-    if(has_menu||has_menu_vs||has_plan_ps||has_plan_vs||has_pvs){
+    if(has_menu||has_menu_vs||has_plan_ps||has_plan_vs||has_pvs||has_pvs_plan){
         memset(&info,0,sizeof info);
         memset(&tev,0,sizeof tev);
         info.version=code[0];info.major=3;info.minor=0;
@@ -3382,6 +3596,11 @@ static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
             /* Verified emitted program: the draw gate checks the declaration,
              * the 4-bone palette window and the backend stream path. */
             o->pica_vs=pvs;
+        }else if(has_pvs_plan){
+            /* Emitted-verified but not runtime-certified by its pack: recorded
+             * for diagnostics.  plan_draw_state() refuses the draw with the
+             * catalogue reason; nothing is submitted. */
+            o->pica_plan=pvs_plan;
         }
     }
     retain(g.dev);M32(out)=o->guest;
@@ -3483,11 +3702,24 @@ static void upload_tev_constants(void){
     memcpy(bank[8],g.constants_c8,16);
     if(g.device)d9_set_tev_constants(g.device,bank);
 }
-static void set_vs_const(CPU *c){unsigned start=A(1),n=A(3);uint32_t p=A(2);if(!obj(A(0),DEVICE)||start>=D9_VS_CONST_F_REGS||n>D9_VS_CONST_F_REGS-start||g.phase==2||(n&&!ptr(p,(size_t)n*16)))RET(INVALID,4);
+static void set_vs_const(CPU *c){unsigned start=A(1),n=A(3);uint32_t p=A(2);
+    /* Log refusals too: a rejected c4/c5 upload was invisible before, because
+     * only the success path printed anything. */
+    if(!obj(A(0),DEVICE)||start>=D9_VS_CONST_F_REGS||n>D9_VS_CONST_F_REGS-start||g.phase==2||(n&&!ptr(p,(size_t)n*16))){
+        char why[96];
+        snprintf(why,sizeof why,"refused c%u+%u ptr=%08lx phase=%u regs=%u",
+                 start,n,(unsigned long)p,g.phase,D9_VS_CONST_F_REGS);
+        d3d_log("SetVertexShaderConstantF",why);
+        RET(INVALID,4);
+    }
     float values[D9_VS_CONST_F_REGS][4];if(n)memcpy(values,ptr(p,(size_t)n*16),(size_t)n*16);
     if(n&&d9_set_vs_constants_f(g.device,start,(const float (*)[4])values,n))RET(INVALID,4);
     for(unsigned i=0;i<n;++i)if(start+i<9)memcpy(vs_const_row(start+i),values[i],16);
     for(unsigned i=0;i<n;++i)if(start+i<9)g.constants_mask|=1u<<(start+i);
+    /* Which vertex-constant registers the guest actually sets.  The menu VS
+     * needs c4/c5 for texgen and never sees them, so this line answers whether
+     * the guest ever uploads them (bounded by N3DS_D3D9_QUIET). */
+    {char why[48];snprintf(why,sizeof why,"c%u+%u",start,n);d3d_log("SetVertexShaderConstantF",why);}
     upload_tev_constants();RET(OK,4);}
 static void get_vs_const(CPU *c){unsigned start=A(1),n=A(3);if(!obj(A(0),DEVICE)||start>=D9_VS_CONST_F_REGS||n>D9_VS_CONST_F_REGS-start||(n&&!ptr(A(2),(size_t)n*16)))RET(INVALID,4);
     if(n&&d9_get_vs_constants_f(g.device,start,(float (*)[4])ptr(A(2),(size_t)n*16),n))RET(INVALID,4);RET(OK,4);}
@@ -3643,6 +3875,18 @@ static int plan_draw_state(void){
     /* A derived register from the previous plan must never survive into this
      * draw; raw SetPixelShaderConstantF values are restored first. */
     (void)d9_set_derived_constants(g.device,NULL,0);
+    if(g.vs&&g.vs->pica_plan){
+        /* Exact hash with an emitted-verified program the pack did not certify
+         * for submission (an approximation, or no runtime material contract).
+         * The object exists so creation is not a structural menu-family
+         * refusal; the draw is a named refusal, never a partial submit. */
+        const D9PicaVsPlan *pv=g.vs->pica_plan;
+        snprintf(g.last_diagnostic,sizeof g.last_diagnostic,
+                 "PICA VS plan %s (%s) is created but not drawable: %s",
+                 pv->id?pv->id:"(unnamed)",pv->pack?pv->pack:"pack",
+                 pv->reason?pv->reason:"not runtime-certified");
+        return D9_UNSUPPORTED;
+    }
     if(g.vs&&g.vs->pica_vs){
         /* Full emitted-PICA-VS contract in one host-testable gate: verified
          * .shbin, active declaration with position/weight/index, 4-bone/WVP
@@ -3950,6 +4194,11 @@ static void shader_draw_trace(const char *method, int rc) {
             vs_plan = g.vs->plan->id ? g.vs->plan->id : "unnamed";
             snprintf(vs_program, sizeof vs_program, "plan:%s", vs_plan);
             if (g.vs->plan->pass_count > 1) passes = g.vs->plan->pass_count;
+        } else if (g.vs->pica_plan) {
+            /* Created from the non-certified catalogue: named, never drawn. */
+            vs_plan = g.vs->pica_plan->id ? g.vs->pica_plan->id : "unnamed";
+            snprintf(vs_program, sizeof vs_program, "plan-known:%s",
+                     g.vs->pica_plan->pack ? g.vs->pica_plan->pack : "pack");
         } else if (g.vs->has_menu_vs) {
             vs_plan = "menu";
             snprintf(vs_program, sizeof vs_program, "cpu:menu");
@@ -3984,6 +4233,12 @@ static uint32_t shader_gate(const char *method){
      * `refusal=DrawIndexedPrimitive: ` with no reason. */
     if(!g.last_diagnostic[0])
         snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"%s: shader state rejected",method);
+    /* Also surface it on stderr: without this the only evidence of a refused
+     * draw was the opt-in N3DS_SHADER_DRAW_TRACE, so a plain run reported
+     * "draws=0" even when the engine called DrawPrimitive 10^5 times.
+     * N3DS_D3D9_QUIET bounds the repeats. */
+    d3d_log(method,g.last_diagnostic);
+    ++g.draw_refusals;
     shader_draw_trace(method, rc);
     return hr(rc);
 }
@@ -3998,8 +4253,9 @@ static void draw_primitive(CPU *c){draw_probe(c,"DrawPrimitive");
     const D9ShaderPlan *plan=multi_pass_plan();
     int rc=plan?d9_draw_plan_passes(g.device,plan,&(D9PlanDraw){.type=A(1),.start=A(2),.primitives=A(3)})
                :d9_draw_primitive(g.device,A(1),A(2),A(3));
-    if(rc==D9_OK)capture_draw(A(1),A(2),A(3),0,0,0,0,0);
-    else snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"DrawPrimitive: %s",d9_last_draw_diagnostic(g.device));
+    if(rc==D9_OK){capture_draw(A(1),A(2),A(3),0,0,0,0,0);++g.draw_calls;}
+    else{snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"DrawPrimitive: %s",d9_last_draw_diagnostic(g.device));
+         d3d_log("DrawPrimitive",g.last_diagnostic);++g.draw_refusals;}
     shader_draw_trace("DrawPrimitive",rc);
     RET(hr(rc),4);}
 /* Observation-only argument trace (N3DS_SHADER_DRAW_TRACE=1).  The shader
@@ -4038,6 +4294,7 @@ static void draw_indexed(CPU *c){draw_probe(c,"DrawIndexedPrimitive");
         else if(g.ib->lock_guest)why="the index buffer is locked";
         else if(!a4)why="NumVertices is zero";
         snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"DrawIndexedPrimitive: %s",why);
+        d3d_log("DrawIndexedPrimitive",g.last_diagnostic);
         draw_args_trace("DrawIndexedPrimitive","refused",a1,a2,a3,a4,a5,a6);
         RET(INVALID,7);
     }
@@ -4046,8 +4303,9 @@ static void draw_indexed(CPU *c){draw_probe(c,"DrawIndexedPrimitive");
     const D9ShaderPlan *plan=multi_pass_plan();
     int rc=plan?d9_draw_plan_passes(g.device,plan,&(D9PlanDraw){.type=A(1),.base=(int32_t)A(2),.start=A(5),.primitives=A(6),.indexed=1,.limited=1,.min=A(3),.count=A(4)})
                :d9_draw_indexed_range(g.device,A(1),(int32_t)A(2),A(3),A(4),A(5),A(6));
-    if(rc==D9_OK)capture_draw(A(1),A(5),A(6),1,(int32_t)A(2),A(3),A(4),A(5));
-    else snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"DrawIndexedPrimitive: %s",d9_last_draw_diagnostic(g.device));
+    if(rc==D9_OK){capture_draw(A(1),A(5),A(6),1,(int32_t)A(2),A(3),A(4),A(5));++g.draw_calls;}
+    else{snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"DrawIndexedPrimitive: %s",d9_last_draw_diagnostic(g.device));
+         d3d_log("DrawIndexedPrimitive",g.last_diagnostic);++g.draw_refusals;}
     shader_draw_trace("DrawIndexedPrimitive",rc);
     draw_args_trace("DrawIndexedPrimitive","post",a1,a2,a3,a4,a5,a6);
     RET(hr(rc),7);}
@@ -4385,6 +4643,7 @@ int d9_null_register(void){
     return d9_com_set_backend(d9_null_backend(),d9_null_context(),limit)?0:-1;
 }
 void d9_com_shutdown(void){if(!g.mem)return;capture_stop();win32_set_external_resolver(NULL,NULL);
+    release_clear_rects();
     free_palettes();
     if(g.phase)d9_present(g.device);g.phase=0;
     if(g.device)d9_set_pixel_shader(g.device,NULL);

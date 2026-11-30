@@ -20,6 +20,15 @@
 #include <string.h>
 #include <time.h>
 
+/* Optional: test binaries that link the scheduler without the lift runtime. */
+extern int n3ds_lift_container_stats(N3dsIrcStats *out) __attribute__((weak));
+/* Dispatch-tier counters: the interpreter block counter stops moving while the
+ * guest runs lifted (AOT) code, so a beat must show all three tiers or a busy
+ * run looks frozen. */
+extern unsigned long long n3ds_lift_tier_aot;
+extern unsigned long long n3ds_lift_tier_slice;
+extern unsigned long long n3ds_lift_tier_container;
+
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -29,6 +38,7 @@
 #undef CREATE_SUSPENDED
 #elif defined(__3DS__)
 #include <3ds.h>
+#include <unistd.h>
 #endif
 
 #define MAX_THREADS ((unsigned)WIN32_THREAD_HANDLE_COUNT)
@@ -79,6 +89,16 @@ static char deadlock[256];
 static uint8_t teb_template[TEB_BYTES];
 static uint32_t tls_base, tls_size;
 static int teb_ready;
+/* Pristine TLS image (the module's .tls raw data as written by
+ * guest_process_init).  Windows initialises every new thread's TLS block from
+ * this template, not from the creating thread's live values.  TESV keeps a
+ * per-thread heap object inside its TLS block (the pool at +0x480 plus a
+ * pointer to it at +0x4a0), so copying the live block gave every new thread a
+ * stale pointer to the main thread's pool: two threads then allocated from one
+ * unsynchronised `current' pointer and the pool's base/limit were torn apart
+ * (observed as a 1.4 GiB `limit - base' and a fault at 0x6957dcac). */
+static uint8_t *tls_template;
+static uint32_t tls_template_size;
 
 /* ---- scheduler counters (N3DS_SCHED_TRACE / hang dump) ------------------ */
 /* These answer the starvation question directly: how often the executor's
@@ -166,7 +186,8 @@ static void set_error(CPU *c, uint32_t err) {
 #define FAIL(err, v, n) do { set_error(c, (err)); RET(v, n); } while (0)
 
 /* ---- clock ------------------------------------------------------------- */
-uint64_t win32_thread_now_ms(void) {
+/* Host wall clock: watchdog, scheduler preemption interval and I/O trace. */
+uint64_t host_now_ms(void) {
 #ifdef _WIN32
     static LARGE_INTEGER freq;
     LARGE_INTEGER now;
@@ -181,6 +202,32 @@ uint64_t win32_thread_now_ms(void) {
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000);
 #endif
 }
+/* N3DS_VCLOCK=1: guest-visible time advances with IR blocks, not host wall
+ * time.  Host-load-dependent Sleep()/GetTickCount() timing is what makes the
+ * TESV startup corruption move between 34/35/64 MiB run to run; a virtual
+ * clock gives the same guest interleaving on every run.  The block step is
+ * N3DS_VCLOCK_BLOCKS (default 1000). */
+static uint64_t vclock_ms;
+static unsigned vclock_blocks = 1000u;
+static int vclock_on = -1;
+static int vclock_enabled(void) {
+    if (vclock_on < 0) {
+        const char *v = getenv("N3DS_VCLOCK");
+        vclock_on = v && *v && strcmp(v, "0") ? 1 : 0;
+        if (vclock_on) {
+            const char *b = getenv("N3DS_VCLOCK_BLOCKS");
+            unsigned long n = b && *b ? strtoul(b, NULL, 0) : 0;
+            if (n >= 1 && n <= 1000000ul) vclock_blocks = (unsigned)n;
+            fprintf(stderr, "[vclock] guest time advances 1 ms per %u IR blocks\n",
+                    vclock_blocks);
+        }
+    }
+    return vclock_on;
+}
+uint64_t win32_thread_now_ms(void) {
+    return vclock_enabled() ? vclock_ms : host_now_ms();
+}
+int win32_thread_vclock_active(void) { return vclock_enabled(); }
 static void host_sleep_ms(uint32_t ms) {
     if (!ms) return;
 #ifdef _WIN32
@@ -202,7 +249,13 @@ static volatile int g_watchdog_running;
 static volatile int g_watchdog_armed;
 static unsigned g_watchdog_ms;
 static unsigned g_dump_after_ms;
-static void activity(void) { g_activity_ms = win32_thread_now_ms(); }
+static void hang_dump(unsigned elapsed, const char *why, int is_hang);
+/* A 3DS has no watchdog thread (guest threads are cooperative), so the
+ * scheduler event hook itself carries the device progress signal: a periodic
+ * heartbeat that proves forward progress and one timed thread dump.  Both are
+ * opt-in through the allowlisted device cfg. */
+static void device_progress_tick(void);
+static void activity(void) { g_activity_ms = host_now_ms(); device_progress_tick(); }
 
 /* ---- last blocking shim call site (diagnostics only) -------------------- */
 /* A timed block with an empty handle set (Sleep, the critical-section spin)
@@ -294,6 +347,10 @@ static void dump_thread(const char *role, W32Thread *t) {
     }
     fprintf(stderr, "%s", wait_note_text(t->id));
     fputc('\n', stderr);
+    /* AOT threads keep their registers in locals, so the dump shows zeros for
+     * them; the per-thread block ring is the only PC evidence for what such a
+     * thread was executing (N3DS_PC_RING=1 arms it). */
+    guest_pc_ring_dump_thread(stderr, t->id);
     uint32_t esp = t->cpu.r[4];
     if (!mem || !esp) return;
     uint32_t raw[8] = {0};
@@ -336,15 +393,195 @@ static void hang_dump(unsigned elapsed, const char *why, int is_hang) {
     win32_icx_dump(stderr);
     fflush(stderr);
 }
+/* Device-only progress signal (see the activity() comment).  It is inert on
+ * the host, where watchdog_proc already reports the same counters.  On the 3DS
+ * it also paints a status line on the console, so a run shows progress without
+ * pulling the SD log. */
+/* Optional: the D3D9 bridge is not linked into every device test binary. */
+extern void d9_com_frame_stats(unsigned *frames, unsigned *draw_calls,
+                               unsigned *draw_refusals) __attribute__((weak));
+static void device_progress_tick(void) {
+#ifdef __3DS__
+    enum { BEAT_SAMPLES = 48 };
+    static struct { uint32_t ip; unsigned n; } smp[BEAT_SAMPLES];
+    static unsigned smp_n;
+    static uint64_t smp_ms;
+    static uint64_t started, last_beat, prev_blocks, prev_io;
+    static int env_read, beat_ms, dump_ms, dumped;
+    if (!env_read) {
+        const char *b = getenv("TESV_BEAT_MS");
+        const char *d = getenv("TESV_DUMP_AFTER_MS");
+        env_read = 1;
+        beat_ms = b && *b ? (int)strtoul(b, NULL, 0) : 0;
+        dump_ms = d && *d ? (int)strtoul(d, NULL, 0) : 0;
+    }
+    if (!beat_ms && !dump_ms) return;
+    uint64_t now = host_now_ms();
+    /* Poor man's profiler: one ip sample per millisecond of wall time, bucketed
+     * by address.  A stretch that only creeps the block counter otherwise names
+     * nothing; the sample top-N names the loop that owns the time. */
+    if (now != smp_ms) {
+        smp_ms = now;
+        uint32_t ip = (uint32_t)n3ds_lift_current_ip();
+        unsigned slot = (ip >> 4) % BEAT_SAMPLES, k;
+        for (k = 0; k < BEAT_SAMPLES; ++k) {
+            unsigned s = (slot + k) % BEAT_SAMPLES;
+            if (!smp[s].n || smp[s].ip == ip) { slot = s; break; }
+        }
+        if (k < BEAT_SAMPLES) { smp[slot].ip = ip; ++smp[slot].n; ++smp_n; }
+    }
+    if (!started) { started = now; last_beat = now; }
+    if (beat_ms && now - last_beat >= (uint64_t)beat_ms) {
+        unsigned frames = 0, draws = 0, refused = 0;
+        Win32HostCallStats hc;
+        N3dsIrcStats irc;
+        int irc_ok = 0;
+        uint64_t blocks = n3ds_ir_blocks_run, io = n3ds_io_bytes_total();
+        memset(&hc, 0, sizeof hc);
+        memset(&irc, 0, sizeof irc);
+        last_beat = now;
+        if (d9_com_frame_stats) d9_com_frame_stats(&frames, &draws, &refused);
+        if (win32_host_call_stats) win32_host_call_stats(&hc);
+        /* Container decode cache: hits/misses/evictions decide whether a slow
+         * stretch is decode thrash or genuine guest work. */
+        if (n3ds_lift_container_stats)
+            irc_ok = n3ds_lift_container_stats(&irc) == 0;
+        /* Per-interval deltas: a stalled run keeps the absolute numbers and
+         * shows a zero delta, which is the only way to tell "slow" from "stuck"
+         * when the interpreter counter itself keeps creeping forward. */
+        fprintf(stderr, "[beat] t=%lus blocks=%llu (+%llu) io=%.1fMiB (+%.1f) "
+                        "host=%llums slow=%u max=%ums@%08x threads=%u ip=%08lx "
+                        "last_call=%08x frames=%u draws=%u refused=%u sp8=%u "
+                        "irc=%llu/%llu/%llu ld=%lluKiB\n",
+                (unsigned long)((now - started) / 1000),
+                (unsigned long long)blocks,
+                (unsigned long long)(blocks - prev_blocks),
+                (double)io / (1024.0 * 1024.0),
+                (double)(io - prev_io) / (1024.0 * 1024.0),
+                (unsigned long long)hc.total_ms, hc.slow,
+                hc.max_ms, (unsigned)hc.max_addr,
+                win32_thread_live_count(),
+                (unsigned long)n3ds_lift_current_ip(),
+                (unsigned)n3ds_lift_last_call(), frames, draws, refused,
+                /* AAPCS needs an 8-byte aligned stack for 64-bit varargs: a
+                 * beat printed from a 4-mod-8 frame garbles every %llu after
+                 * it (measured: blocks/threads/frames turned into nonsense). */
+                (unsigned)((uintptr_t)__builtin_frame_address(0) & 7u),
+                irc_ok ? (unsigned long long)irc.cache_hits : 0ull,
+                irc_ok ? (unsigned long long)irc.cache_misses : 0ull,
+                irc_ok ? (unsigned long long)irc.evictions : 0ull,
+                irc_ok ? (unsigned long long)(irc.load_bytes >> 10) : 0ull);
+        {
+            char top[160];
+            size_t used = 0;
+            top[0] = 0;
+            for (int t = 0; t < 4; ++t) {
+                int best = -1;
+                for (unsigned s = 0; s < BEAT_SAMPLES; ++s)
+                    if (smp[s].n && (best < 0 || smp[s].n > smp[best].n)) best = (int)s;
+                if (best < 0) break;
+                int n = snprintf(top + used, sizeof top - used, "%s%08x:%u",
+                                 used ? " " : "", (unsigned)smp[best].ip,
+                                 smp[best].n);
+                if (n <= 0 || (size_t)n >= sizeof top - used) break;
+                used += (size_t)n;
+                smp[best].n = 0;
+            }
+            fprintf(stderr, "[beat]   ip samples=%u in:%s\n", smp_n,
+                    top[0] ? top : " (none)");
+            smp_n = 0;
+            for (unsigned s = 0; s < BEAT_SAMPLES; ++s) smp[s].n = 0;
+        }
+        if (hc.current_addr)
+            fprintf(stderr, "[beat]   inside %s for %u ms\n",
+                    hc.current_name, hc.current_ms);
+        prev_blocks = blocks;
+        prev_io = io;
+        fflush(stderr);
+        /* Console line: stdout is the 3DS console, stderr is the SD log. */
+        printf("[t=%lus] blocks=%llu thr=%u frames=%u draws=%u refused=%u "
+               "call=%08x\n",
+               (unsigned long)((now - started) / 1000),
+               (unsigned long long)n3ds_ir_blocks_run, win32_thread_live_count(),
+               frames, draws, refused, (unsigned)n3ds_lift_last_call());
+        fflush(stdout);
+    }
+    if (dump_ms && !dumped && now - started >= (uint64_t)dump_ms) {
+        dumped = 1;
+        fprintf(stderr, "[hang] timed device dump after %lu ms\n",
+                (unsigned long)(now - started));
+        printf("[t=%lus] timed device dump written to the SD log\n",
+               (unsigned long)((now - started) / 1000));
+        fflush(stdout);
+        hang_dump((unsigned)(now - started), "timed device diagnostic dump", 0);
+        fflush(stderr);
+    }
+#endif
+}
+
+/* Heartbeat from a real OS thread (see win32_thread.h).  Everything here is a
+ * read of a counter plus a single write(2), so it is safe while the main thread
+ * is inside a long lifted call; newlib in this build is single-threaded, so the
+ * line is formatted locally and never goes through a stdio stream. */
+void win32_device_watchdog_beat(void) {
+#ifdef __3DS__
+    unsigned frames = 0, draws = 0, refused = 0;
+    Win32HostCallStats hc;
+    N3dsIrcStats irc;
+    int irc_ok = 0;
+    static unsigned long long prev_blocks;
+    static uint64_t prev_change_ms;
+    static unsigned dumps;
+    uint64_t now = host_now_ms();
+    unsigned long long blocks = n3ds_ir_blocks_run;
+    if (!prev_change_ms) prev_change_ms = now;
+    if (blocks != prev_blocks) { prev_blocks = blocks; prev_change_ms = now; }
+    memset(&hc, 0, sizeof hc);
+    memset(&irc, 0, sizeof irc);
+    if (d9_com_frame_stats) d9_com_frame_stats(&frames, &draws, &refused);
+    if (win32_host_call_stats) win32_host_call_stats(&hc);
+    if (n3ds_lift_container_stats) irc_ok = n3ds_lift_container_stats(&irc) == 0;
+    char line[384];
+    int n = snprintf(line, sizeof line,
+                     "[beat] wd blocks=%llu stall=%llus io=%.1fMiB host=%llums "
+                     "frames=%u draws=%u refused=%u ip=%08lx last_call=%08x "
+                     "tiers=%llu/%llu/%llu irc=%llu/%llu/%llu inside=%s@%08x\n",
+                     blocks, (unsigned long)((now - prev_change_ms) / 1000),
+                     (double)n3ds_io_bytes_total() / (1024.0 * 1024.0),
+                     (unsigned long long)hc.total_ms, frames, draws, refused,
+                     (unsigned long)n3ds_lift_current_ip(),
+                     (unsigned)n3ds_lift_last_call(),
+                     n3ds_lift_tier_aot, n3ds_lift_tier_slice,
+                     n3ds_lift_tier_container,
+                     irc_ok ? (unsigned long long)irc.cache_hits : 0ull,
+                     irc_ok ? (unsigned long long)irc.cache_misses : 0ull,
+                     irc_ok ? (unsigned long long)irc.evictions : 0ull,
+                     hc.current_addr ? hc.current_name : "-",
+                     (unsigned)hc.current_addr);
+    if (n > 0) {
+        size_t len = (size_t)n < sizeof line ? (size_t)n : sizeof line - 1;
+        ssize_t wrote = write(2, line, len);
+        (void)wrote;
+    }
+    /* A real stall (no IR block for 30 s) is invisible unless the thread table
+     * is dumped, and the main-thread dump path is exactly what is stuck.  The
+     * watchdog owns it now: up to three dumps, 30 s apart. */
+    if (now - prev_change_ms >= 30000u && dumps < 3u) {
+        ++dumps;
+        hang_dump((unsigned)(now - prev_change_ms),
+                  "watchdog: no IR block progress", 0);
+    }
+#endif
+}
 #ifdef _WIN32
 static DWORD WINAPI watchdog_proc(LPVOID unused) {
     (void)unused;
-    uint64_t start = win32_thread_now_ms();
+    uint64_t start = host_now_ms();
     uint64_t last_trace = start;
     N3dsWatchdogSample last_sample = watchdog_sample();
     for (;;) {
         Sleep(50);
-        uint64_t now = win32_thread_now_ms();
+        uint64_t now = host_now_ms();
         int64_t gap = (int64_t)(now - g_activity_ms);
         if (gap < 0) gap = 0;
         /* Scheduling events are not the only progress: a lone runnable thread
@@ -503,6 +740,32 @@ static void switch_to(W32Thread *n) {
     reap_now();
 }
 
+/* Timed waits are real Windows timers: they expire whether or not some other
+ * guest thread is runnable.  Skyrim's resource streamer polls with Sleep(1) from
+ * a worker while the render thread spins in its state loop, so servicing
+ * deadlines only when `pick_ready()` comes up empty starves the poller: the
+ * request it should complete never runs and the waiting thread reports a
+ * 16-second-overdue deadline in the hang dump.  `win32_thread_yield()` therefore
+ * services expired deadlines before it picks the next thread.  The counter keeps
+ * the scan off the hot path when nothing is timing out. */
+static unsigned g_timed_waiters;
+static void wake_expired_timers(void) {
+    if (!g_timed_waiters) return;
+    uint64_t now = win32_thread_now_ms();
+    if (scheduler_up && main_thread.state == ST_BLOCKED && main_thread.timed &&
+        main_thread.deadline <= now) {
+        main_thread.wait_status = WAIT_TIMED_OUT;
+        enqueue(&main_thread);
+    }
+    for (unsigned i = 0; i < MAX_THREADS; ++i) {
+        W32Thread *t = &threads[i];
+        if (t->state == ST_BLOCKED && t->timed && t->deadline <= now) {
+            t->wait_status = WAIT_TIMED_OUT;
+            enqueue(t);
+        }
+    }
+}
+
 /* Wake timers / idle the host when nothing is runnable. Returns 1 when a
  * deadline exists (even if it has not expired yet), 0 when every blocked thread
  * waits forever. */
@@ -520,23 +783,15 @@ static int idle_until_deadline(void) {
     if (!any) return 0;
     uint64_t now = win32_thread_now_ms();
     if (best > now) {
-        uint64_t wait = best - now;
-        if (wait > 50) wait = 50;
-        host_sleep_ms((uint32_t)wait);
-        now = win32_thread_now_ms();
-    }
-    if (scheduler_up && main_thread.state == ST_BLOCKED && main_thread.timed &&
-        main_thread.deadline <= now) {
-        main_thread.wait_status = WAIT_TIMED_OUT;
-        enqueue(&main_thread);
-    }
-    for (unsigned i = 0; i < MAX_THREADS; ++i) {
-        W32Thread *t = &threads[i];
-        if (t->state == ST_BLOCKED && t->timed && t->deadline <= now) {
-            t->wait_status = WAIT_TIMED_OUT;
-            enqueue(t);
+        if (vclock_enabled()) {
+            vclock_ms = best;
+        } else {
+            uint64_t wait = best - now;
+            if (wait > 50) wait = 50;
+            host_sleep_ms((uint32_t)wait);
         }
     }
+    wake_expired_timers();
     return 1;
 }
 
@@ -582,6 +837,7 @@ static int block_current(const uint32_t *handles, unsigned count, int wait_all,
     t->wait_status = -1;
     t->timed = timeout_ms != INFINITE_MS;
     t->deadline = t->timed ? win32_thread_now_ms() + timeout_ms : 0;
+    if (t->timed) ++g_timed_waiters;
     t->state = ST_BLOCKED;
     t->in_ready = 0;
     deadlock_self = NULL;
@@ -605,11 +861,13 @@ static int block_current(const uint32_t *handles, unsigned count, int wait_all,
         }
         t->state = ST_RUNNING;
         t->wait_n = count;
+        if (t->timed) { t->timed = 0; if (g_timed_waiters) --g_timed_waiters; }
         deadlock_self = t;
         return WAIT_DEADLOCK;
     }
     int st = t->wait_status;
     t->wait_status = -1;
+    if (t->timed) { t->timed = 0; if (g_timed_waiters) --g_timed_waiters; }
     t->wait_n = count; /* keep the wait set for the deadlock message */
     if (st == -1) st = WAIT_SIGNALED;
     if (st == WAIT_DEADLOCK) deadlock_self = t;
@@ -675,6 +933,7 @@ void win32_thread_yield(void) {
     ++g_yield_enter;
     W32Thread *self = cur;
     if (!self) return;
+    wake_expired_timers();
     enqueue(self);
     W32Thread *n = pick_ready();
     if (!n || n == self) { self->state = ST_RUNNING; self->in_ready = 0; return; }
@@ -763,11 +1022,48 @@ static void activate(W32Thread *t) {
 /* Executor time-slice tick (ir_core.h).  Only switches when the scheduler is
  * up and a running guest thread exists, so an isolated test or a pre-init
  * caller is unaffected. */
+/* Windows preempts a guest thread on a ~15 ms time slice.  Switching at every
+ * IR block is far finer-grained and breaks guest code that updates shared
+ * state non-atomically between preemption points (TESV's small-block allocator
+ * and script registry are measured examples: random containers go bad around
+ * 35 MiB).  N3DS_SLICE_MS>=1 limits the block-boundary switch to one per slice;
+ * blocking calls and Sleep timers still switch immediately.  0 keeps the old
+ * every-block behaviour for the existing measurements. */
+static unsigned preempt_slice_ms(void) {
+    static int value = -1;
+    if (value < 0) {
+        const char *v = getenv("N3DS_SLICE_MS");
+        unsigned long ms = v && *v ? strtoul(v, NULL, 0) : 0;
+        value = ms > 1000ul ? 1000 : (int)ms;
+    }
+    return (unsigned)value;
+}
 static void guest_preempt_tick(void) {
+    /* Progress beats must not depend on the guest calling a thread/sync shim:
+     * during a long interpreted stretch (or one long host call) the old beat
+     * source went silent while the guest was still working, which read as a
+     * stall.  This hook runs every N3DS_IR_YIELD_INTERVAL blocks. */
+    device_progress_tick();
     if (scheduler_up && cur) {
         /* Only place guest pages are evicted: between IR/AOT blocks, where the
          * lifted code holds no raw guest pointer.  Never from guest_ptr(). */
         guest_swap_safe_point(mem);
+        if (vclock_enabled()) {
+            static uint64_t last_blocks;
+            uint64_t blocks = n3ds_ir_blocks_run;
+            if (blocks - last_blocks >= vclock_blocks) {
+                uint64_t steps = (blocks - last_blocks) / vclock_blocks;
+                vclock_ms += steps;
+                last_blocks += steps * vclock_blocks;
+            }
+        }
+        unsigned slice = preempt_slice_ms();
+        if (slice) {
+            static uint64_t last_slice_ms;
+            uint64_t now = host_now_ms();
+            if (now - last_slice_ms < slice) return;
+            last_slice_ms = now;
+        }
         win32_thread_yield();
     }
 }
@@ -787,6 +1083,26 @@ int win32_thread_init(GuestMemory *m) {
     }
     for (size_t i = 0; i < m->count; ++i)
         if (m->regions[i].base == GP_TLS) { tls_base = GP_TLS; tls_size = m->regions[i].size; }
+    free(tls_template);
+    tls_template = NULL;
+    tls_template_size = 0;
+    if (tls_size) {
+        const void *src = guest_ptr(m, tls_base, tls_size);
+        uint8_t *copy = src ? (uint8_t *)malloc(tls_size) : NULL;
+        if (copy) {
+            memcpy(copy, src, tls_size);
+            tls_template = copy;
+            tls_template_size = tls_size;
+        }
+        const char *trace = getenv("N3DS_TLS_TRACE");
+        if (trace && *trace && strcmp(trace, "0")) {
+            uint32_t self = 0;
+            if (copy && tls_size > 0x4a4) memcpy(&self, copy + 0x4a0, 4);
+            fprintf(stderr, "[thread] TLS template %u bytes at %08x copy=%s +0x4a0=%08x\n",
+                    (unsigned)tls_size, (unsigned)tls_base, copy ? "yes" : "no",
+                    (unsigned)self);
+        }
+    }
     if (win32_hostctx_init()) return -1;
     main_thread.id = MAIN_THREAD_ID;
     main_thread.state = ST_RUNNING;
@@ -813,6 +1129,9 @@ int win32_thread_init(GuestMemory *m) {
      * main's pump forever.  Installed here because only the scheduler knows
      * when yielding is meaningful (and the containers also run without it). */
     n3ds_ir_yield_hook = guest_preempt_tick;
+    /* Guest TSC: with N3DS_VCLOCK, rdtsc must follow the same virtual source
+     * as GetTickCount, otherwise timing-dependent guest paths still diverge. */
+    n3ds_rdtsc_hook = vclock_enabled() ? win32_thread_now_ms : NULL;
     watchdog_start();
     return 0;
 }
@@ -832,6 +1151,9 @@ void win32_thread_shutdown(void) {
     win32_sync_set_note(NULL);
     mem = NULL;
     teb_ready = 0;
+    free(tls_template);
+    tls_template = NULL;
+    tls_template_size = 0;
 }
 uint32_t win32_thread_current_id(void) { return cur ? cur->id : MAIN_THREAD_ID; }
 int win32_thread_is_handle(uint32_t handle) { return thread_for(handle) != NULL; }
@@ -884,7 +1206,13 @@ static int build_thread_memory(W32Thread *t, uint32_t stack_bytes) {
     else memset(teb, 0, TEB_BYTES);
     uint32_t new_tls = t->teb + TEB_BYTES;
     if (tls_size) {
-        void *src = guest_ptr(mem, tls_base, tls_size);
+        /* The pristine template, not the creating thread's live block: a new
+         * thread must start from the module's initial TLS values (Windows
+         * semantics).  Falling back to the live block is only for the case
+         * where the template allocation failed at init. */
+        const uint8_t *src = tls_template && tls_template_size == tls_size
+                                 ? tls_template
+                                 : (const uint8_t *)guest_ptr(mem, tls_base, tls_size);
         void *dst = guest_ptr(mem, new_tls, tls_size);
         if (!src || !dst) { guest_unmap(mem, base); t->region_base = 0; return -1; }
         memcpy(dst, src, tls_size);

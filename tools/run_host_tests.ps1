@@ -1,14 +1,18 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-  Build and run every host-side smoke test with clang + MSVC runtime.
+  Build and run every host-side smoke test with clang + Windows runtime.
 .DESCRIPTION
-  Uses the Visual Studio environment for Windows headers/libraries and clang
-  for GNU11 C. Each test is compiled into its own directory under build_host
+  Uses Visual Studio's Windows headers/libraries when installed, otherwise a
+  MinGW clang toolchain. Each test is compiled into its own directory under build_host
   and executed from a clean run directory so fixtures do not leak into the
   repository. Returns a non-zero exit code if any test fails.
 .PARAMETER Only
   Restrict to one or more test names (comma separated).
+.PARAMETER TesvRoot
+  Game-data root passed to tesv_slice (defaults to an available harness_skyrim).
+.PARAMETER BuildOnly
+  Compile selected tests without executing them.
 .PARAMETER Sanitize
   Add -fsanitize=address,undefined where supported.
 #>
@@ -22,15 +26,33 @@ param(
     [switch]$CleanOutDir,
     [string]$TesvSliceGen = "",
     [string]$TesvIrc = "",
-    [string]$TesvExe = "E:\skyr\TESV.exe",
+    [string]$TesvExe = "",
+    [string]$TesvRoot = "",
     [switch]$AllowDiagnosticFault,
     [switch]$SkipPython,
+    [switch]$BuildOnly,
     [int]$TestTimeoutSec = 300
 )
 
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
+if (-not $TesvExe) {
+    $TesvExe = @("E:\skyr\TESV.exe", "C:\skyr\TESV.exe") |
+        Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if (-not $TesvExe) { $TesvExe = "E:\skyr\TESV.exe" }
+}
+if (-not $TesvRoot) {
+    $TesvRoot = ""
+    foreach ($candidate in @("E:\harness_skyrim", "C:\SkyrimN3DS_build\harness_skyrim")) {
+        if ((Test-Path -LiteralPath $candidate) -and
+            (Test-Path -LiteralPath (Join-Path $candidate "TESV.exe"))) {
+            $TesvRoot = $candidate
+            break
+        }
+    }
+    if (-not $TesvRoot) { $TesvRoot = "." }
+}
 if (-not $TesvIrc) { $TesvIrc = $env:N3DS_IRC_PATH }
 # Worktrees intentionally do not carry git-ignored staged inputs.  An external
 # read-only directory can supply them without creating/modifying staged/* here.
@@ -45,24 +67,54 @@ if (-not (Test-Path -LiteralPath (Join-Path $stagedRoot "fpu.c"))) {
 }
 $stagedFpu = Join-Path $stagedRoot "fpu.c"
 
-$vsRoot = "C:\Program Files\Microsoft Visual Studio\18\Community"
-$vsVars = Join-Path $vsRoot "VC\Auxiliary\Build\vcvars64.bat"
-$clang = "C:\Program Files\LLVM\bin\clang.exe"
-if (-not (Test-Path $clang)) { throw "clang not found at $clang" }
-if (-not (Test-Path $vsVars)) { throw "vcvars64.bat not found at $vsVars" }
+$clangCandidates = @(
+    "C:\Program Files\LLVM\bin\clang.exe",
+    "C:\llvm-mingw\bin\clang.exe",
+    "C:\msys64\ucrt64\bin\clang.exe",
+    "C:\msys64\clang64\bin\clang.exe"
+)
+$clangCommand = Get-Command clang -ErrorAction SilentlyContinue
+if ($clangCommand) { $clangCandidates += $clangCommand.Source }
+$clang = $clangCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $clang) { throw "clang not found (tried: $($clangCandidates -join ', '))" }
+if (-not $env:CC) { $env:CC = $clang }
+if (-not $env:TEX3DS) {
+    $tex3ds = @("C:\devkitPro\tools\bin\tex3ds.exe",
+                "C:\msys64\opt\devkitpro\tools\bin\tex3ds.exe") |
+        Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if ($tex3ds) { $env:TEX3DS = $tex3ds }
+}
 
-# Import the MSVC environment once instead of calling vcvars64.bat per test.
-# Two concurrent vcvars invocations can deadlock, and each costs several seconds.
-$vsDump = & C:\Windows\System32\cmd.exe /c "call `"$vsVars`" >nul && set" 2>$null
-$vsEnv = @{}
-foreach ($line in $vsDump) {
-    $i = $line.IndexOf('=')
-    if ($i -gt 0) { $vsEnv[$line.Substring(0, $i)] = $line.Substring($i + 1) }
+$vsVarsCandidates = @(
+    "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat",
+    "C:\Program Files\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat",
+    "C:\Program Files\Microsoft Visual Studio\17\Community\VC\Auxiliary\Build\vcvars64.bat",
+    "C:\Program Files\Microsoft Visual Studio\17\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+)
+$vsVars = $vsVarsCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+$script:usingMsvc = [bool]$vsVars
+if ($script:usingMsvc) {
+    # Import the MSVC environment once instead of calling vcvars64.bat per test.
+    # Two concurrent vcvars invocations can deadlock, and each costs several seconds.
+    $vsDump = & C:\Windows\System32\cmd.exe /c "call `"$vsVars`" >nul && set" 2>$null
+    $vsEnv = @{}
+    foreach ($line in $vsDump) {
+        $i = $line.IndexOf('=')
+        if ($i -gt 0) { $vsEnv[$line.Substring(0, $i)] = $line.Substring($i + 1) }
+    }
+    if (-not $vsEnv.ContainsKey('INCLUDE') -or -not $vsEnv.ContainsKey('LIB')) {
+        throw "vcvars64.bat did not produce INCLUDE/LIB"
+    }
+    foreach ($k in $vsEnv.Keys) { Set-Item -Path "env:$k" -Value $vsEnv[$k] }
+    $script:stackLinkFlag = "-Wl,/STACK:67108864"
+} else {
+    # MSYS2's MinGW clang carries its own Windows headers/import libraries. This
+    # keeps the host suite usable without an administrator-only Visual Studio install.
+    $clangDir = Split-Path -Parent $clang
+    $env:Path = "$clangDir;$env:Path"
+    $script:stackLinkFlag = "-Wl,--stack,67108864"
+    Write-Host "[host] MSVC environment unavailable; using MinGW clang at $clang"
 }
-if (-not $vsEnv.ContainsKey('INCLUDE') -or -not $vsEnv.ContainsKey('LIB')) {
-    throw "vcvars64.bat did not produce INCLUDE/LIB"
-}
-foreach ($k in $vsEnv.Keys) { Set-Item -Path "env:$k" -Value $vsEnv[$k] }
 
 if (-not $Python) {
     $candidate = Join-Path $root ".venv\Scripts\python.exe"
@@ -88,12 +140,24 @@ $headerDirs = @((Join-Path $root "source"), (Join-Path $root "tests"))
 if (Test-Path -LiteralPath $stagedRoot) { $headerDirs += $stagedRoot }
 $headerParts = @()
 foreach ($hdrDir in $headerDirs) {
-    foreach ($hdr in Get-ChildItem -LiteralPath $hdrDir -Filter *.h -File -Recurse |
+    # `.inc` files are generated tables included by C sources (for example
+    # source/d3d9_pica_vs_*_table.inc).  A header-only hash leaves the
+    # including object stale after a table regeneration.
+    foreach ($hdr in Get-ChildItem -LiteralPath $hdrDir -File -Recurse |
+                       Where-Object { $_.Extension -in '.h', '.inc' } |
                        Sort-Object FullName) {
         $rel = if ($hdr.FullName.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) {
             $hdr.FullName.Substring($root.Length).TrimStart('\', '/').Replace('\', '/')
         } else { $hdr.FullName.Replace('\', '/') }
         $headerParts += "$rel=$((Get-FileHash -LiteralPath $hdr.FullName -Algorithm SHA256).Hash)"
+    }
+}
+# These translation units include another .c file. They are dependencies, not
+# headers, so a header-only hash leaves the including object stale after edits.
+foreach ($cdep in @("source\ir_exec.c", "source\d3d9_citro3d.c")) {
+    $depPath = Join-Path $root $cdep
+    if (Test-Path -LiteralPath $depPath) {
+        $headerParts += "$($cdep.Replace('\', '/'))=$((Get-FileHash -LiteralPath $depPath -Algorithm SHA256).Hash)"
     }
 }
 $headerSha = [System.Security.Cryptography.SHA256]::Create()
@@ -275,14 +339,22 @@ function Invoke-ClangParallel([string]$Clang, [string[]]$Flags, [string[]]$Sourc
 
 $common = @("-std=gnu11", "-O1", "-g", "-Isource", "-Ithird_party/lz4", "-Wno-deprecated-declarations", "-Wno-format", "-Wno-unused-function", "-Wno-unused-variable")
 if ($Sanitize) {
-    $rt = Get-ChildItem "C:\Program Files\LLVM\lib\clang\*\lib\windows" -Directory -ErrorAction SilentlyContinue |
-        Sort-Object { try { [version]$_.Parent.Parent.Name } catch { [version]"0.0" } } -Descending |
-        Select-Object -First 1
+    $resourceDir = & $clang -print-resource-dir 2>$null | Select-Object -First 1
+    $rt = $null
+    if ($resourceDir) {
+        $candidate = Join-Path $resourceDir "lib\windows"
+        if (Test-Path -LiteralPath $candidate) { $rt = Get-Item -LiteralPath $candidate }
+    }
+    if (-not $rt) {
+        $rt = Get-ChildItem "C:\Program Files\LLVM\lib\clang\*\lib\windows" -Directory -ErrorAction SilentlyContinue |
+            Sort-Object { try { [version]$_.Parent.Parent.Name } catch { [version]"0.0" } } -Descending |
+            Select-Object -First 1
+    }
     if ($rt) { $env:PATH = $rt.FullName + ";" + $env:PATH }
     $common += @("-fsanitize=address", "-fno-omit-frame-pointer")
 }
 
-$liftCommon = @("-std=gnu11", "-O1", "-g", "-I`"$stagedRoot`"", "-Isource", "-Ithird_party/lz4", "-fwrapv", "-fno-strict-aliasing", "-Wno-deprecated-declarations", "-Wno-format", "-Wl,/STACK:67108864")
+$liftCommon = @("-std=gnu11", "-O1", "-g", "-I`"$stagedRoot`"", "-Isource", "-Ithird_party/lz4", "-fwrapv", "-fno-strict-aliasing", "-Wno-deprecated-declarations", "-Wno-format", $script:stackLinkFlag)
 if ($env:N3DS_WATCH_STORE_CHECKS -eq '1') { $liftCommon += '-DN3DS_WATCH_STORE_CHECKS' }
 if ($Sanitize) { $liftCommon = $common + @("-I`"$stagedRoot`"", "-fwrapv", "-fno-strict-aliasing") }
 
@@ -321,6 +393,7 @@ Add-Test "tesv_cecdc0_probe" $common @("source/guest.c", "source/guest_swap.c", 
 Add-Test "tesv_cecdc0_source" $common @("source/guest.c", "source/guest_swap.c", "third_party/lz4/lz4.c", "source/tesv_cecdc0_source.c", "tests/tesv_cecdc0_source_smoke.c") @()
 Add-Test "bink_host" $common @("source/bink_decode.c", "source/guest.c", "source/guest_swap.c", "third_party/lz4/lz4.c", "tests/bink_host_smoke.c") @()
 Add-Test "tesv_fault_regs" $liftCommon ($legacySources + @("tests/tesv_fault_regs_smoke.c")) @()
+Add-Test "tesv_cleanup_probe" $liftCommon ($legacySources + @("source/tesv_cleanup_probe.c", "tests/tesv_cleanup_probe_smoke.c")) @()
 # Deterministic menu-crash repro: real 0x60aa70/0x604750 bytes through the IR
 # container tier, three constructed states (valid, bad `this`, NULL `this`).
 Add-Test "menu_crash_repro" $liftCommon ($legacySources + @("tests/menu_crash_repro.c")) @()
@@ -349,6 +422,8 @@ Add-Test "tev_translate" $common ($tevSources + @("tests/tev_translate_smoke.c")
 Add-Test "tev_accuracy" $common ($tevSources + @("tests/tev_accuracy_smoke.c")) @()
 Add-Test "menu_light" $common ($tevSources + @("tests/menu_light_smoke.c")) @()
 Add-Test "pica_tev" $common @("source/d3d9_tev.c", "source/d3d9_menu_light.c", "source/d3d9_pica_tev.c", "tests/pica_tev_smoke.c") @()
+Add-Test "pica_tev_color1" $common @("source/d3d9_tev.c", "source/d3d9_menu_light.c", "source/d3d9_pica_tev.c", "tests/pica_tev_color1_smoke.c") @()
+Add-Test "pica_tev_rcp" $common @("source/d3d9_tev.c", "source/d3d9_menu_light.c", "source/d3d9_pica_tev.c", "tests/pica_tev_rcp_smoke.c") @()
 Add-Test "shader_plan_table" $common @("source/d3d9_shader_plan.c", "source/d3d9_tev.c", "source/d3d9_adapter.c", "tests/shader_plan_table_smoke.c") @()
 # Measured menu.generic.vs permutations: normal0/color1 inputs, abs opcode,
 # optional color outputs, texgen dp4 c4/c5 and the zyxw colour read.
@@ -356,9 +431,16 @@ Add-Test "menu_vs_family" $common @("source/d3d9_shader.c", "source/d3d9_tev.c",
 # Multi-pass plan: one draw call replayed through 2..4 TEV programs with
 # per-pass blend/depth state, no state leak, named refusal before submit.
 Add-Test "shader_plan_multipass" $common ($d3dFull + @("source/d3d9_shader_plan.c", "tests/shader_plan_multipass_smoke.c")) @()
+Add-Test "terrain_pass_dispatch" $common ($d3dFull + @("source/d3d9_shader_plan.c", "tests/terrain_pass_dispatch_smoke.c")) @()
 # Verified emitted PICA VS: embedded .shbin SHA-256, declaration mapping and
 # the 4-bone palette/WVP uniform bank, without opening a device.
 Add-Test "pica_vs_runtime" $common @("source/d3d9_pica_vs.c", "tests/pica_vs_runtime_smoke.c") @()
+Add-Test "pica_vs_texcoord_index" $common @("source/d3d9_pica_vs.c", "tests/pica_vs_texcoord_index_smoke.c") @()
+# Non-certified PICA VS plan catalogue: exact-hash rows for emitted-verified
+# programs the owning pack left draw-disabled.  A row is never executable and
+# the split measured from the host slice (6 ui / 36 lighting / 68 skinning) is
+# pinned.
+Add-Test "pica_vs_plan_catalog" $common @("source/d3d9_pica_vs.c", "tests/pica_vs_plan_catalog_smoke.c") @()
 Add-Test "shader_draw_trace" $common @("source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_pica_vs.c", "tests/shader_draw_trace_smoke.c") @()
 # Verified PICA VS skinned draw: 256-row dirty-mask bank, declaration
 # BLENDWEIGHT/BLENDINDICES decode, packed loader stream and the backend
@@ -372,6 +454,10 @@ Add-Test "pica_vs_flat_draw" $common ($d3dFull + $picaSources + @("source/d3d9_m
 # routes lookup at a caller-owned table; production builds never see it.
 Add-Test "shader_plan_com" ($liftCommon + @("-DD9_SHADER_PLAN_TEST_HOOKS")) ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_demo_scene.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3d9_com_demo.c") + $picaSources + @("tests/shader_plan_com_smoke.c")) @()
 Add-Test "tev_com" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c") + $picaSources + @("tests/tev_com_smoke.c")) @()
+# CreateVertexShader wiring for the non-certified PICA VS plan catalogue: a
+# catalogued hash is created as a named plan object (not a menu.generic.vs
+# structural refusal) and the draw gate refuses by name with the pack reason.
+Add-Test "pica_vs_plan_com" ($liftCommon + @("-DD9_PICA_VS_TEST_HOOKS")) ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c") + $picaSources + @("tests/pica_vs_plan_com_smoke.c")) @()
 Add-Test "uicopy_host" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_capture.c") + $picaSources + $pipelineSources + @("tests/isolated/uicopy/host_smoke.c")) @()
 Add-Test "com" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_demo_scene.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3d9_com_demo.c") + $picaSources + @("tests/com_smoke.c")) @()
 Add-Test "com_object_table" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_demo_scene.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3d9_com_demo.c") + $picaSources + @("tests/com_object_table_smoke.c")) @()
@@ -415,6 +501,11 @@ Add-Test "device_create" $liftCommon ($legacySources + @("source/d3d9_core.c", "
 # IDirect3DDevice9::Reset state/resource contract.
 Add-Test "device_reset" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c") + $picaSources + @("tests/device_reset_smoke.c")) @()
 Add-Test "d3dx_texture_shims" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3dx_texture_shims.c") + $picaSources + @("tests/d3dx_texture_shims_smoke.c")) @()
+# Sampleability of MANAGED/DYNAMIC textures vs the SYSTEMMEM refusal.
+Add-Test "d3d9_texture_bind" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3dx_texture_shims.c") + $picaSources + @("tests/d3d9_texture_bind_smoke.c")) @()
+# Clear rectangle lists: clipped union pixels, queued/in-scene paths and named refusals.
+Add-Test "d3d9_clear_rect" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3dx_texture_shims.c") + $picaSources + @("tests/d3d9_clear_rect_smoke.c")) @()
+Add-Test "d3d9_viewport_scale" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3dx_texture_shims.c") + $picaSources + @("tests/d3d9_viewport_scale_smoke.c")) @()
 # D3DX cube-map loader + IDirect3DCubeTexture9 COM path; null backend face pixels.
 Add-Test "d3dx_cube_texture_shims" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3dx_texture_shims.c") + $picaSources + @("tests/d3dx_cube_texture_smoke.c")) @()
 # D3DX volume loader + IDirect3DVolumeTexture9 LockBox/UnlockBox; null slices.
@@ -460,6 +551,9 @@ Add-Test "depth_rt" $liftCommon ($legacySources + @("source/d3d9_core.c", "sourc
 Add-Test "gfx_d3d9_menu_compat" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_null.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c") + $picaSources + @("tests/gfx_d3d9_menu_compat_smoke.c")) @()
 Add-Test "pica_depth_attachment" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "tests/pica_depth_attachment_smoke.c")) @()
 Add-Test "pica_lazy_depth" $common @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "tests/pica_lazy_depth_smoke.c") @()
+Add-Test "d3d9_skin_submit" $common @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_pica_vs.c", "tests/d3d9_skin_submit_smoke.c") @()
+Add-Test "d3d9_skin_tangent" $common @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_pica_vs.c", "tests/d3d9_skin_tangent_smoke.c") @()
+Add-Test "d3d9_wide_fetch" $common @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_pica_vs.c", "tests/d3d9_wide_fetch_smoke.c") @()
 Add-Test "depth_target_matching" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_null.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c") + $picaSources + @("tests/depth_target_matching_smoke.c")) @()
 Add-Test "core_table_capacity" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_null.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c") + $picaSources + @("tests/core_table_capacity_smoke.c")) @()
 Add-Test "tnl_proto_off" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_null.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c") + $picaSources + @("tests/tnl_proto_smoke.c")) @("off")
@@ -585,6 +679,9 @@ if ((Test-Path $TesvExe) -and (Test-Path $havokIrc)) {
 # Straight-line runs longer than the uint8 IR block count must split, not fault.
 Add-Test "ir_long_block" $liftCommon ($legacySources + @("tests/ir_long_block_smoke.c")) @()
 Add-Test "ir_cache_flush" $liftCommon ($legacySources + @("tests/ir_cache_flush_smoke.c")) @()
+# Tail-call targets missing from the discovery entry list: n3ds_ir_end() uses
+# the next known entry across a bounded in-image gap, and nothing else.
+Add-Test "ir_gap" $liftCommon ($legacySources + @("tests/ir_gap_smoke.c")) @()
 # rep movs host-pointer lifetime: force page eviction between the src and dst
 # pointer fetch and require correct bytes (See the comment in
 # source/n3ds_lift_runtime.c and docs/IR.md).
@@ -692,11 +789,11 @@ if (Test-Path $TesvExe) {
         if (Select-String -Path (Join-Path $TesvSliceGen "tesv_*.c") -SimpleMatch -Pattern "tesv_cecdc0_probe_shadow" -List -ErrorAction SilentlyContinue) {
             $sliceCecdc0Probe = @("source/tesv_cecdc0_probe_slice.c")
         }
-        Add-Test "tesv_slice" $sliceFlags ($legacySources + @("source/guest_process.c", "source/n3ds_boot.c", "source/n3ds_pilot.c", "source/tesv_slice_main.c", "source/tesv_sm3_probe.c", "source/tesv_cube_probe.c", "source/tesv_cecdc0_source.c", "source/tesv_cecdc0_probe.c") + $sliceCubeProbe + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3d9_null.c", "source/d3dx_texture_shims.c", "source/d3dx_surface_shims.c") + $picaSources + $sliceSrc + $sliceD3dx) @($TesvExe, ".", "200000", "167772160")
+        Add-Test "tesv_slice" $sliceFlags ($legacySources + @("source/guest_process.c", "source/n3ds_boot.c", "source/n3ds_pilot.c", "source/tesv_slice_main.c", "source/tesv_sm3_probe.c", "source/tesv_cube_probe.c", "source/tesv_cecdc0_source.c", "source/tesv_cecdc0_probe.c", "source/tesv_cleanup_probe.c") + $sliceCubeProbe + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3d9_null.c", "source/d3dx_texture_shims.c", "source/d3dx_surface_shims.c") + $picaSources + $sliceSrc + $sliceD3dx) @($TesvExe, $TesvRoot, "200000", "167772160")
         # Measurement-only variant: the generated cube call sites are renamed to
         # tesv_cube_probe_fb5c20() for the census build, so this spec links the
         # AOT/IR shadow that the standard slice intentionally keeps out.
-        if ($sliceCubeProbe.Count -gt 0 -or $sliceCecdc0Probe.Count -gt 0) { Add-Test "tesv_slice_cube_probe" $sliceFlags ($legacySources + @("source/guest_process.c", "source/n3ds_boot.c", "source/n3ds_pilot.c", "source/tesv_slice_main.c", "source/tesv_sm3_probe.c", "source/tesv_cube_probe.c", "source/tesv_cecdc0_source.c", "source/tesv_cecdc0_probe.c") + $sliceCubeProbe + $sliceCecdc0Probe + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3d9_null.c", "source/d3dx_texture_shims.c", "source/d3dx_surface_shims.c") + $picaSources + $sliceSrc + $sliceD3dx) @($TesvExe, ".", "200000", "167772160") }
+        if ($sliceCubeProbe.Count -gt 0 -or $sliceCecdc0Probe.Count -gt 0) { Add-Test "tesv_slice_cube_probe" $sliceFlags ($legacySources + @("source/guest_process.c", "source/n3ds_boot.c", "source/n3ds_pilot.c", "source/tesv_slice_main.c", "source/tesv_sm3_probe.c", "source/tesv_cube_probe.c", "source/tesv_cecdc0_source.c", "source/tesv_cecdc0_probe.c", "source/tesv_cleanup_probe.c") + $sliceCubeProbe + $sliceCecdc0Probe + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3d9_null.c", "source/d3dx_texture_shims.c", "source/d3dx_surface_shims.c") + $picaSources + $sliceSrc + $sliceD3dx) @($TesvExe, $TesvRoot, "200000", "167772160") }
     }
 }
 
@@ -725,7 +822,9 @@ foreach ($name in $tests.Keys) {
         # default INI and the two profile INIs (port display 400x240). Without
         # them the engine falls back to PC defaults and the renderer gate fails
         # on a resolution the port never intended to provide.
-        $seed = Join-Path $env:APPDATA "Azahar\sdmc\Skyrim"
+        $seed = if (Test-Path -LiteralPath (Join-Path $TesvRoot "Skyrim_default.ini")) {
+            $TesvRoot
+        } else { Join-Path $env:APPDATA "Azahar\sdmc\Skyrim" }
         foreach ($rel in @("Skyrim_default.ini", "Documents\My Games\Skyrim\SkyrimPrefs.ini", "LocalAppData\Skyrim\Skyrim.ini")) {
             $src = Join-Path $seed $rel
             if (Test-Path $src) {
@@ -748,10 +847,18 @@ foreach ($name in $tests.Keys) {
         $failed += $name
         continue
     }
+    if ($BuildOnly) {
+        Write-Log "BUILD PASS: $name"
+        $passed += "build:$name"
+        continue
+    }
     $savedIrc = $env:N3DS_IRC_PATH
     if (($name -eq "tesv_slice" -or $name -eq "tesv_slice_cube_probe") -and $TesvIrc) { $env:N3DS_IRC_PATH = $TesvIrc }
     else { Remove-Item Env:N3DS_IRC_PATH -ErrorAction SilentlyContinue }
     try {
+        if ($name -eq "tesv_slice" -or $name -eq "tesv_slice_cube_probe") {
+            Write-Log "tesv_slice game root: $TesvRoot"
+        }
         $run = Invoke-TestProcess $exe @($spec.Args) $runDir $TestTimeoutSec
     } finally {
         if ($savedIrc) { $env:N3DS_IRC_PATH = $savedIrc }
@@ -793,7 +900,8 @@ foreach ($name in $tests.Keys) {
 }
 
 Write-Log "PYTHON tests"
-$pyTests = @("tools/check_shim_bases.py", "tests/hotpatch_resolver_test.py", "tests/import_bindings_test.py", "tests/slice_pe_test.py", "tests/skyrim_assets_test.py", "tests/texture_pipeline_test.py", "tests/ir_partition_test.py", "tests/ir_select_rank_test.py", "tests/ir_container_test.py", "tests/menu_harness_test.py", "tests/menu_shader_usage_test.py", "tests/menu_swf_probe_test.py", "tests/menu_swf_assets_test.py", "tests/shader_plan_merge_test.py", "tests/shader_plan_extensions_test.py", "tests/pica_runtime_audit_test.py", "tests/blit_vs_runtime_test.py", "tests/vs_wide_runtime_test.py", "tests/wide_vs_certification_test.py", "tests/shader_draw_resolution_test.py", "tests/multipass_split_test.py", "tests/world_shader_audit_test.py", "tests/deploy_device_test.py", "tests/stream_index_build_test.py", "tests/save_ess_test.py", "tests/capture_raster_test.py", "tests/capture_info_test.py", "tests/pex_dump_test.py", "source/shader_packs/skinning/test_pack.py", "source/shader_packs/terrain/test_terrain_classes.py", "source/shader_packs/lighting/test_lighting_plans.py", "tests/sm3_phase1_test.py", "tests/sm3_asm_gaps_test.py")
+$pyTests = @("tools/check_shim_bases.py", "tests/hotpatch_resolver_test.py", "tests/import_bindings_test.py", "tests/slice_pe_test.py", "tests/grow_hybrid_slice_test.py", "tests/instrument_generated_test.py", "tests/skyrim_assets_test.py", "tests/texture_pipeline_test.py", "tests/ir_partition_test.py", "tests/ir_select_rank_test.py", "tests/ir_container_test.py", "tests/menu_harness_test.py", "tests/menu_shader_usage_test.py", "tests/menu_swf_probe_test.py", "tests/menu_swf_assets_test.py", "tests/shader_plan_merge_test.py", "tests/shader_plan_extensions_test.py", "tests/pica_runtime_audit_test.py", "tests/blit_vs_runtime_test.py", "tests/vs_wide_runtime_test.py", "tests/wide_vs_certification_test.py", "tests/shader_draw_resolution_test.py", "tests/vs_plan_catalog_test.py", "tests/multipass_split_test.py", "tests/terrain_multipass_test.py", "tests/world_shader_audit_test.py", "tests/deploy_device_test.py", "tests/stream_index_build_test.py", "tests/save_ess_test.py", "tests/capture_raster_test.py", "tests/capture_info_test.py", "tests/pex_dump_test.py", "source/shader_packs/skinning/test_pack.py", "source/shader_packs/terrain/test_terrain_classes.py", "source/shader_packs/lighting/test_lighting_plans.py", "tests/sm3_phase1_test.py", "tests/sm3_asm_gaps_test.py")
+$pyTests += "tests/shader_demand_test.py"
 if ($SkipPython) {
     $pyTests = @()
 } else {

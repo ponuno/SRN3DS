@@ -79,6 +79,12 @@ int main(void){
     assert(rhwc.position_t&&rhwc.color!=UINT32_MAX&&rhwc.uv!=UINT32_MAX&&rhwc.required[0]==28);
     assert(d9_decl_from_fvf(0x112,0,&unsupported,&why)==D9_UNSUPPORTED&&why&&strstr(why,"unsupported"));
     assert(d9_decl_from_fvf(0x1ff,0,&unsupported,&why)==D9_UNSUPPORTED);
+    /* D3DFVF_POSITION_MASK (0x00e): the blended forms must not be mistaken for
+     * XYZRHW. 0x006 (XYZB1) and 0x00e (XYZB5) both carry the 0x004 bit. */
+    assert(d9_decl_from_fvf(0x006,0,&unsupported,&why)==D9_UNSUPPORTED&&why&&strstr(why,"blended-position"));
+    assert(d9_decl_from_fvf(0x00e,0,&unsupported,&why)==D9_UNSUPPORTED&&why&&strstr(why,"blended-position"));
+    assert(d9_decl_from_fvf(0x00a,1,&unsupported,&why)==D9_UNSUPPORTED&&why&&strstr(why,"blended-position"));
+    assert(d9_decl_from_fvf(0x126,0,&unsupported,&why)==D9_UNSUPPORTED&&why&&strstr(why,"blended-position"));
     /* The prototype widens exactly one bit: NORMAL (production stays closed). */
     D9Decl lit;
     assert(!d9_decl_from_fvf(0x112,1,&lit,&why));

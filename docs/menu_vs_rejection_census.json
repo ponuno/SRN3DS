@@ -1,0 +1,2482 @@
+{
+ "schema": "menu-vs-rejection-census/1",
+ "log": "last_run.log",
+ "env": [
+  "TESV_D3D9_SHADER_USAGE=1",
+  "TESV_CLEANUP_PTR_GUARD=1",
+  "TESV_D3D9_SHADER_SKIP_PROBE=unset",
+  "N3DS_IRC_PATH=ir_container/tesv.irc"
+ ],
+ "create_calls": {
+  "vs_ok": 571,
+  "vs_rejected": 308,
+  "ps_ok": 40,
+  "ps_rejected": 0
+ },
+ "unique": {
+  "created": 240,
+  "rejected": 112
+ },
+ "summary": {
+  "by_pack": {
+   "lighting": 36,
+   "skinning": 68,
+   "ui": 6,
+   "unclaimed": 2
+  },
+  "by_kind": {
+   "3d": 36,
+   "skinned": 68,
+   "ui": 6,
+   "unclaimed": 2
+  }
+ },
+ "rejected": [
+  {
+   "stage": "vs",
+   "sha256": "0deb1e86ac6e5473b1a00388323c81a334dbb0b2c780ad8a415df9c4b58ab0bd",
+   "bytes": 832,
+   "objects": 4,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: missing texcoord0 output declaration",
+   "pack": "lighting",
+   "plan_id": "lit.vs.0deb1e86",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord2->texcoord0, texcoord3->texcoord1",
+   "shbin_sha256": "644396b82fa42b4d04206540493d5e345a944835fafa187bcdc28ea2e1965493",
+   "shbin_bytes": 608
+  },
+  {
+   "stage": "vs",
+   "sha256": "1f4177bdb1d58b463a7c9cd034b87749dfd0513a143687a097368e3f5d01f290",
+   "bytes": 944,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.1f4177bd",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord3->texcoord0",
+   "shbin_sha256": "b6abf92e0f00c6fca3adbdb5c2c03eb57bd453a95e0ae39862ac19a0682f72dd",
+   "shbin_bytes": 680
+  },
+  {
+   "stage": "vs",
+   "sha256": "1fa8528bfcd2e5b55b62fb08afd3771626318a77379a63310a04d4232fe2e84d",
+   "bytes": 992,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.1fa8528b",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord5->texcoord1; packed color1->texcoord2",
+   "shbin_sha256": "b83f5b33db67dddbb26024227aba67580ebbe4621d2e189bb187c7b83c3c891e",
+   "shbin_bytes": 704
+  },
+  {
+   "stage": "vs",
+   "sha256": "1fcd347e3d4d53f35e44cdafa08007786f5b337d21cee1a3a6c4e654b68acea0",
+   "bytes": 1012,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.1fcd347e",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "211b333b74b1b997818dce8648a73e5af1e95fd5547393b61d78b421e2098a4b",
+   "shbin_bytes": 696
+  },
+  {
+   "stage": "vs",
+   "sha256": "251fc0f7fac5a754808168bd492b2d215b5608a3fba57d61c746617905301a4c",
+   "bytes": 964,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.251fc0f7",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "f29e3ccfa04805d0f2971be2fda56e9659babddef4bb6078892961ee105f0900",
+   "shbin_bytes": 644
+  },
+  {
+   "stage": "vs",
+   "sha256": "28f3e2640ef62b850a021d1c84c53e84ac361e274b08e1b7b1a8c49df2b489cf",
+   "bytes": 1056,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.28f3e264",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord5->texcoord1, color1->color",
+   "shbin_sha256": "b7fa443658c8463d8c9ebc69d3c0038ec4e2684240aaad7b66a6bac557329882",
+   "shbin_bytes": 712
+  },
+  {
+   "stage": "vs",
+   "sha256": "2fe6b2dbdf0b5448d00c590ec26a5419fc96e71ef42826df74222181b3c44035",
+   "bytes": 320,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: missing texcoord0 output declaration",
+   "pack": "lighting",
+   "plan_id": "lit.vs.2fe6b2db",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord1->texcoord0",
+   "shbin_sha256": "c44f860333197223974428cad2715d58501e01ba35705865e4c617c961d6d6ed",
+   "shbin_bytes": 292
+  },
+  {
+   "stage": "vs",
+   "sha256": "311aa35abfc9d91ad673e6a8832d565cc56293ca97d5e86a1ff8b4b8d275d2bb",
+   "bytes": 920,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.311aa35a",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord1->texcoord0",
+   "shbin_sha256": "3db2e413a59be6031a47f62f06a937e2195612b08976338b2febf5646b7e0279",
+   "shbin_bytes": 668
+  },
+  {
+   "stage": "vs",
+   "sha256": "40e9c068bf61cac07b2cf1a7d86358e9625d370064c99366213d077cbe40353c",
+   "bytes": 660,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: missing texcoord0 output declaration",
+   "pack": "lighting",
+   "plan_id": "lit.vs.40e9c068",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord1->texcoord0",
+   "shbin_sha256": "1c60dad83c57802038dfe3b8f23baefd99a40f93639bb448ca6eb2aaa8e6dab9",
+   "shbin_bytes": 512
+  },
+  {
+   "stage": "vs",
+   "sha256": "475db3a3596b83daa48e6771dd4c7cec243d463ebaf319dbb33e884940c63732",
+   "bytes": 1248,
+   "objects": 3,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.475db3a3",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord3->texcoord1, texcoord5->texcoord2; dropped color1",
+   "shbin_sha256": "a3244c28bb2edc9ee374602645823714819a8df974afc8c32244a39ada00f69b",
+   "shbin_bytes": 792
+  },
+  {
+   "stage": "vs",
+   "sha256": "5102e34f155b4540a001f1217e0fac29216fdffcc8c3585cf757ae324677cd34",
+   "bytes": 1832,
+   "objects": 4,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.5102e34f",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA ISA: sincos lowered to a range-reduced degree 17/16 Taylor polynomial (max |sin/cos| error < 1e-8)",
+   "shbin_sha256": "b0c267e27118966460a7f3fc44826763e442823a160746746b0f457b6cb155ba",
+   "shbin_bytes": 1664
+  },
+  {
+   "stage": "vs",
+   "sha256": "55c8e92e95db709d6ff932b4da175f42880cde72ab7440a8849895abc2ea0ad3",
+   "bytes": 668,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.55c8e92e",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "ceeb45906aad334cde411a04b6132c34bd3391ded060318987234cb2e0701f39",
+   "shbin_bytes": 436
+  },
+  {
+   "stage": "vs",
+   "sha256": "5c915b8ee721dcf43ead2e780e5a39322cd6fb5317931af710fed233d5ffe4f1",
+   "bytes": 1232,
+   "objects": 3,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.5c915b8e",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord3->texcoord1, texcoord5->texcoord2; dropped color1",
+   "shbin_sha256": "36526c32641a71c312e218a289299ac1e1063dfcc6517faf4c8000cde3cf0519",
+   "shbin_bytes": 792
+  },
+  {
+   "stage": "vs",
+   "sha256": "6c6bf35b0fd7fa461ec343c7332b6a6b31b1ce5078398b75cef75873fe16024f",
+   "bytes": 644,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.6c6bf35b",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "79b78f4128a820ff0c3db07f9ea518a81bda7265fa1dc3ba88b5dd9eb64a7e82",
+   "shbin_bytes": 416
+  },
+  {
+   "stage": "vs",
+   "sha256": "6d85091cc50131d59c24892e270873b05ba73c8dcc84a6cd45e0edd18c9a3f07",
+   "bytes": 1328,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode 'lrp' (0x12) has no accepted PICA VS equivalent",
+   "pack": "lighting",
+   "plan_id": "lit.vs.6d85091c",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped color1->color; dropped texcoord3, texcoord4",
+   "shbin_sha256": "b74b74f47a45c944e93e9d271850a3bc87c44f7cda7b64adc606f02059a872d3",
+   "shbin_bytes": 764
+  },
+  {
+   "stage": "vs",
+   "sha256": "6ef25405be6b373fd47d985e78d5f41ae34bb0a7b707854e69df71df57b63269",
+   "bytes": 1076,
+   "objects": 5,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.6ef25405",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord5->texcoord1; packed color1->texcoord2",
+   "shbin_sha256": "c1f4a1d278ba640676599853186087537ec84da8f4806cae2c8ead15829ed9bb",
+   "shbin_bytes": 724
+  },
+  {
+   "stage": "vs",
+   "sha256": "7af496d4b5ff38aa7ac1cb7e610e8b1cff166b6a505d4f7e37344b2fa6dd0ee0",
+   "bytes": 1060,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.7af496d4",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord5->texcoord1; packed color1->texcoord2",
+   "shbin_sha256": "db101160b871dfcbe54fa6a13fbb581ac6dce87a867fb7f5af379ea2682c3613",
+   "shbin_bytes": 728
+  },
+  {
+   "stage": "vs",
+   "sha256": "7bf75173b396edd8e825e81584d5f58ad44c6cee54ea013d777e4087881c658c",
+   "bytes": 1208,
+   "objects": 4,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.7bf75173",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord5->texcoord1; packed color1->texcoord2",
+   "shbin_sha256": "262874428272ab6101e66171e41203d2f7ababd647b0c92ae316eb7cf587feb8",
+   "shbin_bytes": 788
+  },
+  {
+   "stage": "vs",
+   "sha256": "81758327a3ee360e2127cbccfad6d11de650669924262cde72fd329e697c45fc",
+   "bytes": 1336,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode 'lrp' (0x12) has no accepted PICA VS equivalent",
+   "pack": "lighting",
+   "plan_id": "lit.vs.81758327",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped color1->color; dropped texcoord3, texcoord4",
+   "shbin_sha256": "15e6de03b433904e258701c494bdf819f707bf57070afedffa9e4fe5f0102876",
+   "shbin_bytes": 776
+  },
+  {
+   "stage": "vs",
+   "sha256": "8476554d2add1a4d3f19ba8b96d5a5e09fbff04b5aedd0326b97207c7dc50d80",
+   "bytes": 1116,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.8476554d",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord3->texcoord1, texcoord5->texcoord2; dropped color1",
+   "shbin_sha256": "5ab0e1dc73a4bed197a57b2bec9bcb01097736f0cb06a4af5ba96d18cce0f47a",
+   "shbin_bytes": 728
+  },
+  {
+   "stage": "vs",
+   "sha256": "86257d5e5c28141cde1e08f67e492646024828acd2ef48c16ac67e0f4b930bf3",
+   "bytes": 644,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.86257d5e",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "4aa8badcdb6f417bbc0df3c55e98db3595c5a527e61bc49c5574952d7a89607a",
+   "shbin_bytes": 444
+  },
+  {
+   "stage": "vs",
+   "sha256": "866446a3feabf2112145cac439716ba3afff0b667c776e24f01d49b7707944d7",
+   "bytes": 1040,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.866446a3",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord5->texcoord1, color1->color",
+   "shbin_sha256": "deb4f835588021e0d42f0061ab2302fdf1e51a8387d9084b23a1b14e68fcb917",
+   "shbin_bytes": 712
+  },
+  {
+   "stage": "vs",
+   "sha256": "8cdd2727ccbc2ae5760e14de94f0143b2aa932eb0894bbde77f7314a18d06dfc",
+   "bytes": 320,
+   "objects": 8,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: missing texcoord0 output declaration",
+   "pack": "lighting",
+   "plan_id": "lit.vs.8cdd2727",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord1->texcoord0",
+   "shbin_sha256": "1eee3af64d057c0aa3bfe6e46a336b75c35afc056ae52862ddeee5a051183faa",
+   "shbin_bytes": 304
+  },
+  {
+   "stage": "vs",
+   "sha256": "91edbfd1097761d74b692a711eda5a21c9e7ee690917754a63de99ba8bf5c080",
+   "bytes": 1224,
+   "objects": 4,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.91edbfd1",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord5->texcoord1; packed color1->texcoord2",
+   "shbin_sha256": "89e71f7880b58d9003014af0cac65bb6163f031b1e7334e5d9b9a57cf3b3faf2",
+   "shbin_bytes": 788
+  },
+  {
+   "stage": "vs",
+   "sha256": "92c40f0401ef95be540ecc666125e75f0772c71e49f4b0acdcaba6e2242f036e",
+   "bytes": 724,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.92c40f04",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "ecd3a317571d13f868509b441b3d7400f2be39e600905b3bb0e2dd5868ed022c",
+   "shbin_bytes": 500
+  },
+  {
+   "stage": "vs",
+   "sha256": "998146e9f62502705ecb2b5d588d88ea79fce3a9e93fd9b8cf3e7d7b82a4319d",
+   "bytes": 632,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.998146e9",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "ec00a6b82a95af80fb1f2fe82b558b0e36f397c5c22c5e794c03a1ba7001931f",
+   "shbin_bytes": 424
+  },
+  {
+   "stage": "vs",
+   "sha256": "9dad72fb2b4f166fdb4e440f5059f2d5e163f1529ed7d1092fbc61fafeed3d3f",
+   "bytes": 676,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: missing texcoord0 output declaration",
+   "pack": "lighting",
+   "plan_id": "lit.vs.9dad72fb",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord1->texcoord0",
+   "shbin_sha256": "d34829c6678e6f96020b7b085515c1745f887f947df4b3d002514d5bd63d8335",
+   "shbin_bytes": 516
+  },
+  {
+   "stage": "vs",
+   "sha256": "a6a4965a50bc4df7c34b62069464d52bfb64d66741acd50a656cc4ef42b0e1db",
+   "bytes": 336,
+   "objects": 5,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: missing texcoord0 output declaration",
+   "pack": "lighting",
+   "plan_id": "lit.vs.a6a4965a",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord1->texcoord0",
+   "shbin_sha256": "cdd870f824efb19c852fc6ba2a62f6ff758bea25872f2d8fb06ab894c46d3cc4",
+   "shbin_bytes": 308
+  },
+  {
+   "stage": "vs",
+   "sha256": "a78e66d405da269c6b4ae01fd50e3cfcd578a2bf249a0bc900e3f024773cc660",
+   "bytes": 1092,
+   "objects": 5,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.a78e66d4",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord5->texcoord1; packed color1->texcoord2",
+   "shbin_sha256": "236a5ac5f1ecac45e6363e43c8bc73f080c5702743ffcb31960d0e30170f8d1e",
+   "shbin_bytes": 724
+  },
+  {
+   "stage": "vs",
+   "sha256": "b29eb0a7b8755092213b9d35fd734d4a393bf3e599efc9feb3c18015ab3fffd6",
+   "bytes": 1100,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.b29eb0a7",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord3->texcoord1, texcoord5->texcoord2; dropped color1",
+   "shbin_sha256": "2848bcf8bb0c2d0030a8abbbc84bb1bd6f32e669bf0fa66e1348d30fd7cd094e",
+   "shbin_bytes": 728
+  },
+  {
+   "stage": "vs",
+   "sha256": "cd2f5a8d6a103307465d6f225b240292a64b9fbeb6e2341a5414efcd55720726",
+   "bytes": 1008,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.cd2f5a8d",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord5->texcoord1; packed color1->texcoord2",
+   "shbin_sha256": "972298015aeb4234fafa0cfa07afb8c7eaa8b4c86093576dfcfe6f574d3de775",
+   "shbin_bytes": 708
+  },
+  {
+   "stage": "vs",
+   "sha256": "dad21b3fb651853f831594f6fdc0e1a3a191ae3f7ec2a3f03b49eccdc9293dfb",
+   "bytes": 1036,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.dad21b3f",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord5->texcoord1; packed color1->texcoord2",
+   "shbin_sha256": "1701bcabea5040bdd33d224a42d680a836d62da38b36720a4c90f7e2a8b977d8",
+   "shbin_bytes": 720
+  },
+  {
+   "stage": "vs",
+   "sha256": "e6a68e323ac3d4a076b66bd3c733a6afd775f1af4641812281cda5d7164c45f2",
+   "bytes": 588,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: missing texcoord0 output declaration",
+   "pack": "lighting",
+   "plan_id": "lit.vs.e6a68e32",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord1->texcoord0",
+   "shbin_sha256": "58779ec5cf2c9e193ebcc2bcb6eda6732c35b1959aa94fe344d63c15573972ca",
+   "shbin_bytes": 460
+  },
+  {
+   "stage": "vs",
+   "sha256": "f3d99b01de8615e587307db01b8a6c3be5c6a943c44972480145d570b265c3bb",
+   "bytes": 668,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.f3d99b01",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "784b21151b4b3f2cc545f3f25e13938556d031d97101700c0b7259c05a0a6587",
+   "shbin_bytes": 464
+  },
+  {
+   "stage": "vs",
+   "sha256": "f5e3badb9b8f448f678f5d6d192f40c56a5e44d7c456d3d1615d6621e5e85975",
+   "bytes": 580,
+   "objects": 5,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "lighting",
+   "plan_id": "lit.vs.f5e3badb",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped texcoord1->texcoord0",
+   "shbin_sha256": "74df49056581192d54cc4075732ee68da70243b8af055d0082269ed6c76ee773",
+   "shbin_bytes": 460
+  },
+  {
+   "stage": "vs",
+   "sha256": "fdd86349ddd2c1e5c21216e72b6521dd49ec6923d5daef4a191a6c600b34ddb2",
+   "bytes": 624,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: missing texcoord0 output declaration",
+   "pack": "lighting",
+   "plan_id": "lit.vs.fdd86349",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "cad79bb661775d0defd00bcaa73159c76e7aca2db78ceeb9bd61d2fdf5af3df6",
+   "shbin_bytes": 488
+  },
+  {
+   "stage": "vs",
+   "sha256": "0c2b8f06911f874394bcc45f790ae7e05a40216e7c117c5d23d37021045da955",
+   "bytes": 1176,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.0c2b8f06",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "27c308eda14022f76cadc92ebdae1046858aa7ac5d6f5207c55d6ce8ea435610",
+   "shbin_bytes": 676
+  },
+  {
+   "stage": "vs",
+   "sha256": "0cb18f3d2b5315ac7420c64b81bc5e94d67740f857ccc0daca59ad0686a6bf09",
+   "bytes": 1520,
+   "objects": 5,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.0cb18f3d",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 18 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 22 components, kept 18)",
+   "shbin_sha256": "0fdcbac5e4a22eca6a11d810307cbd76ce9450676f396ff3d908cb524f163e2e",
+   "shbin_bytes": 932
+  },
+  {
+   "stage": "vs",
+   "sha256": "0d77900e3aa88882e80c980cd2fa408da388feceaaf7657a8a76a81d11afff56",
+   "bytes": 1596,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.0d77900e",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "d9b9ed6c206150bd485107cc2825c170e5599f6ec3e078e6fed8d72a54ebfb77",
+   "shbin_bytes": 992
+  },
+  {
+   "stage": "vs",
+   "sha256": "0e1c9b9dd1b23101ac84b932879fa635c8c7b08b5adec8826c94393509314032",
+   "bytes": 1164,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.0e1c9b9d",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "0015d4e234bda07ae81beb1a843c5075f32753bf61f586e8384c2cef81abb01c",
+   "shbin_bytes": 676
+  },
+  {
+   "stage": "vs",
+   "sha256": "104aeb56280d415fdbb17a18e0267a9dd36bec286ea9f0882b57c321f26423d0",
+   "bytes": 1180,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.104aeb56",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "d1ac454c1eca9c08cb95467f3a20915fbd52126d22c5587688b4768db27f6b9c",
+   "shbin_bytes": 720
+  },
+  {
+   "stage": "vs",
+   "sha256": "126f254256685d2ca91fdb468b2e4e2452e09997ba869a13a42d33d3a2997e96",
+   "bytes": 1204,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.126f2542",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "cfbca8e89079e2f058fb5f88feaf313e88a39355271dfe221899dec19e51af34",
+   "shbin_bytes": 732
+  },
+  {
+   "stage": "vs",
+   "sha256": "14b0ab91aa3b97aba58d26ce3818a17d40a85ad18e063c9f85a3e167ab2c7cf7",
+   "bytes": 1476,
+   "objects": 3,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.14b0ab91",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 18 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 22 components, kept 18)",
+   "shbin_sha256": "8d3d1d1a8028bfd47fd8b1d9f58df0c86481d0df1043c398c1a09ba0886423d3",
+   "shbin_bytes": 956
+  },
+  {
+   "stage": "vs",
+   "sha256": "1952056a29a5284dec526ef9b8afc805270e989e3f25c8280d15ff392f28649b",
+   "bytes": 1432,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.1952056a",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "4401a5cdbc0020d8050d8b2f01f9f4767175a9a24a740ebe55223d15843352bc",
+   "shbin_bytes": 972
+  },
+  {
+   "stage": "vs",
+   "sha256": "1a05880d77981369fb9fba7e424b6eb2a0e2deb00b2f75e90414a9066e63964a",
+   "bytes": 800,
+   "objects": 4,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: missing texcoord0 output declaration",
+   "pack": "skinning",
+   "plan_id": "skin.vs.1a05880d",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "6faf9eba12d057d24c390286ab32a86eb2be13e79b5ec7437d5c4e75786bfeea",
+   "shbin_bytes": 544
+  },
+  {
+   "stage": "vs",
+   "sha256": "1d828e53ca0f0dc8aa3f070c790833f2236629bce4ff02b5a01d5902c5b6333d",
+   "bytes": 1500,
+   "objects": 3,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.1d828e53",
+   "class": "too_many_vs_varyings (8 > 7)",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 21 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 25 components, kept 21)",
+   "shbin_sha256": "3a89db57a4ff62f75e97ba910f085aca6b27cd19f724ffe631622ea20a224b0d",
+   "shbin_bytes": 976
+  },
+  {
+   "stage": "vs",
+   "sha256": "1e0cb622c2ac414fb03207a17d4c37b09080fa6dff190ba34acae2da9ec8b359",
+   "bytes": 1132,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.1e0cb622",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "d90ba4f090248db8f905120e3b7103431d78f4da44440a5850826908692d4fa0",
+   "shbin_bytes": 668
+  },
+  {
+   "stage": "vs",
+   "sha256": "212f9444273d2d18da621ebc18dcfb78174da2dc898168a1e792d90c29041f0d",
+   "bytes": 1412,
+   "objects": 4,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.212f9444",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "da5f8c5566a6152c0a4ab3af90d96e9f835ce96502787e6e77ac3542f0921eef",
+   "shbin_bytes": 944
+  },
+  {
+   "stage": "vs",
+   "sha256": "22bb7a8220f63701690d711eecf7435ab7b4fb6da26681007862b628a95b8d61",
+   "bytes": 1508,
+   "objects": 4,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.22bb7a82",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "6f1e7a6537f8d00b71d5aed50c482fbefc3bbe8af1f12d12ab0367eeb4a8937a",
+   "shbin_bytes": 920
+  },
+  {
+   "stage": "vs",
+   "sha256": "2b82e237ab84fdbb6fb530d33646c8a66e7d8ae7f5180cbe0d7389569de3094c",
+   "bytes": 1132,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.2b82e237",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "8ddf1b4bd8c80296e32e9e3d8f35a2d20300addfabbecd3c26650ce62d5a8a2e",
+   "shbin_bytes": 652
+  },
+  {
+   "stage": "vs",
+   "sha256": "2fafee3b4477429779c7cb3f0d72e0247d549344056ca537cdebb0232458af8d",
+   "bytes": 1436,
+   "objects": 4,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.2fafee3b",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 18 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 22 components, kept 18)",
+   "shbin_sha256": "e2cf38db40278d88156cc12d69179e962e255151ddbe88a0e6a494c5443f0146",
+   "shbin_bytes": 948
+  },
+  {
+   "stage": "vs",
+   "sha256": "30214ad65c554bcf37ffd00789326a1c44b6bfe5ee4a7376dc1f1c610adb3f67",
+   "bytes": 1620,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.30214ad6",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 18 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 22 components, kept 18)",
+   "shbin_sha256": "6925d8901bc44e2511ebee3eaa851bd58a2312e8424b5a81d859549ef6b49a69",
+   "shbin_bytes": 996
+  },
+  {
+   "stage": "vs",
+   "sha256": "3a7436cf902835ca2886113ddc4c5f0822908d16c77e58ae56583a70ad4784fd",
+   "bytes": 1908,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.3a7436cf",
+   "class": "too_many_vs_varyings (8 > 7)",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 21 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 25 components, kept 21)",
+   "shbin_sha256": "099436bdd86e763c955b97b5dd07c5357b7019d7720712b864ceb4ef8c334b64",
+   "shbin_bytes": 1112
+  },
+  {
+   "stage": "vs",
+   "sha256": "4384c577f228c02ca45c48859e461e15056557f9e53f1fc5abcf79f0ccb3f4ed",
+   "bytes": 1472,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.4384c577",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "b756f9ed5e4e3be71f1c81f10e26c3ac50beecd01afbc18863ca4135ef0cfcb7",
+   "shbin_bytes": 968
+  },
+  {
+   "stage": "vs",
+   "sha256": "45b42ca21e278d290b795af221936f1fcba65adf49985dc4b6531c46c295a13c",
+   "bytes": 1488,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.45b42ca2",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "13bc2b536493c50a02f2226c9490df2d820d6ab1fdfa8c40bb51210bb640a66d",
+   "shbin_bytes": 976
+  },
+  {
+   "stage": "vs",
+   "sha256": "45b71408895c0c679ecbaaf7a7dc8db66c660e7269d65c6f477508a96c1eb366",
+   "bytes": 1500,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.45b71408",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "3c3d78cdac7857c1451bb8d29e4818db982608670b81ce9b942c8f68dcb6e8b5",
+   "shbin_bytes": 904
+  },
+  {
+   "stage": "vs",
+   "sha256": "50602fb07a73755f1ca7a17b69396b5e8081de286307990eb4bd01e1a86ffd87",
+   "bytes": 1496,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.50602fb0",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "59c4c6a898f59ad6d3841b98e7b198c4b84493fc977c6dc1ac9677c65d962e4e",
+   "shbin_bytes": 980
+  },
+  {
+   "stage": "vs",
+   "sha256": "51cd43f79d7cc90ec2e100b774b354e397d49074f29e1bf7dfad1165fe7d7072",
+   "bytes": 1404,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.51cd43f7",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "b927c7d94afcf456a8db8f5c7bdc138893ab91d59c5fb473a3e30063cb8b6d39",
+   "shbin_bytes": 952
+  },
+  {
+   "stage": "vs",
+   "sha256": "56eb808a07b2a5b353e0d9606eaf2413d4e0f22006f16d3da85893af7bb73b04",
+   "bytes": 2032,
+   "objects": 8,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: 104 instructions is outside the static menu bound (1..96)",
+   "pack": "skinning",
+   "plan_id": "skin.vs.56eb808a",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 18 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 22 components, kept 18)",
+   "shbin_sha256": "ade18742dfdcfa41cee1442fe8c118f222544d4c1c7051dcf8b406f92c302b70",
+   "shbin_bytes": 1292
+  },
+  {
+   "stage": "vs",
+   "sha256": "5ab955cd5f637fc290e3c6120fae2f8308945e827d57beca7188aec3b60e9ce7",
+   "bytes": 1512,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.5ab955cd",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "74da1f5ad596b524ca8009d25b0647024dc4fdd738e0f37fdfdf0d18c633db64",
+   "shbin_bytes": 988
+  },
+  {
+   "stage": "vs",
+   "sha256": "5ae9baa85f5734910d72afb7ced33d97531cf9ef5bb1da7b6af9c535d52b1b36",
+   "bytes": 1512,
+   "objects": 3,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.5ae9baa8",
+   "class": "too_many_vs_varyings (8 > 7)",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 21 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 25 components, kept 21)",
+   "shbin_sha256": "2b2bf92f29bbe8e252c2a26c8507c6846ecea1d2bcb7d723ebfe2a0f9e4d2c6e",
+   "shbin_bytes": 968
+  },
+  {
+   "stage": "vs",
+   "sha256": "5be184ceb1a3fd7b64281e616eaa0d2cf3a811c7eca9f2a6edd7d7a681d5b4a0",
+   "bytes": 1832,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.5be184ce",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 18 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 22 components, kept 18)",
+   "shbin_sha256": "51926e73ec584f04d24c7d112a200d31bff76ebafd27718d2211931d398ad860",
+   "shbin_bytes": 1084
+  },
+  {
+   "stage": "vs",
+   "sha256": "60da7b64d14d112c3c9c1b3d8d62a65cb797e561d24cc76e6e10dcb952235e05",
+   "bytes": 1608,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.60da7b64",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 18 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 22 components, kept 18)",
+   "shbin_sha256": "f58c2a31798fc9652ac50ee1f0327f8348537b72a6d807262b462512ed2d9891",
+   "shbin_bytes": 1004
+  },
+  {
+   "stage": "vs",
+   "sha256": "63e62e9cc1d45e710440c8ee62cb7447d667d38714655692c6066e346f887d2c",
+   "bytes": 1424,
+   "objects": 4,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.63e62e9c",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 18 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 22 components, kept 18)",
+   "shbin_sha256": "91eeafe8605eb80f8ebb0e0679ce5d1cdd5377dd6639bf43eb550725926fe3b4",
+   "shbin_bytes": 956
+  },
+  {
+   "stage": "vs",
+   "sha256": "6e0af6ab6c1681099a8a1035e4b5040c6024b51c5a450c3131dcdfe6c08e31d0",
+   "bytes": 1168,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.6e0af6ab",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "051ba2878371134c9c7ae31049f7d7d33a837e4dce5cace23e18309331cdd665",
+   "shbin_bytes": 720
+  },
+  {
+   "stage": "vs",
+   "sha256": "756e95a2d5a5b9e106993b5445253f4b63b27d5ad797e43deab63a8154550d08",
+   "bytes": 1596,
+   "objects": 8,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.756e95a2",
+   "class": "too_many_vs_varyings (8 > 7)",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 21 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 25 components, kept 21)",
+   "shbin_sha256": "62372fbb0f99576dd064618b20bfa35e4fa772e2fb8f3d0eba19bd3eedb33437",
+   "shbin_bytes": 952
+  },
+  {
+   "stage": "vs",
+   "sha256": "7632863ffec10cfef35d1912ddeb42ee8c8837190152d8f431b2e08fff4d1880",
+   "bytes": 1120,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.7632863f",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "98c2d4c6d7d63dca387a4f6d71a373e2a29b0153f41662025571a670ed756406",
+   "shbin_bytes": 668
+  },
+  {
+   "stage": "vs",
+   "sha256": "7800effd008ab353ffe4bee51af11058afc6a87b7918bd3628b0e0c03ad77642",
+   "bytes": 1844,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: too many input semantics",
+   "pack": "skinning",
+   "plan_id": "skin.vs.7800effd",
+   "class": "too_many_vs_varyings (8 > 7)",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 21 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 25 components, kept 21)",
+   "shbin_sha256": "8eeb2c1696d2ec6bf39febac5574245ec853dbfce79d46cc23a3afe436f4f0e0",
+   "shbin_bytes": 996
+  },
+  {
+   "stage": "vs",
+   "sha256": "7e927d8591fb8af12e00b40ed4afb4b8314084d7f134a62406362a26c51a64e0",
+   "bytes": 1532,
+   "objects": 4,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.7e927d85",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 18 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 22 components, kept 18)",
+   "shbin_sha256": "edbfb99f7ab379638fd3ff174dd3e42275506b17b9d777b0cc4dad66b68af1fc",
+   "shbin_bytes": 924
+  },
+  {
+   "stage": "vs",
+   "sha256": "80c76b458db77586fbd494f1810316482ac97884ee8c5087f79aa3882642cfa9",
+   "bytes": 1856,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.80c76b45",
+   "class": "too_many_vs_varyings (9 > 7)",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 24 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 28 components, kept 24)",
+   "shbin_sha256": "c7b1fd3e0069854716ce2519b83c367cfa476fd9497d782a23ded54a3edb4cce",
+   "shbin_bytes": 1028
+  },
+  {
+   "stage": "vs",
+   "sha256": "83208853cd762fc5c767dc3555596881c0d3159f8025393c345e66f186a40817",
+   "bytes": 1472,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.83208853",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "0d6635e5a451733fe6d26c2abe4067844a66b9dc1ec9cc58d1c66455f059b3da",
+   "shbin_bytes": 860
+  },
+  {
+   "stage": "vs",
+   "sha256": "834ec980bb843ad4e47d1f1267fe5cb275d62917ed7f0df4ee449c6f1aa2f7d9",
+   "bytes": 1144,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.834ec980",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "a785a9a4926cac4042e556bf5ba8e5cc77763ba31509762deae9fc11e48a9089",
+   "shbin_bytes": 652
+  },
+  {
+   "stage": "vs",
+   "sha256": "8be5cabfad43263281ebc5d50d024b5e085926b540f9b9bc54411c0582ca6192",
+   "bytes": 1868,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: too many input semantics",
+   "pack": "skinning",
+   "plan_id": "skin.vs.8be5cabf",
+   "class": "too_many_vs_varyings (9 > 7)",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 24 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 28 components, kept 24)",
+   "shbin_sha256": "a2f2b78ba4bfe163027207a8653bef4daa37e1ea924cc790ed0a4960628bc259",
+   "shbin_bytes": 1020
+  },
+  {
+   "stage": "vs",
+   "sha256": "8ea6dd0b8e5f9e61f6480b9ae295d3f54d17f3f118b831fba9a4ff0072d07ab3",
+   "bytes": 1572,
+   "objects": 8,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.8ea6dd0b",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 18 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 22 components, kept 18)",
+   "shbin_sha256": "c9e063b2c4e8f9860a8916ecb0a52c0cc8c0d8a1580625a8ac231d803e3c0d07",
+   "shbin_bytes": 932
+  },
+  {
+   "stage": "vs",
+   "sha256": "97c760e4b9324f5d1c455fc801810d7e34d4aa6b6725a7f7ed231f7f0c68ef81",
+   "bytes": 1216,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.97c760e4",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "f0227ce3ab59a61f384c3c93db78caea26dfa8ca3dba49fa144f7bb299362e9d",
+   "shbin_bytes": 716
+  },
+  {
+   "stage": "vs",
+   "sha256": "99a2043240f24d84a4918cab4d082e3091cd049eaa7b372b3b75652bcca54876",
+   "bytes": 1188,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.99a20432",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "cf3459eabf7b6bef90605103b56ea809e8ed326553ed47d4206c2484b7d8d957",
+   "shbin_bytes": 712
+  },
+  {
+   "stage": "vs",
+   "sha256": "9bc8f862d1affde064b2f6e24888f61e062e60c8a8591610fe7518050439ebcb",
+   "bytes": 1584,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.9bc8f862",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "ad58c3e2b126858918688706b90c045d01c53fdd40ec21ebbf7e339f1a4ffbfc",
+   "shbin_bytes": 1000
+  },
+  {
+   "stage": "vs",
+   "sha256": "9dfe71198365f51c3fbdbcddbc60608edb9f14f0dbf5145ea57c5bbaa267b57a",
+   "bytes": 1440,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.9dfe7119",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "969813b91e58952ca26a9e2efb5a5c3b51cdf9c540a31f00cfa0a8cac5cd8b92",
+   "shbin_bytes": 836
+  },
+  {
+   "stage": "vs",
+   "sha256": "9fc141f8a04ebc57c47aeca18dd642bee91aaf4c16ce2a06d8fc8ec618ee9206",
+   "bytes": 1168,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.9fc141f8",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "f1fc186482d51baa78c018ccf5b953fc3b2f0ac1ac438b1dca3708afe1974e30",
+   "shbin_bytes": 664
+  },
+  {
+   "stage": "vs",
+   "sha256": "a124896b57fae0ffa2a5dea312417b00c3b747aec14b2acc2f24a5446fc56972",
+   "bytes": 1456,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.a124896b",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "bf338e1ba0f0467b3e8bfc90bd9570dd81f183c93a442e4de5622d70aa8431d1",
+   "shbin_bytes": 972
+  },
+  {
+   "stage": "vs",
+   "sha256": "a70ca6aee2d341d3e3fff7d6c5f1b69381f4048e00d742f9804525c8fe036aef",
+   "bytes": 1388,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.a70ca6ae",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "40f4e7ca4ec529ef9d38beda93b0fe11ada5cd709804040089f9e4c5664698a8",
+   "shbin_bytes": 956
+  },
+  {
+   "stage": "vs",
+   "sha256": "a9fbcb50632af8d8a4355a6f84d4b4e11a31fe31e844b4c904dc017f3cf89875",
+   "bytes": 1200,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.a9fbcb50",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "0d751676a7292f81f46e8b16cd7ae678da49ada75e9044dbc64bf7c2b5e96db7",
+   "shbin_bytes": 688
+  },
+  {
+   "stage": "vs",
+   "sha256": "aa2ac289b1a5a4a1e2589094831b763bde78f051768d9bb37e2fd2acd2c18bb8",
+   "bytes": 1480,
+   "objects": 8,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.aa2ac289",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 18 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 22 components, kept 18)",
+   "shbin_sha256": "48998450793a08e746eddf374de21301b9fa538a327fb54620df2a92934fdc4c",
+   "shbin_bytes": 980
+  },
+  {
+   "stage": "vs",
+   "sha256": "abd10ce2284258763295c17d48735a7d760aaa2b17d65fc968ccab34f85678a9",
+   "bytes": 1884,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.abd10ce2",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 18 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 22 components, kept 18)",
+   "shbin_sha256": "456b0c68556ae061aa66ba5c4cb3ec7335e2b1374086fd7d251433d500272c34",
+   "shbin_bytes": 1092
+  },
+  {
+   "stage": "vs",
+   "sha256": "afbf142e12e93723ea9ee3e8fb9172d57e949e8b7939eebf516d1cccda4892ce",
+   "bytes": 1192,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.afbf142e",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "f9490a779295525bd03d8d5529bbd34906fae93857c8aec9868ed0f9a0c80a7a",
+   "shbin_bytes": 704
+  },
+  {
+   "stage": "vs",
+   "sha256": "b2d069641f74c34abf992da953becab083696c0a443d2e7d1ad340d4edfc7456",
+   "bytes": 1608,
+   "objects": 6,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.b2d06964",
+   "class": "too_many_vs_varyings (8 > 7)",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 21 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 25 components, kept 21)",
+   "shbin_sha256": "c1a06cc69ab0ff5278e8503f73a87138b16c8a7bf7fdafae2d4bc84d4a982072",
+   "shbin_bytes": 944
+  },
+  {
+   "stage": "vs",
+   "sha256": "b89a1279a2c614d7e3ca3bb4e6df46697f89b26d486b556165b702f59f711588",
+   "bytes": 1152,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.b89a1279",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "39e600107968e3e6ebe3d8ddc658c857cd907501f655c2ffe70864a3f9d59e9d",
+   "shbin_bytes": 700
+  },
+  {
+   "stage": "vs",
+   "sha256": "ba59cb28153566307a9c4fbc7f543be0681c9a345373107c83ca7d03520fe119",
+   "bytes": 1400,
+   "objects": 4,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.ba59cb28",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "f2b469c0ea63b3e6b8a9fc3e53eab6f4fdc44ba41f59026b681bd643036c6c49",
+   "shbin_bytes": 952
+  },
+  {
+   "stage": "vs",
+   "sha256": "bd25bfc5c6002e145162dde44936ccad136b70efaa8f2538ea5e4edc4244cc8e",
+   "bytes": 1452,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.bd25bfc5",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "59acb0ad47b6cc56c22d2c1f0d2ed9cee7a8d7794dca08c20f237fb012d1b348",
+   "shbin_bytes": 964
+  },
+  {
+   "stage": "vs",
+   "sha256": "c0cb859387b4d2923f7249b3daf05bbcbc560965bf18106c58818cd0dc0e770f",
+   "bytes": 1044,
+   "objects": 4,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.c0cb8593",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "993689ddc91716d5cb139327f1d94b3d3f43cab19b77c9b37508d36506dee18b",
+   "shbin_bytes": 664
+  },
+  {
+   "stage": "vs",
+   "sha256": "c4ae6ae55a9d03cf934adc4e3f5930ecf4fbcc9a1e30bd35dce866f76a486a2b",
+   "bytes": 1164,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.c4ae6ae5",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "7e0890cc206924ec7a0682bf29dd95077d3cb909d04dcfdd0dd3c76bf67f3cf1",
+   "shbin_bytes": 692
+  },
+  {
+   "stage": "vs",
+   "sha256": "ccc492059949a51d70ba5923bf5f5e1a1fb5e63a8b27ab22b307f201fdd12a9b",
+   "bytes": 1584,
+   "objects": 6,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.ccc49205",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 18 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 22 components, kept 18)",
+   "shbin_sha256": "135c46da83e556a3a595668aab6a1fe72231e6d647f9c2d10497b088724544a3",
+   "shbin_bytes": 924
+  },
+  {
+   "stage": "vs",
+   "sha256": "d3ca8b3110edb5afa3f811073e58026ac0caae51c3438e29fb39ec4ec0dd7841",
+   "bytes": 1488,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.d3ca8b31",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "cb5cabc4b9564fe71b6b197599a99f7bc7753df721088504b05b2dec669c7a3a",
+   "shbin_bytes": 872
+  },
+  {
+   "stage": "vs",
+   "sha256": "db4f046d31056254393e2ea82b893eddb14201941c0f24c1acf6b1cca21e9de1",
+   "bytes": 1496,
+   "objects": 5,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.db4f046d",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "74f74e84fb28245db0280dacb1ee6acf4ccac849e73086ea5b757f4d0f9344a7",
+   "shbin_bytes": 928
+  },
+  {
+   "stage": "vs",
+   "sha256": "dc13d5cc56c4742ad11ea239ebf479943a867aab786317f77af934655dd49947",
+   "bytes": 1488,
+   "objects": 3,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.dc13d5cc",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 18 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 22 components, kept 18)",
+   "shbin_sha256": "99a67159c9612e1fa6fa74eb92599fdbdd50848c60c729b62bb72386a66d885c",
+   "shbin_bytes": 948
+  },
+  {
+   "stage": "vs",
+   "sha256": "deda3abf0e11ce4b2cac894694122b851c8ae98c95b1b835fb1c39b5c2f4fbd1",
+   "bytes": 1156,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.deda3abf",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "17ade154c9265bb4036f12ae9f62aae8a3584da6dfde2cb3b4416442446c6739",
+   "shbin_bytes": 680
+  },
+  {
+   "stage": "vs",
+   "sha256": "e54c8f756f6f78d5bd4f48a76bc1e9cc409f4d2f161f2f0455ea704131a21946",
+   "bytes": 1832,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.e54c8f75",
+   "class": "too_many_vs_varyings (8 > 7)",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 21 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 25 components, kept 21)",
+   "shbin_sha256": "e060b6ff10f950d27ae143ed9638a4e90d124a0bf7f763df41fdda2507e6f52f",
+   "shbin_bytes": 1004
+  },
+  {
+   "stage": "vs",
+   "sha256": "eaeb5050bf070735e4bf82250ec150008f55c1d3452fb196ab81c9eca3ec318a",
+   "bytes": 1516,
+   "objects": 8,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.eaeb5050",
+   "class": "too_many_vs_varyings (8 > 7)",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 22 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 26 components, kept 22)",
+   "shbin_sha256": "b1559f3725f02e48e4300f7860def70e1a0e09c8716b05bb7039f9a207889750",
+   "shbin_bytes": 992
+  },
+  {
+   "stage": "vs",
+   "sha256": "ebd27fb324103d319d8801700e23422adb39c747cff32f233098f66fdda338f3",
+   "bytes": 1808,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.ebd27fb3",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "4b41a3c4eff1daf594a4a29e476527ebabbbbf439fb630249a72edcc405cfb6b",
+   "shbin_bytes": 1080
+  },
+  {
+   "stage": "vs",
+   "sha256": "f16972a2af900f8a08944d150dedf56c3978f5ab69a0c6b62711078d90bc8550",
+   "bytes": 2068,
+   "objects": 8,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: 107 instructions is outside the static menu bound (1..96)",
+   "pack": "skinning",
+   "plan_id": "skin.vs.f16972a2",
+   "class": "too_many_vs_varyings (8 > 7)",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "packed 22 varying component(s) into the 24-component PICA VS output budget; second raster colour (color1) dropped at the sanctioned fallback because PICA has one fragment colour (declared 26 components, kept 22)",
+   "shbin_sha256": "c21b7b7ee935199f424c94e81f7494b59ec30467934db3840d919db0ef92b992",
+   "shbin_bytes": 1304
+  },
+  {
+   "stage": "vs",
+   "sha256": "f7e324caeb01cc3e515ed69d3f325e3d655d38c42c71ddaf885644030ec10e90",
+   "bytes": 1436,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.f7e324ca",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "d78b8293440a04070bf224568a035d5e5a05a9fa62f2b07be132714f49320b07",
+   "shbin_bytes": 956
+  },
+  {
+   "stage": "vs",
+   "sha256": "f8dc18e78ad11b6026fbc6fec8a732a4b5dcc17e0056f5b0eda2cf784590ef16",
+   "bytes": 1180,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.f8dc18e7",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "dca6f5bda893c391029912817c09b03a94b27469a5680359f6f13f3f01c165fd",
+   "shbin_bytes": 704
+  },
+  {
+   "stage": "vs",
+   "sha256": "feddaf4d30d501ce7db1b7259f81babd5418094189bd3d2554b4a8b307d60d69",
+   "bytes": 1152,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.feddaf4d",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "c4255b9b3b8434f23ced9ff51b6ce13e3c6b001bc8c220079ce8513781b783ff",
+   "shbin_bytes": 692
+  },
+  {
+   "stage": "vs",
+   "sha256": "ffa43f3518193589c24ba1effdd4e95a29338f3112102d2b29c7eb39428f870b",
+   "bytes": 1188,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode '0x24' is outside the measured static VS set",
+   "pack": "skinning",
+   "plan_id": "skin.vs.ffa43f35",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "exact",
+   "draw_enabled": 0,
+   "approximation": null,
+   "shbin_sha256": "fa6274b9d88bb6b1df6cbc614d1f76016798a5b3c4630ecaa8bf8902e6b3444c",
+   "shbin_bytes": 704
+  },
+  {
+   "stage": "vs",
+   "sha256": "08865907d27f8eaf21be2b1427a20edae7fcce0311487f24117ebce6a2e7d66a",
+   "bytes": 852,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode 'lrp' (0x12) has no accepted PICA VS equivalent",
+   "pack": "ui",
+   "plan_id": "ui.vs.08865907",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA ISA: sincos lowered to a range-reduced degree 17/16 Taylor polynomial (max |sin/cos| error < 1e-8)",
+   "shbin_sha256": "690271dab426ed09a6711ba7987c391938fab9ec31709708fdd7f7214f9deef6",
+   "shbin_bytes": 1156
+  },
+  {
+   "stage": "vs",
+   "sha256": "1ad8dc737349795ab2bb568eff07b852cd8cfa745a42be78f919869da16dfd7a",
+   "bytes": 1316,
+   "objects": 6,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode 'lrp' (0x12) has no accepted PICA VS equivalent",
+   "pack": "ui",
+   "plan_id": "ui.vs.1ad8dc73",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped color1->color; dropped texcoord3, texcoord4",
+   "shbin_sha256": "aa1220d48d0e7fe2a3bc458935fb5ca5d3832766cc6cec6f7c9a22a64ccb8abc",
+   "shbin_bytes": 764
+  },
+  {
+   "stage": "vs",
+   "sha256": "5c07ca86a095390221f83bf4d939d3d4a7c85452a19fe6850e590f83a38aded5",
+   "bytes": 1088,
+   "objects": 2,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode 'lrp' (0x12) has no accepted PICA VS equivalent",
+   "pack": "ui",
+   "plan_id": "ui.vs.5c07ca86",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped color1->color",
+   "shbin_sha256": "374e592306f87b33f669ce57d3b58c64441f44bdb09c4514fc201668a220eee1",
+   "shbin_bytes": 664
+  },
+  {
+   "stage": "vs",
+   "sha256": "a17a0ba3a8cea251e4423f353a009f11c044485978cb9dee7b707a9c35992070",
+   "bytes": 1288,
+   "objects": 6,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode 'lrp' (0x12) has no accepted PICA VS equivalent",
+   "pack": "ui",
+   "plan_id": "ui.vs.a17a0ba3",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped color1->color; dropped texcoord4",
+   "shbin_sha256": "0c12475960963c9ef801a24e0dc13ae2262f588c30995ebfd838a2f770606fdb",
+   "shbin_bytes": 760
+  },
+  {
+   "stage": "vs",
+   "sha256": "d1755075ec60ae08591a1ff591657b2800a15b05d2a64055e806b5109c648317",
+   "bytes": 1292,
+   "objects": 14,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode 'lrp' (0x12) has no accepted PICA VS equivalent",
+   "pack": "ui",
+   "plan_id": "ui.vs.d1755075",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped color1->color; dropped texcoord3",
+   "shbin_sha256": "dbb4f60609c9bfb6ae9161ee693372eab68568af6d6f7563035d2f8a119ace16",
+   "shbin_bytes": 760
+  },
+  {
+   "stage": "vs",
+   "sha256": "e990aea3825b7434295e4405a2d5573106ff5f633f2f1f83a6eadd9b89d53f4c",
+   "bytes": 1264,
+   "objects": 14,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: opcode 'lrp' (0x12) has no accepted PICA VS equivalent",
+   "pack": "ui",
+   "plan_id": "ui.vs.e990aea3",
+   "class": "pica_vs",
+   "codegen": "emitted-verified",
+   "quality": "approx",
+   "draw_enabled": 0,
+   "approximation": "PICA varying envelope: remapped color1->color",
+   "shbin_sha256": "ffd2d57b80c8477d1d3f788719cb302981a7a3b78e7f5689036e77448cdcccd1",
+   "shbin_bytes": 756
+  },
+  {
+   "stage": "vs",
+   "sha256": "77791fefebc7dcd2f8186991dacd5ec00df4d13493a082cd18b2fee22043cfe7",
+   "bytes": 240,
+   "objects": 1,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: missing texcoord0 output declaration"
+  },
+  {
+   "stage": "vs",
+   "sha256": "af90fa2cb7814fe41d3ef1c77cd14d52e43e1a2470353f4dd138d51b79f4b3b1",
+   "bytes": 232,
+   "objects": 4,
+   "callers": [
+    "0x00ccbbc5"
+   ],
+   "result": [
+    "0x8876086a"
+   ],
+   "reason": "menu shader: menu.generic.vs: missing texcoord0 output declaration"
+  }
+ ]
+}

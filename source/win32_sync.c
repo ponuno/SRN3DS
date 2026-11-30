@@ -40,6 +40,7 @@
 #define ERR_INVALID_PARAMETER 87u
 #define ERR_ALREADY_EXISTS 183u
 #define ERR_NOT_OWNER 288u
+#define ERR_TOO_MANY_POSTS 298u
 #define SEM_MAX_DEFAULT 0x7fffffff
 
 enum { OBJ_FREE = 0, OBJ_MUTEX, OBJ_SEMAPHORE, OBJ_EVENT };
@@ -337,7 +338,19 @@ static void s_ReleaseSemaphore(CPU *c) {
     if (release <= 0) FAIL(ERR_INVALID_PARAMETER, 0, 3);
     if (previous) M32(previous) = (uint32_t)o->count;
     int64_t next = (int64_t)o->count + release;
-    o->count = next > (int64_t)o->maximum ? o->maximum : (int32_t)next; /* saturate, see header */
+    if (next > (int64_t)o->maximum) {
+        /* Windows refuses an over-release with ERROR_TOO_MANY_POSTS and leaves
+         * the count unchanged.  Saturating here instead (the old behaviour)
+         * let a second completion pass as success, so an engine that detects
+         * "already posted" by the failure ran the completion twice and
+         * double-freed its request records. */
+        fprintf(stderr, "[sync] release h=%03x REFUSED count=%ld max=%ld thread=%lu caller=%08x\n",
+                (unsigned)A(0), (long)o->count, (long)o->maximum,
+                (unsigned long)current_thread, (unsigned)M32(c->r[4]));
+        set_error(c, ERR_TOO_MANY_POSTS);
+        RET(0, 3);
+    }
+    o->count = (int32_t)next;
     fprintf(stderr, "[sync] release h=%03x count=%ld thread=%lu caller=%08x\n",
             (unsigned)A(0), (long)o->count, (unsigned long)current_thread,
             (unsigned)M32(c->r[4]));

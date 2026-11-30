@@ -145,6 +145,11 @@ size_t n3ds_ir_encode_block(CPU *c, uint32_t start, uint32_t func_end,
  * table must outlive the session. Re-binding replaces the previous table. */
 int n3ds_ir_bind(const IrFnEntry *fns, unsigned count);
 int n3ds_ir_has(uint32_t addr);
+/* Exact table membership, without the tail-call gap fallback below.  A
+ * dispatch decision that would only be justified by the gap guess must be
+ * able to tell the two apart: a complete predecoded record elsewhere beats a
+ * guessed extent. */
+int n3ds_ir_has_exact(uint32_t addr);
 /* Optional guard extension: the lift runtime points this at the bound IR
  * container so a record below the image windows (fixtures, low lifted
  * functions) still counts as guest code.  NULL restores window-only rules.
@@ -153,6 +158,15 @@ extern int (*n3ds_ir_extra_code_target)(uint32_t);
 void n3ds_ir_set_extra_code_target(int (*fn)(uint32_t));
 /* Exclusive end of the IR function containing `addr`, or 0. */
 uint32_t n3ds_ir_end(uint32_t addr);
+/* Discovery can miss an entry that only a tail `jmp` reaches (MSVC emits
+ * `jmp` for tail calls, and the target block is then attributed to the
+ * jumping function instead of getting its own entry).  When the exact
+ * `addr` is unknown but the next known entry is within `n3ds_ir_gap_max`
+ * bytes, n3ds_ir_end() reports that next entry as the extent so the block is
+ * decoded from the guest's real bytes exactly as the CPU would execute it.
+ * 0 disables the fallback; N3DS_IR_GAP_MAX overrides it at bind time. */
+extern uint32_t n3ds_ir_gap_max;
+extern unsigned long long n3ds_ir_gap_entries;
 
 /* Bounded decode cache. `bytes` is rounded up to a power of two internally;
  * 0 selects N3DS_IR_DEFAULT_CACHE. Not thread-safe: the runtime pins guest
@@ -210,6 +224,8 @@ void n3ds_ir_block_leave(void);
  * per block. */
 #define N3DS_IR_YIELD_INTERVAL 4096u
 extern void (*n3ds_ir_yield_hook)(void);
+/* Optional guest TSC source; NULL keeps the host clock() behaviour. */
+extern uint64_t (*n3ds_rdtsc_hook)(void);
 /* Diagnostic counters for the hang watchdog (see ir_core.c): blocks executed
  * and yield-hook firings. A stuck single block leaves blocks flat; a missing
  * hook lets blocks climb while yields stay flat. */

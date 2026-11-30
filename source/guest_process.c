@@ -1,7 +1,16 @@
 #include "guest_process.h"
-#include "n3ds_lift_runtime.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+/* Only lifted builds need the runtime's nonlocal fault path. Keeping the full
+ * lift runtime header out of this TU lets the standalone PE/process diagnostic
+ * build without staged lifter inputs. */
+#ifdef N3DS_LIFT_TEST
+struct CPU;
+void rt_unimpl(struct CPU *c, uint32_t addr, const char *what)
+    __attribute__((noreturn));
+#endif
 
 enum { TEB_BYTES=0x2000,PEB_BYTES=0x4000,TLS_LIMIT=0x200000 };
 typedef struct {uint32_t start,length,zero,align,index,callbacks[GP_MAX_CALLBACKS];unsigned n;} TlsPlan;
@@ -53,7 +62,13 @@ static void list(GuestProcess *p,uint32_t head,uint32_t offset,size_t n){
         w32(p,curr,i+1<n?curr+stride:head);w32(p,curr+4,i?curr-stride:head);}
 }
 static void guest_backing_fault(GuestMemory *m,uint32_t addr,const char *text){
-    (void)m;rt_unimpl(NULL,addr,text);
+    (void)m;
+#ifdef N3DS_LIFT_TEST
+    rt_unimpl(NULL,addr,text);
+#else
+    fprintf(stderr,"Guest fault at %08lx: %s\n",(unsigned long)addr,text?text:"unknown");
+    abort();
+#endif
 }
 int guest_process_init(GuestProcess *p,GuestMemory *m,const PeModule *modules,size_t n,uint32_t stack_bytes){
     memset(p,0,sizeof *p);if(!m||!modules||!n||n>GP_MAX_MODULES||stack_bytes<4096||stack_bytes>0x400000||(stack_bytes&4095))return -1;

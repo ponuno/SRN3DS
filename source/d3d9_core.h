@@ -170,6 +170,24 @@ typedef struct {
     unsigned x,y,width,height; /* non-empty, already clipped/validated by core */
 } D9BlitRegion;
 
+/* One explicitly bound extended plan pass.  The core has already selected and
+ * viewport-programmed the pass target.  texture_count is 0..3 and textures are
+ * physical TEV units in order; an implementation must submit every named unit
+ * or fail, never substitute/reuse a slot.  All units share state's sampler
+ * state, as draw_menu already does for units 0/1.  constants is the full
+ * c0..c31 TEV bank; the pass program names the rows it reads. */
+typedef struct {
+    unsigned pass_index;
+    const D9ColorVertex *vertices;
+    size_t count;
+    const D9Matrix *clip;
+    unsigned texture_count;
+    void *textures[D9TEV_MAX_TEXTURES];
+    unsigned resident_mips[D9TEV_MAX_TEXTURES];
+    const D9DrawState *state;
+    const float (*constants)[4];
+} D9PlanPassDraw;
+
 /* Read-only cube-map view passed to an optional draw_cube backend callback.
  * The core owns all six face stores and their mip chain.  Face order is the
  * D3DCUBEMAP_FACES order: +X,-X,+Y,-Y,+Z,-Z.  pixels is face-major. */
@@ -452,6 +470,33 @@ typedef struct {
      * and the core proceeds to the linear/downscale fallbacks. */
     int (*target_suspend)(void *ctx,void *native);
     int (*target_resume)(void *ctx,void *native);
+    /* Optional in-frame upload capability, appended after target_resume so
+     * every existing positional initializer keeps its meaning.  Non-zero means
+     * texture_upload/texture_upload_format may be called while BeginScene is
+     * open; the core then publishes a never-filled texture at its first bind
+     * inside the frame (the D3D9 "sampleable at any time" rule).  The host/null
+     * backend can do this because its uploads are bookkeeping; the citro3d
+     * backend cannot touch a texture while the GPU frame is open, so it leaves
+     * this 0 and the core keeps the named refusal. */
+    int allows_upload_in_frame;
+    /* Optional rectangle clears, appended after allows_upload_in_frame so every
+     * existing positional initializer keeps its meaning.  Rectangles are
+     * non-empty, half-open and already clipped to the logical surface by the
+     * core.  A backend must clear only that rectangle; NULL is a named
+     * D9_UNSUPPORTED refusal, never a whole-surface substitute. */
+    int (*target_clear_rect)(void *ctx,void *native,uint32_t argb,
+                             int left,int top,int right,int bottom,
+                             unsigned surface_w,unsigned surface_h);
+    int (*depth_clear_rect)(void *ctx,void *native,unsigned flags,
+                            uint32_t depth_stencil,int left,int top,
+                            int right,int bottom,unsigned surface_w,
+                            unsigned surface_h);
+    /* Optional extended multi-pass submit, appended so positional backend
+     * initializers keep their meaning.  Required only when a plan pass names
+     * explicit texture/target bindings or samples a third texture unit.  The
+     * callback receives all three physical units and must reject an unsupported
+     * count/stage rather than dropping one. */
+    int (*draw_plan_pass)(void *ctx,const D9PlanPassDraw *draw);
 } D9Backend;
 
 /* Render-target VRAM budget accounting and the pressure policy counters.
@@ -701,6 +746,20 @@ int d9_clear_depth(D9Device *d,unsigned flags,float z,uint32_t stencil);
  * when no scene/target exists, or D9_UNSUPPORTED when the implicit screen has
  * no clearable Target object. */
 int d9_clear_target(D9Device *d,uint32_t argb);
+/* Validate a D3DCLEAR rectangle list without changing device state.  Coordinates
+ * are surface pixels; partially out-of-surface rectangles are clipped, while
+ * empty/inverted/fully outside rectangles are accepted no-ops.  count==0 is the
+ * unchanged whole-surface path and ignores rects. */
+int d9_validate_clear_rects(D9Device *d,const D9Rect *rects,unsigned count,
+                            unsigned flags,float z,uint32_t stencil);
+/* Clear the union of a rectangle list inside an open scene.  Each non-empty
+ * clipped rectangle is submitted separately through the backend's scissor
+ * rectangle-clear callbacks; overlapping rectangles therefore receive the same
+ * clear more than once, which is harmless and keeps the backend contract small.
+ * Returns D9_UNSUPPORTED with a named diagnostic when a required scissored
+ * colour/depth stage is absent. */
+int d9_clear_rects(D9Device *d,const D9Rect *rects,unsigned count,
+                   unsigned flags,uint32_t argb,float z,uint32_t stencil);
 /* StretchRect-class GPU copy between LDR surfaces.  dst/src are render-target
  * handles (zero = the back buffer: the retained target when lockable, the
  * implicit screen otherwise); either rect may be NULL for the whole surface.
@@ -860,6 +919,11 @@ int d9_get_render_state(D9Device *d,unsigned id,unsigned *value);
 int d9_set_sampler_state(D9Device *d,unsigned id,unsigned value);
 int d9_get_sampler_state(D9Device *d,unsigned id,unsigned *value);
 int d9_begin_scene_ex(D9Device *d,uint32_t clear_argb,int clear_target);
+/* COM uses this variant for a queued rectangle Clear: clear_back==0 suppresses
+ * the D3DSWAPEFFECT_DISCARD whole-target reset so only the requested union is
+ * cleared.  The existing d9_begin_scene_ex() wrapper keeps clear_back==1. */
+int d9_begin_scene_ex_flags(D9Device *d,uint32_t clear_argb,int clear_target,
+                            int clear_back);
 int d9_begin_scene(D9Device *d,uint32_t clear_argb);
 int d9_draw_primitive(D9Device *d,unsigned type,unsigned start,unsigned primitives);
 int d9_draw_indexed_primitive(D9Device *d,unsigned type,int32_t base_vertex,unsigned start_index,unsigned primitives);

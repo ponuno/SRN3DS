@@ -24,15 +24,20 @@ param(
     [string]$TesvGen = "",
     [int]$BudgetMB = 160,
     [switch]$NoProbe,
-    [string]$OutDir = "E:\Skyrim_N3DS_build\host"
+    [string]$OutDir = ""
 )
 
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
+$hasE = Test-Path -LiteralPath 'E:\'
+$analysisRoot = if ($hasE) { 'E:\Skyrim_N3DS_build\analysis' } else { 'C:\SkyrimN3DS_build\analysis' }
+$tesvExe = if ($hasE) { 'E:\skyr\TESV.exe' } else { 'C:\skyr\TESV.exe' }
+$tesvRoot = if ($hasE) { 'E:\harness_skyrim' } else { 'C:\SkyrimN3DS_build\harness_skyrim' }
+if (-not $OutDir) { $OutDir = if ($hasE) { 'E:\Skyrim_N3DS_build\host' } else { 'C:\SkyrimN3DS_build\host' } }
 
 if (-not $TesvGen) {
-    $cand = Get-ChildItem "E:\Skyrim_N3DS_build\analysis" -Directory -Filter "growth*" -ErrorAction SilentlyContinue |
+    $cand = Get-ChildItem $analysisRoot -Directory -Filter "growth*" -ErrorAction SilentlyContinue |
         ForEach-Object { Get-ChildItem $_.FullName -Directory -Filter "gen*" -ErrorAction SilentlyContinue } |
         Where-Object { Test-Path (Join-Path $_.FullName "tesv_table.c") } |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -42,7 +47,7 @@ if (-not $TesvGen) {
 Write-Host "slice: $TesvGen"
 
 & powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_host_tests.ps1 `
-    -Only tesv_slice -TesvSliceGen $TesvGen -AllowDiagnosticFault -OutDir $OutDir 2>&1 |
+    -Only tesv_slice -TesvSliceGen $TesvGen -TesvExe $tesvExe -TesvRoot $tesvRoot -AllowDiagnosticFault -OutDir $OutDir 2>&1 |
     Select-String -Pattern "COMPILE FAIL|HOST DIAG|HOST FAIL|Summary" | ForEach-Object { Write-Host "  $_" }
 
 $run = Get-ChildItem $OutDir -Directory -Filter "run_tesv_slice_*" |
@@ -50,7 +55,7 @@ $run = Get-ChildItem $OutDir -Directory -Filter "run_tesv_slice_*" |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $run) { throw "no run directory with tesv_slice.exe" }
 $exe = Join-Path $run.FullName "tesv_slice.exe"
-$args = @("E:\skyr\TESV.exe", ".", "200000", "$($BudgetMB * 1MB)")
+$args = @($tesvExe, ".", "200000", "$($BudgetMB * 1MB)")
 if (-not $NoProbe) {
     $env:TESV_MEMPROBE = "1"
     Write-Host "probe: ON (measurement only), budget ${BudgetMB} MiB"

@@ -15,9 +15,11 @@
 #endif
 
 #define FAULT_ADDR 0x00401000u
+#define TRACE_ADDR 0x00402000u
 #define OBJECT     0x00500000u
 #define INNER      0x00501000u
 #define STACK      0x00600000u
+#define STRING     0x00700000u
 #define STACK_TOP  (STACK+0x800u)
 
 #define CHECK(cond) do { if (!(cond)) { \
@@ -64,25 +66,42 @@ static void fault_entry(CPU *c) {
     (void)M32(0xdeadbeefu);
 }
 
+/* Traced, but never touched: returns a recognisable value so the test can show
+ * that tracing observed the call and still ran the guest function.  The +8 is
+ * the frame the harness pushes (return word + one argument), i.e. what a real
+ * `ret 4` leaves on the guest stack. */
+static void trace_entry(CPU *c) {
+    c->r[4] += 8u;
+    c->r[0] = 0x5a5a5a5au;
+}
+
 int main(void) {
     GuestMemory memory;
     CPU cpu;
     uint32_t result = 0;
-    static const FnEntry table[] = {{FAULT_ADDR, fault_entry}};
+    static const FnEntry table[] = {{FAULT_ADDR, fault_entry},
+                                    {TRACE_ADDR, trace_entry}};
     FILE *capture = NULL;
     int saved = -1;
     char *text = NULL;
 
     CHECK(!set_env("N3DS_WATCH_ADDR", ""));
     CHECK(!set_env("N3DS_WATCH_VALUE", ""));
+    /* Enabled before the first dispatch: the trace switch is latched once. */
+    CHECK(!set_env("N3DS_CALL_TRACE", "0x402000"));
+    CHECK(!set_env("N3DS_CALL_TRACE_LIMIT", "8"));
     guest_init(&memory, 0x10000);
     CHECK(!guest_map(&memory, OBJECT, 0x1000));
     CHECK(!guest_map(&memory, INNER, 0x1000));
     CHECK(!guest_map(&memory, STACK, 0x1000));
+    CHECK(!guest_map(&memory, STRING, 0x1000));
     CHECK(!guest_write32(&memory, OBJECT + 0x40, INNER));
     CHECK(!guest_write32(&memory, INNER, 0x12345678u));
     CHECK(!guest_write32(&memory, OBJECT + 0x8, 0x90abcdefu));
-    CHECK(!n3ds_lift_bind(&memory, table, 1));
+    /* First four bytes of the real string "LoadingMenu". */
+    CHECK(!guest_write32(&memory, STRING, 0x64616f4cu));
+    CHECK(!guest_write32(&memory, STRING + 4, 0x4d676e69u));
+    CHECK(!n3ds_lift_bind(&memory, table, 2));
 
     n3ds_lift_init_cpu(&cpu, STACK_TOP, 0);
     cpu.r[0] = 0x11111111u;
@@ -128,6 +147,42 @@ int main(void) {
     CHECK(text && strstr(text, "[guest] regs"));
     CHECK(strstr(text, "[guest] ecx_deref: unreadable"));
     free(text); text = NULL;
+
+    /* N3DS_CALL_TRACE must observe a call, never dereference a value the guest
+     * did not pass as an object pointer.  The measured failure was the
+     * CreateMovie path builder 0xa60c10 called with the literal "LoadingMenu":
+     * the trace read the first argument (a char*), took its first four bytes
+     * ("Load" = 0x64616f4c) as a pointer and ended the run with "Guest fault
+     * at 64616f4c".  Here the same shape must trace and return normally. */
+    {
+        uint32_t string_arg = STRING;
+        CHECK(!capture_begin(&capture, &saved));
+        CHECK(n3ds_lift_invoke(&cpu, TRACE_ADDR, &string_arg, 1, &result) ==
+              N3DS_INVOKE_OK);
+        text = capture_end(capture, saved);
+        capture = NULL;
+        CHECK(text);
+        CHECK(strstr(text, "[call-trace] target=00402000"));
+        CHECK(strstr(text, "arg1=64616f4c,"));
+        CHECK(strstr(text, "readable=arg1/base0"));
+        CHECK(!strstr(text, "Guest fault"));
+        CHECK(result == 0x5a5a5a5au);
+        free(text); text = NULL;
+    }
+    /* An argument that is not mapped at all is reported as unreadable. */
+    {
+        uint32_t bad_arg = 0x00dead00u;
+        CHECK(!capture_begin(&capture, &saved));
+        CHECK(n3ds_lift_invoke(&cpu, TRACE_ADDR, &bad_arg, 1, &result) ==
+              N3DS_INVOKE_OK);
+        text = capture_end(capture, saved);
+        capture = NULL;
+        CHECK(text);
+        CHECK(strstr(text, "readable=arg0/base0"));
+        CHECK(!strstr(text, "Guest fault"));
+        CHECK(result == 0x5a5a5a5au);
+        free(text); text = NULL;
+    }
 
     CHECK(!set_env("TESV_FAULT_REGS", ""));
     n3ds_lift_release();

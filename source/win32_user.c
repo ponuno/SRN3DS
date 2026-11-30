@@ -175,8 +175,10 @@ static void s_CreateWindowExA(CPU *c) {
         if(!active_window)active_window=hwnd;
         if(!foreground_window)foreground_window=hwnd;
     }
-    fprintf(stderr,"[user] CreateWindowExA cls=%.24s hwnd=%08x style=%08x visible=%d active=%08x\n",
-            name,hwnd,(unsigned)A(3),w->visible,active_window);
+    fprintf(stderr,"[user] CreateWindowExA cls=%.24s hwnd=%08x style=%08x "
+                   "req=%d,%d %dx%d -> %ux%u visible=%d active=%08x\n",
+            name,hwnd,(unsigned)A(3),x,y,(int)cx,(int)cy,w->w,w->h,w->visible,
+            active_window);
     set_error(c,0);
     RET(hwnd,12);
 }

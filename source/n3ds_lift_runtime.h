@@ -13,6 +13,13 @@
 int n3ds_lift_bind(GuestMemory *m,const FnEntry *table,unsigned count);
 int n3ds_lift_bind_modules(GuestMemory *m,const FnModule *modules,unsigned count);
 int n3ds_lift_has_function(uint32_t address);
+/* Non-faulting diagnostic probe for a guest range (no unmapped diagnostics). */
+int n3ds_lift_probe_ptr(uint32_t address, size_t bytes);
+/* Non-faulting read for diagnostics: returns NULL instead of raising the
+ * runtime fault, and never commits a page just to look at it.  Every
+ * speculative read of a guest value (a traced argument, an indirect target)
+ * must use this; n3ds_guest_ptr() is only for accesses the guest really makes. */
+const uint8_t *n3ds_lift_peek(uint32_t address, size_t bytes);
 /* One session per executable launch; caches are not reset on release. */
 void n3ds_lift_release(void);
 /* Forward `rep movsd` / `movs` helpers shared by the AOT prelude and the IR

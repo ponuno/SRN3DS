@@ -42,8 +42,12 @@ if (-not $WorkDir) { $WorkDir = Join-Path $root "build_cia" }
 function Resolve-Tool([string]$name) {
     $hints = @()
     if ($Tools) { $hints += $Tools }
-    if ($env:DEVKITPRO) { $hints += (Join-Path $env:DEVKITPRO "tools\bin") }
-    $hints += "C:\devkitPro\tools\bin"
+    if ($env:DEVKITPRO) {
+        $dkpEnv = $env:DEVKITPRO
+        if ($dkpEnv -match '^/opt/devkitpro$') { $dkpEnv = "C:\msys64\opt\devkitpro" }
+        $hints += (Join-Path $dkpEnv "tools\bin")
+    }
+    $hints += @("C:\devkitPro\tools\bin", "C:\msys64\opt\devkitpro\tools\bin")
     foreach ($h in $hints) {
         $p = Join-Path $h $name
         if (Test-Path $p) { return (Resolve-Path $p).Path }

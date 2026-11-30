@@ -84,6 +84,33 @@ void win32_icx_dump(FILE *f);
 uint64_t n3ds_io_bytes_total(void);
 uint64_t n3ds_io_reads_total(void);
 void n3ds_io_dump(FILE *f);
+/* Profile INI cache: read a profile INI once early and serve GetPrivateProfile*
+ * from RAM.  The engine reads its profile late in boot, after the device fs
+ * layer is saturated with handles the engine never releases. */
+void win32_ini_cache_preload(const char *name);
+/* Host-call watchdog: the lift runtime times every guest -> host call with
+ * these two so the beats can separate "the guest is computing" from "the guest
+ * is inside one slow shim".  TESV_SLOW_CALL_MS (default 500) sets the threshold
+ * for a [slow] line.  Weak: host tests link the lift runtime without the shim
+ * layer and must keep working; the runtime checks for NULL before calling. */
+typedef struct {
+    uint64_t total_ms;      /* wall time inside outermost host calls */
+    unsigned slow;          /* calls at or above the threshold */
+    unsigned max_ms;        /* longest single call */
+    uint32_t max_addr;      /* its thunk */
+    char max_name[96];      /* its dll!name (or module label) */
+    uint32_t current_addr;  /* nonzero: a call is in progress right now */
+    unsigned current_ms;
+    char current_name[96];
+} Win32HostCallStats;
+#if defined(__GNUC__)
+#define WIN32_SHIMS_WEAK __attribute__((weak))
+#else
+#define WIN32_SHIMS_WEAK
+#endif
+WIN32_SHIMS_WEAK void win32_host_call_begin(uint32_t thunk);
+WIN32_SHIMS_WEAK void win32_host_call_end(void);
+WIN32_SHIMS_WEAK void win32_host_call_stats(Win32HostCallStats *out);
 /* Process last-error slot for shim modules that run without a TEB. */
 void win32_set_last_error(uint32_t value);
 /* Allocation accounting: what the guest asked for and how much is live. */

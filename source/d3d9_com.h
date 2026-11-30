@@ -44,6 +44,10 @@ const char *d9_com_last_stretch_reject(void);
 /* Named result of the most recent SetFVF / CreateVertexBuffer / texture-stage
  * or draw rejection.  Empty after a successful operation. */
 const char *d9_com_last_diagnostic(void);
+/* Frame and draw counters for the on-screen device progress line
+ * (win32_thread.c).  Any pointer may be NULL. */
+void d9_com_frame_stats(unsigned *frames, unsigned *draw_calls,
+                        unsigned *draw_refusals);
 /* ---- Host-side surface access for the D3DX shims ---------------------------
  * These are host APIs, not guest imports, and never touch the guest stack.
  * They reuse the same lock_surface/unlock_surface path as

@@ -41,6 +41,12 @@ void *n3ds_guest_ptr(uint32_t addr, size_t bytes) {
     return p;
 }
 
+/* Same contract as the lift runtime's fault-free diagnostic read. */
+const uint8_t *n3ds_lift_peek(uint32_t addr, size_t bytes) {
+    if (!bytes || !guest_range_mapped(&mem, addr, (uint32_t)bytes)) return NULL;
+    return (const uint8_t *)guest_ptr(&mem, addr, bytes);
+}
+
 void rt_unimpl(CPU *c, uint32_t addr, const char *what) {
     (void)c;
     snprintf(fault_text, sizeof fault_text, "Guest fault at %08lx: %s",
@@ -114,6 +120,7 @@ int main(int argc, char **argv) {
     CPU c;
     memset(&c, 0, sizeof c);
     c.r[4] = STACK_TOP;
+    c.r[0] = 0x123456abu;       /* entry trace must observe AL before xor eax, eax */
     c.r[2] = 0;                 /* lea eax, [edx-1] -> 0xffffffff */
     c.r[3] = 0x13579bdfu;       /* pop ebx must restore this value */
     uint32_t stack_base = STACK_TOP - 4;

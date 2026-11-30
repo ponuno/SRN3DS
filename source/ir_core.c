@@ -10,11 +10,13 @@
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
+#include <stdio.h>
 
 static const IrFnEntry *g_fns;
 /* Host-installed cooperative time-slice hook (see ir_core.h).  Defined here
  * rather than in ir_exec.c because ir_container.c includes ir_exec.c. */
 void (*n3ds_ir_yield_hook)(void);
+uint64_t (*n3ds_rdtsc_hook)(void);
 /* Host-installed diagnostic PC ring (see ir_core.h).  Same reasoning as the
  * yield hook: both executors include this object, guest.c/win32_thread.c do not
  * have to be linked. */
@@ -91,9 +93,28 @@ static unsigned g_nfns;
  * at boot (or by a test), and n3ds_ir_bind clears this. */
 #define IR_END_CACHE 1024u
 static struct { uint32_t addr, end; } g_end_cache[IR_END_CACHE];
+/* Exact-entry memo, separate from the extent cache because the gap fallback
+ * makes n3ds_ir_end() non-zero for addresses that are not table entries. */
+static struct { uint32_t addr; uint8_t exact; } g_exact_cache[IR_END_CACHE];
+
+/* Tail-call gap fallback (see ir_core.h).  Declared before n3ds_ir_bind(),
+ * which resets the per-session state. */
+uint32_t n3ds_ir_gap_max = 0x10000u;
+unsigned long long n3ds_ir_gap_entries;
+static int g_gap_env_read;
+/* One line per newly discovered gap entry; a small open-addressed set keeps
+ * repeated dispatch to the same address quiet. */
+static uint32_t g_gap_seen[4096];
+static unsigned g_gap_logged;
+static int g_gap_trace = -1;
 
 int n3ds_ir_bind(const IrFnEntry *fns, unsigned count) {
     memset(g_end_cache, 0, sizeof g_end_cache);
+    memset(g_exact_cache, 0, sizeof g_exact_cache);
+    memset(g_gap_seen, 0, sizeof g_gap_seen);
+    g_gap_logged = 0;
+    g_gap_env_read = 0;
+    n3ds_ir_gap_entries = 0;
     if ((!fns && count) || !count) { g_fns = NULL; g_nfns = 0; return count ? -1 : 0; }
     for (unsigned i = 0; i < count; ++i) {
         /* Sorted, unique entry points. Extents may overlap: the discovery can
@@ -108,10 +129,59 @@ int n3ds_ir_bind(const IrFnEntry *fns, unsigned count) {
 
 int n3ds_ir_has(uint32_t addr) { return n3ds_ir_end(addr) != 0; }
 
+/* Exact-entry membership only: the gap fallback below turns any in-image
+ * address within N3DS_IR_GAP_MAX of the next entry into "code", which a
+ * dispatcher must not treat as an authoritative function range. */
+int n3ds_ir_has_exact(uint32_t addr) {
+    if (!g_fns) return 0;
+    unsigned ci = (addr >> 2) & (IR_END_CACHE - 1);
+    if (g_exact_cache[ci].addr == addr) return g_exact_cache[ci].exact;
+    unsigned lo = 0, hi = g_nfns;
+    while (lo < hi) {
+        unsigned mid = lo + (hi - lo) / 2;
+        if (g_fns[mid].addr < addr) lo = mid + 1; else hi = mid;
+    }
+    int exact = lo < g_nfns && g_fns[lo].addr == addr;
+    g_exact_cache[ci].addr = addr;
+    g_exact_cache[ci].exact = (uint8_t)exact;
+    return exact;
+}
+
 /* Shared with the guard in ir_exec.c (and its copy inside ir_container.c). */
 int (*n3ds_ir_extra_code_target)(uint32_t);
 void n3ds_ir_set_extra_code_target(int (*fn)(uint32_t)) {
     n3ds_ir_extra_code_target = fn;
+}
+
+static void gap_env_read(void) {
+    g_gap_env_read = 1;
+    const char *v = getenv("N3DS_IR_GAP_MAX");
+    if (v && *v) n3ds_ir_gap_max = (uint32_t)strtoul(v, NULL, 0);
+    v = getenv("N3DS_IR_GAP_TRACE");
+    g_gap_trace = (v && *v && strcmp(v, "0")) ? 1 : 0;
+}
+static void gap_log(uint32_t addr, uint32_t end) {
+    ++n3ds_ir_gap_entries;
+    if (g_gap_trace < 0) gap_env_read();
+    if (!g_gap_trace) return;
+    unsigned slot = (addr >> 2) & 4095u;
+    for (unsigned i = 0; i < 4096u; ++i) {
+        unsigned s = (slot + i) & 4095u;
+        if (g_gap_seen[s] == addr) return;
+        if (!g_gap_seen[s]) {
+            g_gap_seen[s] = addr ? addr : 1u;
+            break;
+        }
+    }
+    if (g_gap_logged > 512u) return;
+    if (g_gap_logged == 512u) {
+        ++g_gap_logged;
+        fprintf(stderr, "[ir] gap trace: 512 distinct entries printed; further lines suppressed\n");
+        return;
+    }
+    ++g_gap_logged;
+    fprintf(stderr, "[ir] gap entry %08lx..%08lx (tail-call target not in the entry list)\n",
+            (unsigned long)addr, (unsigned long)end);
 }
 
 uint32_t n3ds_ir_end(uint32_t addr) {
@@ -124,6 +194,16 @@ uint32_t n3ds_ir_end(uint32_t addr) {
         if (g_fns[mid].addr < addr) lo = mid + 1; else hi = mid;
     }
     uint32_t end = (lo < g_nfns && g_fns[lo].addr == addr) ? g_fns[lo].end : 0;
+    if (!end) {
+        if (!g_gap_env_read) gap_env_read();
+        if (n3ds_ir_gap_max && addr >= 0x00400000u && lo > 0 && lo < g_nfns) {
+            uint32_t next = g_fns[lo].addr;
+            if (next > addr && next - addr <= n3ds_ir_gap_max) {
+                end = next;
+                gap_log(addr, end);
+            }
+        }
+    }
     g_end_cache[ci].addr = addr;
     g_end_cache[ci].end = end;
     return end;

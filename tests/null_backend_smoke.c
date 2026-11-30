@@ -359,14 +359,21 @@ int main(int argc,char **argv){
     assert(call(&h,device,43,clear,6)==0x8876086cu);
     const unsigned bad_flags[]={2,3,4,7,8};
     for(unsigned i=0;i<sizeof bad_flags/sizeof *bad_flags;++i){clear[2]=bad_flags[i];assert(call(&h,device,43,clear,6)==0x8876086cu);}
-    clear[2]=1;clear[1]=1;assert(call(&h,device,43,clear,6)==0x8876086cu);
-    clear[1]=RECT;assert(call(&h,device,43,clear,6)==0x8876086cu);
-    clear[1]=0;assert(call(&h,device,43,clear,6)==0);
+    clear[2]=1;
+    clear[1]=1;assert(call(&h,device,43,clear,6)==0); /* Count=0 ignores a non-null pRects */
+    clear[1]=RECT;assert(call(&h,device,43,clear,6)==0x8876086au); /* second queued clear */
+    clear[1]=0;assert(call(&h,device,43,clear,6)==0x8876086au);
+    D9NullStats cleared=*d9_null_stats();
+    assert(cleared.clears==1&&cleared.clear_targets==1&&cleared.last_clear_flags==1);
+    uint32_t consume_clear[]={0,0,0,0};
+    assert(call(&h,device,41,NULL,0)==0&&call(&h,device,42,NULL,0)==0&&call(&h,device,17,consume_clear,4)==0);
+    d9_null_reset();
+    /* A rectangle list is accepted and applied at BeginScene. */
     rect[0]=0;rect[1]=0;rect[2]=400;rect[3]=240;wr(&h,RECT,rect,16);
-    clear[0]=1;clear[1]=RECT;clear[2]=1;assert(call(&h,device,43,clear,6)==0x8876086au);
-    clear[0]=0;clear[1]=0;assert(call(&h,device,43,clear,6)==0x8876086au); /* second queued clear */
-    D9NullStats cleared=*d9_null_stats();assert(cleared.clears==1&&cleared.clear_targets==1&&cleared.last_clear_flags==1);
-    uint32_t consume_clear[]={0,0,0,0};assert(call(&h,device,41,NULL,0)==0&&call(&h,device,42,NULL,0)==0&&call(&h,device,17,consume_clear,4)==0);
+    clear[0]=1;clear[1]=RECT;clear[2]=1;assert(call(&h,device,43,clear,6)==0);
+    assert(call(&h,device,41,NULL,0)==0&&call(&h,device,42,NULL,0)==0&&call(&h,device,17,consume_clear,4)==0);
+    D9NullStats rect_stats=*d9_null_stats();
+    assert(rect_stats.clears==1&&rect_stats.clear_targets==1);
     d9_null_reset();
 
     /* Preserve the strict BeginScene/EndScene/Present state machine. */
@@ -387,6 +394,16 @@ int main(int argc,char **argv){
      * it); Present still requires EndScene. */
     assert(call(&h,device,43,clear,6)==0&&call(&h,device,17,present,4)==0x8876086cu);
     assert(call(&h,device,16,reset,1)==0x8876086cu);
+    /* In-scene vertex-buffer lock: the measured GFx UI-batch path (lock, write,
+     * unlock, draw).  It must be accepted and the draw must see the new data. */
+    {
+        uint32_t in_scene_lock[]={0,sizeof(D9Vertex)*3,OUT,0x2000}; /* NOOVERWRITE */
+        assert(call(&h,vb,11,in_scene_lock,4)==0);
+        uint32_t in_scene_ptr=rd(&h,OUT);assert(in_scene_ptr);
+        const D9Vertex tri[3]={{-1,-1,0,0,0},{1,-1,0,1,0},{0,1,0,0.5f,1}};
+        wr(&h,in_scene_ptr,tri,sizeof tri);
+        assert(call(&h,vb,12,NULL,0)==0);
+    }
     uint32_t draw1[]={D9_TRIANGLELIST,0,1};assert(call(&h,device,81,draw1,3)==0);
     assert(call(&h,device,42,NULL,0)==0&&call(&h,device,42,NULL,0)==0x8876086cu);
     assert(call(&h,device,16,reset,1)==0x8876086cu&&call(&h,device,17,present,4)==0);

@@ -11,6 +11,8 @@
  */
 #include "ir_container.h"
 
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -132,6 +134,131 @@ static unsigned g_irc_frame_count;
 uint32_t n3ds_irc_last_function;
 uint32_t n3ds_irc_last_block;
 CPU *n3ds_irc_current_cpu;
+
+/* Optional targeted executor trace. Normal builds pay one cached-state branch
+ * per function/block and never read the environment or write a log line.
+ * N3DS_IRC_TRACE is a comma/space-separated list of exact 32-bit addresses:
+ * a function entry emits "enter"; a matching block IP emits "block" before it
+ * executes. N3DS_IRC_TRACE_LIMIT caps records (default 64, maximum 4096), so a
+ * bad filter cannot flood the console log or SD card. */
+#define IRC_TRACE_MAX_ADDRS 32u
+#define IRC_TRACE_DEFAULT_LIMIT 64u
+#define IRC_TRACE_MAX_LIMIT 4096u
+static struct {
+    int state; /* -1 unread, 0 disabled, 1 enabled */
+    uint32_t addr[IRC_TRACE_MAX_ADDRS];
+    unsigned count;
+    unsigned limit;
+    unsigned emitted;
+} g_irc_trace = {-1, {0}, 0, IRC_TRACE_DEFAULT_LIMIT, 0};
+
+static int irc_trace_sep(char ch) {
+    return ch == ',' || ch == ';' || ch == ' ' || ch == '\t' ||
+           ch == '\r' || ch == '\n';
+}
+
+static void irc_trace_read_env(void) {
+    if (g_irc_trace.state >= 0) return;
+    g_irc_trace.state = 0;
+    const char *spec = getenv("N3DS_IRC_TRACE");
+    if (!spec || !*spec || !strcmp(spec, "0")) return;
+
+    const char *limit_text = getenv("N3DS_IRC_TRACE_LIMIT");
+    if (limit_text && *limit_text) {
+        char *end = NULL;
+        errno = 0;
+        unsigned long value = strtoul(limit_text, &end, 0);
+        if (limit_text[0] == '-' || errno == ERANGE || end == limit_text ||
+            (end && *end)) {
+            fprintf(stderr, "[irc-trace] invalid N3DS_IRC_TRACE_LIMIT '%s'; using %u\n",
+                    limit_text, IRC_TRACE_DEFAULT_LIMIT);
+        } else if (value > IRC_TRACE_MAX_LIMIT) {
+            g_irc_trace.limit = IRC_TRACE_MAX_LIMIT;
+            fprintf(stderr, "[irc-trace] N3DS_IRC_TRACE_LIMIT clamped to %u\n",
+                    IRC_TRACE_MAX_LIMIT);
+        } else {
+            g_irc_trace.limit = (unsigned)value;
+        }
+    }
+
+    const char *p = spec;
+    while (*p) {
+        while (*p && irc_trace_sep(*p)) ++p;
+        if (!*p) break;
+        char *end = NULL;
+        errno = 0;
+        unsigned long value = strtoul(p, &end, 0);
+        if (p[0] == '-' || errno == ERANGE || end == p || value > UINT32_MAX ||
+            (end && *end && !irc_trace_sep(*end))) {
+            fprintf(stderr, "[irc-trace] invalid address list '%s'; tracing disabled\n",
+                    spec);
+            g_irc_trace.count = 0;
+            return;
+        }
+        if (g_irc_trace.count >= IRC_TRACE_MAX_ADDRS) {
+            fprintf(stderr, "[irc-trace] address list exceeds %u entries; tracing disabled\n",
+                    IRC_TRACE_MAX_ADDRS);
+            g_irc_trace.count = 0;
+            return;
+        }
+        g_irc_trace.addr[g_irc_trace.count++] = (uint32_t)value;
+        p = end;
+    }
+    if (!g_irc_trace.count) {
+        fprintf(stderr, "[irc-trace] empty address list; tracing disabled\n");
+        return;
+    }
+    g_irc_trace.state = 1;
+    fprintf(stderr, "[irc-trace] enabled: %u address(es), limit %u\n",
+            g_irc_trace.count, g_irc_trace.limit);
+}
+
+static int irc_trace_match(uint32_t addr) {
+    if (g_irc_trace.state < 0) irc_trace_read_env();
+    if (g_irc_trace.state != 1) return 0;
+    for (unsigned i = 0; i < g_irc_trace.count; ++i)
+        if (g_irc_trace.addr[i] == addr) return 1;
+    return 0;
+}
+
+static int irc_trace_take(void) {
+    if (g_irc_trace.emitted >= g_irc_trace.limit) return 0;
+    ++g_irc_trace.emitted;
+    return 1;
+}
+
+static void irc_trace_enter(CPU *c, uint32_t addr, uint32_t end) {
+    if (!irc_trace_match(addr) || !irc_trace_take()) return;
+    fprintf(stderr,
+            "[irc-trace] enter func=%08lx end=%08lx depth=%u "
+            "eax=%08lx al=%02x ecx=%08lx edx=%08lx ebx=%08lx esp=%08lx "
+            "ebp=%08lx esi=%08lx edi=%08lx\n",
+            (unsigned long)addr, (unsigned long)end,
+            (unsigned)g_irc_frame_count,
+            (unsigned long)(c ? c->r[0] : 0), (unsigned)(c ? c->r[0] & 0xffu : 0),
+            (unsigned long)(c ? c->r[1] : 0), (unsigned long)(c ? c->r[2] : 0),
+            (unsigned long)(c ? c->r[3] : 0), (unsigned long)(c ? c->r[4] : 0),
+            (unsigned long)(c ? c->r[5] : 0), (unsigned long)(c ? c->r[6] : 0),
+            (unsigned long)(c ? c->r[7] : 0));
+}
+
+static void irc_trace_block(CPU *c, uint32_t func, uint32_t ip,
+                            const Flags *flags) {
+    if (!irc_trace_match(ip) || !irc_trace_take()) return;
+    fprintf(stderr,
+            "[irc-trace] block func=%08lx ip=%08lx "
+            "eax=%08lx al=%02x ecx=%08lx edx=%08lx ebx=%08lx esp=%08lx "
+            "ebp=%08lx esi=%08lx edi=%08lx flags=%u%u%u%u%u\n",
+            (unsigned long)func, (unsigned long)ip,
+            (unsigned long)(c ? c->r[0] : 0), (unsigned)(c ? c->r[0] & 0xffu : 0),
+            (unsigned long)(c ? c->r[1] : 0), (unsigned long)(c ? c->r[2] : 0),
+            (unsigned long)(c ? c->r[3] : 0), (unsigned long)(c ? c->r[4] : 0),
+            (unsigned long)(c ? c->r[5] : 0), (unsigned long)(c ? c->r[6] : 0),
+            (unsigned long)(c ? c->r[7] : 0),
+            (unsigned)(flags ? flags->cf : 0), (unsigned)(flags ? flags->pf : 0),
+            (unsigned)(flags ? flags->zf : 0), (unsigned)(flags ? flags->sf : 0),
+            (unsigned)(flags ? flags->of : 0));
+}
 
 /* ---------------------------------------------------------------- bytes */
 
@@ -869,6 +996,7 @@ static void irc_run(CPU *c, uint32_t addr, uint32_t func_end) {
             rt_unimpl(c, ip, what);
         }
         HP_ADD(HP_FETCH, hp_fetch);
+        irc_trace_block(c, addr, ip, &f);
         uint32_t next = 0;
         if (trace) n3ds_a43f_trace_pre(c, b.start, addr, 1);
         ++n3ds_ir_blocks_run;
@@ -946,6 +1074,7 @@ static int irc_exec_common(N3dsIrc *irc, CPU *c, uint32_t addr, int allow_aot,
     g_irc_frames[g_irc_frame_count].slot = slot;
     g_irc_frame_count++;
 
+    irc_trace_enter(c, addr, idx->end);
     irc_run(c, addr, idx->end);
 
     g_irc_frame_count--;

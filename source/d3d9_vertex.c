@@ -125,14 +125,25 @@ int d9_decl_from_fvf(unsigned fvf,int allow_normal,D9Decl *decl,const char **why
     if(!decl){if(why)*why="null declaration output";return D9_INVALID;}
     D9Decl d={0};
     unsigned offset=0;
-    if(fvf&D9_FVF_XYZRHW){
+    /* D3DFVF_POSITION_MASK is 0x00e: XYZ=0x002, XYZRHW=0x004 and the blended
+     * forms XYZB1..XYZB5=0x006/0x008/0x00a/0x00c/0x00e.  Testing the XYZRHW bit
+     * alone admitted XYZB1 (0x006) and XYZB5 (0x00e) as XYZRHW FLOAT4, i.e. a
+     * skinned FVF silently became a transformed-position layout.  Match the
+     * whole mask and refuse the blended forms by name. */
+    switch(fvf&0x00eu){
+    case D9_FVF_XYZRHW:
         if(push_element(&d,0,D9_DECL_FLOAT4,D9_USAGE_POSITIONT,offset,why))return D9_INVALID;
         offset+=16;
-    }else if(fvf&D9_FVF_XYZ){
+        break;
+    case D9_FVF_XYZ:
         if(push_element(&d,0,D9_DECL_FLOAT3,D9_USAGE_POSITION,offset,why))return D9_INVALID;
         offset+=12;
-    }else{
+        break;
+    case 0:
         if(why)*why="FVF has no XYZ/XYZRHW position";
+        return D9_UNSUPPORTED;
+    default:
+        if(why)*why="blended-position FVF (XYZB1..XYZB5) needs a skinned declaration and a verified PICA VS; FVF bit pattern rejected";
         return D9_UNSUPPORTED;
     }
     if(fvf&D9_FVF_NORMAL){

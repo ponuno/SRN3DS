@@ -60,7 +60,10 @@ int main(void){swizzle();matrix();Mock m={0};D9Device *d=d9_create_device(&ops,&
     assert(!d9_texture_unlock_level(d,h,4)&&m.uploads==uploads);
     assert(!d9_texture_lock_level(d,h,4,&p,&pitch)&&((uint8_t *)p)[0]==0xab);
     assert(!d9_texture_unlock_readonly(d,h,4)&&m.uploads==uploads);
-    assert(d9_set_texture(d,h)==D9_INVALID); /* no level 0 upload */
+    /* A created-but-unfilled MANAGED texture is sampleable: the first bind
+     * publishes the CPU store (D3D9 uploads on demand). */
+    unsigned before_bind=m.uploads;
+    assert(!d9_set_texture(d,h)&&m.uploads==before_bind+1);
     assert(!d9_release_texture(d,h)&&d9_memory_used(d)==0);
     assert(d9_set_render_state(d,23,9)==D9_INVALID&&d9_set_sampler_state(d,7,3)==D9_INVALID);
     d9_destroy_device(d);assert(m.deleted==m.created);

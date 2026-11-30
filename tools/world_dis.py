@@ -7,11 +7,15 @@ Usage:
   python tools/world_dis.py 0x6a0ae0 0x6a0c40
   python tools/world_dis.py 0x6982c0 0x698400 --raw   # no detail (strings kept)
 """
+import os
 import struct
 import sys
 from pathlib import Path
 
-IMAGE = Path(r"E:\census_ir2\ir_container\_work\ir_container_input.bin")
+_default_image = Path(r"E:\census_ir2\ir_container\_work\ir_container_input.bin")
+if not _default_image.exists():
+    _default_image = Path(r"C:\SkyrimN3DS_build\ir_container\_work\ir_container_input.bin")
+IMAGE = Path(os.environ.get("N3DS_IR_IMAGE", str(_default_image)))
 
 
 def main(argv):

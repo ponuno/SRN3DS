@@ -7,12 +7,27 @@
 #include <string.h>
 
 #ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
 #define BSA_FSEEK _fseeki64
 #define BSA_FTELL _ftelli64
+/* Descriptor I/O for archive files: see the FileContext comment below. */
+#define BSA_OPEN_RO(p)      _open((p), _O_RDONLY | _O_BINARY)
+#define BSA_READ(fd, b, n)  _read((fd), (b), (unsigned)(n))
+#define BSA_SEEK_SET(fd, o) _lseeki64((fd), (__int64)(o), SEEK_SET)
+#define BSA_SEEK_END(fd)    _lseeki64((fd), 0, SEEK_END)
+#define BSA_CLOSE(fd)       _close(fd)
 #else
 #include <sys/types.h>
+#include <fcntl.h>
+#include <unistd.h>
 #define BSA_FSEEK fseeko
 #define BSA_FTELL ftello
+#define BSA_OPEN_RO(p)      open((p), O_RDONLY)
+#define BSA_READ(fd, b, n)  read((fd), (b), (n))
+#define BSA_SEEK_SET(fd, o) lseek((fd), (off_t)(o), SEEK_SET)
+#define BSA_SEEK_END(fd)    lseek((fd), 0, SEEK_END)
+#define BSA_CLOSE(fd)       close(fd)
 #endif
 
 /* Compact directory.  Paths stay in the archive: a lookup probes a u32
@@ -58,7 +73,8 @@ struct BsaArchive {
     void *ctx;
     void *owned_ctx;
     size_t owned_ctx_size;
-    FILE *file;
+    int fd;                     /* descriptor when file_open is set */
+    int file_open;
     uint64_t size;
     BsaOptions opt;
     BsaHeader header;
@@ -74,6 +90,12 @@ struct BsaArchive {
     int alloc_budget;
     uint8_t *page;
     size_t page_cap;
+    /* Second window: the directory walk alternates between the file-name block
+     * (read sequentially, one window) and each folder's name (a far offset).
+     * Sharing one window made every folder transition evict it and refill
+     * 32 KiB, which measured 48 s for one 2.9 GB archive on the device. */
+    uint8_t *page2;
+    size_t page2_off, page2_len;
     uint64_t page_off;
     size_t page_len;
     /* Compressed range LRU. */
@@ -683,6 +705,31 @@ static BsaStatus cache_read(const BsaArchive *archive, uint64_t offset,
                       reason, reason_cap);
 }
 
+/* Same contract as cache_read, on the folder-name window.  Falls back to a
+ * direct read when the second window could not be allocated. */
+static BsaStatus cache_read2(const BsaArchive *archive, uint64_t offset,
+                             void *dst, size_t bytes, char *reason,
+                             size_t reason_cap) {
+    BsaArchive *a = (BsaArchive *)(uintptr_t)archive;
+    if (!a->page2 || !bytes) return read_exact(a, offset, dst, bytes, reason,
+                                               reason_cap);
+    if (offset >= a->page2_off && offset - a->page2_off <= a->page2_len &&
+        bytes <= a->page2_len - (size_t)(offset - a->page2_off)) {
+        memcpy(dst, a->page2 + (size_t)(offset - a->page2_off), bytes);
+        return BSA_OK;
+    }
+    size_t want = a->page_cap;
+    if ((uint64_t)want > a->size - offset) want = (size_t)(a->size - offset);
+    if (!want) return BSA_ERR_BOUNDS;
+    BsaStatus st = read_exact(a, offset, a->page2, want, reason, reason_cap);
+    if (st != BSA_OK) { a->page2_len = 0; return st; }
+    a->page2_off = offset;
+    a->page2_len = want;
+    if (bytes > want) return BSA_ERR_BOUNDS;
+    memcpy(dst, a->page2, bytes);
+    return BSA_OK;
+}
+
 static const BsaFolderInternal *folder_for(const BsaArchive *a,
                                            uint32_t entry_index) {
     uint32_t lo = 0, hi = a->header.folder_count;
@@ -736,8 +783,8 @@ static BsaStatus folder_name_canon(const BsaArchive *archive,
         set_reason(reason, reason_cap, "stored folder name length is invalid");
         return BSA_ERR_NAME;
     }
-    BsaStatus st = cache_read(archive, f->name_at, raw, f->name_stored,
-                              reason, reason_cap);
+    BsaStatus st = cache_read2(archive, f->name_at, raw, f->name_stored,
+                               reason, reason_cap);
     if (st != BSA_OK) return st;
     uint32_t n = f->name_stored;
     if (raw[n - 1] == 0) --n;
@@ -1020,6 +1067,14 @@ static BsaStatus parse_directory(BsaArchive *a, char *reason, size_t reason_cap)
 
     uint32_t folder_name_bytes = 0;
     uint32_t entry_index = 0;
+    /* Folder records live in a different region than the folder names walked
+     * below.  A 16-byte cache_read per folder evicted the single page window on
+     * every iteration (two fills per folder), which measured 85 s for one 2.9 GB
+     * archive on the device.  Batch them through raw reads and leave the page
+     * window to the names. */
+    enum { FREC_BATCH = 256u };
+    uint8_t frecbuf[FREC_BATCH * 16u];
+    uint32_t frec_base = 0, frec_n = 0;
     for (uint32_t i = 0; i < h->folder_count; ++i) {
         uint8_t name_len_byte;
         BsaStatus st = cache_read(a, cursor, &name_len_byte, 1, reason,
@@ -1057,10 +1112,16 @@ static BsaStatus parse_directory(BsaArchive *a, char *reason, size_t reason_cap)
         size_t canon_len = canonical_path(raw, canon, sizeof canon);
         folder->name_length = (uint16_t)canon_len;
 
-        uint8_t rec[16];
-        st = cache_read(a, folder_records_at + (uint64_t)i * 16u, rec,
-                        sizeof rec, reason, reason_cap);
-        if (st != BSA_OK) return st;
+        if (i < frec_base || i - frec_base >= frec_n) {
+            uint32_t take = h->folder_count - i;
+            if (take > FREC_BATCH) take = FREC_BATCH;
+            st = read_exact(a, folder_records_at + (uint64_t)i * 16u, frecbuf,
+                            (size_t)take * 16u, reason, reason_cap);
+            if (st != BSA_OK) return st;
+            frec_base = i;
+            frec_n = take;
+        }
+        const uint8_t *rec = frecbuf + (size_t)(i - frec_base) * 16u;
         uint32_t count = get_u32(rec + 8);
         if (count > h->file_count - entry_index) {
             set_reason(reason, reason_cap,
@@ -1125,26 +1186,39 @@ static BsaStatus parse_directory(BsaArchive *a, char *reason, size_t reason_cap)
     h->data_start = cursor;
 
     /* Validate every record against the data area by streaming each folder's
-     * contiguous record block; nothing per-entry is kept. */
+     * contiguous record block; nothing per-entry is kept.  Batched on purpose:
+     * a 16-byte cache_read per record thrashed the single page window against
+     * the file-name walk that runs right after it (two reads per file), which
+     * measured 77 s for one 2.9 GB archive on the device.  read_exact also keeps
+     * the name window intact. */
+    enum { REC_BATCH = 256u };  /* 256 * 16 = 4 KiB */
+    uint8_t recbuf[REC_BATCH * 16u];
     for (uint32_t fi = 0; fi < h->folder_count; ++fi) {
         BsaFolderInternal *f = &a->folders[fi];
-        for (uint32_t j = 0; j < f->count; ++j) {
-            uint8_t rec[16];
-            BsaStatus st = cache_read(a, (uint64_t)f->records_at + (uint64_t)j * 16u,
-                                      rec, sizeof rec, reason, reason_cap);
+        uint32_t done = 0;
+        while (done < f->count) {
+            uint32_t n = f->count - done;
+            if (n > REC_BATCH) n = REC_BATCH;
+            BsaStatus st = read_exact(a,
+                                      (uint64_t)f->records_at + (uint64_t)done * 16u,
+                                      recbuf, (size_t)n * 16u, reason, reason_cap);
             if (st != BSA_OK) return st;
-            uint32_t stored = get_u32(rec + 8);
-            uint32_t off = get_u32(rec + 12);
-            uint32_t idx = f->first_entry + j;
-            if (off < h->data_start || off > a->size ||
-                (uint64_t)stored > a->size - off) {
-                set_reason(reason, reason_cap,
-                           "record %u data %u+%u is outside the data area %llu..%llu",
-                           idx, off, stored,
-                           (unsigned long long)h->data_start,
-                           (unsigned long long)a->size);
-                return BSA_ERR_BOUNDS;
+            for (uint32_t j = 0; j < n; ++j) {
+                const uint8_t *rec = recbuf + (size_t)j * 16u;
+                uint32_t stored = get_u32(rec + 8);
+                uint32_t off = get_u32(rec + 12);
+                uint32_t idx = f->first_entry + done + j;
+                if (off < h->data_start || off > a->size ||
+                    (uint64_t)stored > a->size - off) {
+                    set_reason(reason, reason_cap,
+                               "record %u data %u+%u is outside the data area %llu..%llu",
+                               idx, off, stored,
+                               (unsigned long long)h->data_start,
+                               (unsigned long long)a->size);
+                    return BSA_ERR_BOUNDS;
+                }
             }
+            done += n;
         }
     }
 
@@ -1349,6 +1423,7 @@ static BsaStatus archive_parse(BsaArchive *a, char *reason, size_t reason_cap) {
                       ? (size_t)a->size
                       : BSA_PAGE_CACHE_BYTES;
     a->page = (uint8_t *)malloc(a->page_cap);
+    a->page2 = (uint8_t *)malloc(a->page_cap);  /* optional: NULL means fallback */
     a->page_off = 0;
     a->page_len = 0;
 
@@ -1397,7 +1472,12 @@ BsaStatus bsa_open_reader(BsaReadAt read_at, void *ctx, uint64_t size,
 }
 
 typedef struct { const uint8_t *data; size_t size; } MemoryContext;
-typedef struct { FILE *file; } FileContext;
+/* Archive files are opened as descriptors, not FILE*s.  newlib's stdio pool is
+ * FOPEN_MAX (20) entries shared with the guest's own handles; keeping ~15 BSA
+ * archives there starved the engine late in the run - measured: the profile
+ * reads and the RendererInfo.txt write both failed with a saturated pool while
+ * the path was correct and the file existed. */
+typedef struct { int fd; } FileContext;
 
 static int memory_read_at(void *ctx, uint64_t offset, void *dst, size_t bytes) {
     MemoryContext *m = (MemoryContext *)ctx;
@@ -1406,11 +1486,15 @@ static int memory_read_at(void *ctx, uint64_t offset, void *dst, size_t bytes) {
     return 0;
 }
 
+/* Direct positional reads.  A 64 KiB read-ahead window was measured *slower*
+ * on the device (a missing-path resolve went from 163 s to 214 s): the
+ * directory walk jumps between far-apart name records, so a window per miss
+ * reads much more than it saves. */
 static int file_read_at(void *ctx, uint64_t offset, void *dst, size_t bytes) {
     FileContext *f = (FileContext *)ctx;
-    if (!f || !f->file) return -1;
-    if (BSA_FSEEK(f->file, (int64_t)offset, SEEK_SET) != 0) return -1;
-    return fread(dst, 1, bytes, f->file) == bytes ? 0 : -1;
+    if (!f || f->fd < 0) return -1;
+    if (BSA_SEEK_SET(f->fd, offset) < 0) return -1;
+    return (long)BSA_READ(f->fd, dst, bytes) == (long)bytes ? 0 : -1;
 }
 
 BsaStatus bsa_open_memory(const void *data, size_t size,
@@ -1442,8 +1526,8 @@ BsaStatus bsa_open_path(const char *path, const BsaOptions *options,
     }
     *out = NULL;
     errno = 0;
-    FILE *file = fopen(path, "rb");
-    if (!file) {
+    int fd = BSA_OPEN_RO(path);
+    if (fd < 0) {
         int e = errno;
         if (e == ENOENT || e == ENOTDIR) {
             set_reason(reason, reason_cap, "'%s' does not exist", path);
@@ -1453,42 +1537,39 @@ BsaStatus bsa_open_path(const char *path, const BsaOptions *options,
                    path, strerror(e), e);
         return BSA_ERR_ACCESS;
     }
-    if (BSA_FSEEK(file, 0, SEEK_END) != 0) {
-        fclose(file);
-        set_reason(reason, reason_cap, "cannot seek '%s'", path);
-        return BSA_ERR_IO;
-    }
-    int64_t end = BSA_FTELL(file);
+    int64_t end = (int64_t)BSA_SEEK_END(fd);
     if (end <= 0) {
-        fclose(file);
-        set_reason(reason, reason_cap, "'%s' is empty", path);
+        BSA_CLOSE(fd);
+        set_reason(reason, reason_cap, "'%s' is empty or unseekable", path);
         return BSA_ERR_TRUNCATED;
     }
     FileContext *ctx = (FileContext *)calloc(1, sizeof *ctx);
     if (!ctx) {
-        fclose(file);
+        BSA_CLOSE(fd);
         set_reason(reason, reason_cap, "out of memory opening '%s'", path);
         return BSA_ERR_IO;
     }
-    ctx->file = file;
+    ctx->fd = fd;
     BsaStatus st = bsa_open_reader(file_read_at, ctx, (uint64_t)end, options,
                                    out, reason, reason_cap);
-    if (st != BSA_OK) { free(ctx); fclose(file); return st; }
+    if (st != BSA_OK) { free(ctx); BSA_CLOSE(fd); return st; }
     (*out)->owned_ctx = ctx;
     (*out)->owned_ctx_size = sizeof *ctx;
-    (*out)->file = file;
+    (*out)->fd = fd;
+    (*out)->file_open = 1;
     return BSA_OK;
 }
 
 void bsa_close(BsaArchive *archive) {
     if (!archive) return;
-    if (archive->file) fclose(archive->file);
+    if (archive->file_open) BSA_CLOSE(archive->fd);
     free(archive->owned_ctx);
     free(archive->folders);
     free(archive->table);
     free(archive->tags);
     free(archive->name_checkpoints);
     free(archive->page);
+    free(archive->page2);
     for (size_t i = 0; i < BSA_RANGE_CACHE_SLOTS; ++i)
         free(archive->range[i].data);
     free(archive);

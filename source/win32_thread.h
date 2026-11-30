@@ -57,6 +57,12 @@ typedef struct { const char *dll, *name; GuestFn fn; } Win32ThreadDef;
  * main guest thread with the scheduler. No thread is created until CreateThread. */
 int win32_thread_init(GuestMemory *m);
 void win32_thread_shutdown(void);
+/* Device heartbeat driven by a real OS thread (tesv_slice_main starts it once
+ * the guest is mapped).  The interpreter hook only runs between blocks and
+ * activity() only on thread/sync shims, so one long lifted call after device
+ * creation otherwise produces no log at all and a live run looks dead.  Writes
+ * one line through fd 2, so it needs no stdio lock. */
+void win32_device_watchdog_beat(void);
 const Win32ThreadDef *win32_thread_defs(unsigned *count);
 uint32_t win32_thread_resolve(const char *dll, const char *name);
 const FnEntry *win32_thread_lookup(uint32_t addr);
@@ -97,7 +103,9 @@ int win32_thread_block(const uint32_t *handles, unsigned count, int wait_all,
 void win32_thread_wake(uint32_t handle);
 const char *win32_thread_deadlock_text(void);
 /* Monotonic milliseconds for Sleep/deadline bookkeeping. */
-uint64_t win32_thread_now_ms(void);
+uint64_t win32_thread_now_ms(void); /* guest clock (N3DS_VCLOCK or host) */
+uint64_t host_now_ms(void);         /* host wall clock (watchdog/trace) */
+int win32_thread_vclock_active(void);
 /* Blocking sleep that schedules other guest threads; INFINITE faults. */
 void win32_thread_sleep(uint32_t ms);
 /* Give other runnable guest threads a turn without blocking (Sleep(0)). */

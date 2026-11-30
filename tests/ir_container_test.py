@@ -4,6 +4,7 @@ Run from the repository root:
 
     .venv/Scripts/python.exe tests/ir_container_test.py
     .venv/Scripts/python.exe tests/ir_container_test.py --keep
+    .venv/Scripts/python.exe tests/ir_container_test.py --cc C:/msys64/ucrt64/bin/gcc.exe
 
 It compiles the real C decoder/packer, builds a container from the self-authored
 tests/ir_corpus.h image (no game data), then runs:
@@ -159,14 +160,33 @@ def build_preentry_input(out_path, include_cold=True):
     return len(payload)
 
 
+def build_gap_input(out_path):
+    """A complete record for an entry the slice table only reaches through the
+    tail-call gap fallback (the decoy entry at 0x401010 is inside the body)."""
+    base = 0x401000
+    image = bytes([
+        0xb8, 0x2a, 0x00, 0x00, 0x00,   # 401000: mov eax,42
+        0xe9, 0x08, 0x00, 0x00, 0x00,   # 401005: jmp 401012 (past the decoy)
+        0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+        0x83, 0xc0, 0x01,               # 401012: add eax,1
+        0xc3,                           # 401015: ret
+    ])
+    entry, end = 0x401000, 0x401016
+    payload = struct.pack('<IIII', 0x49524d31, base, len(image), 1) + image
+    payload += struct.pack('<IIIIIII', entry, end, 2, 0x401000, 0x40100a,
+                           0x401012, 0x401016)
+    Path(out_path).write_bytes(payload)
+    return len(payload)
+
+
 def run(cmd, cwd=None, env=None):
     p = subprocess.run([str(c) for c in cmd], cwd=cwd, capture_output=True,
                        text=True, env=env)
     return p
 
 
-def build(clang, srcs, out, extra=None, work=None):
-    cmd = [clang, "-std=gnu11", "-O1", "-g", "-Istaged", "-Isource", "-Ithird_party/lz4", "-Itests",
+def build(compiler, srcs, out, extra=None, work=None):
+    cmd = [compiler, "-std=gnu11", "-O1", "-g", "-Istaged", "-Isource", "-Ithird_party/lz4", "-Itests",
            "-fwrapv", "-fno-strict-aliasing", "-Wno-deprecated-declarations",
            "-Wno-format", "-Wno-unused-function", "-Wno-unused-variable"]
     if extra:
@@ -229,13 +249,17 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--out", type=Path, default=ROOT / "build_ir_container")
+    ap.add_argument("--cc", default=os.environ.get("CC", ""),
+                    help="C compiler path/name (default: clang, then $CC)")
     args = ap.parse_args()
 
-    clang = CLANG
-    if not clang.exists():
-        clang = Path(shutil.which("clang") or "")
-    if not clang.exists():
-        raise SystemExit("clang not found")
+    compiler = Path(args.cc) if args.cc else CLANG
+    if not compiler.exists():
+        compiler = Path(shutil.which(compiler.name) or shutil.which("clang") or "")
+    if not compiler.exists():
+        raise SystemExit("C compiler not found (use --cc or set CC)")
+    compiler = compiler.resolve()
+    print(f"compiler: {compiler}")
 
     work = args.out
     if work.exists() and not args.keep:
@@ -243,17 +267,17 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
 
     print(f"work: {work}")
-    packer = build(clang, [ROOT / "tests" / "ir_container_pack.c",
+    packer = build(compiler, [ROOT / "tests" / "ir_container_pack.c",
                            ROOT / "source" / "ir_decode.c",
                            ROOT / "source" / "ir_core.c"],
                    work / "ir_container_pack.exe")
-    integ = build(clang, [ROOT / "tests" / "ir_container_integrity.c",
+    integ = build(compiler, [ROOT / "tests" / "ir_container_integrity.c",
                           ROOT / "source" / "ir_container.c",
                           ROOT / "source" / "ir_core.c",
                           ROOT / "source" / "rep_movs.c",
                           ROOT / "staged" / "fpu.c"],
                   work / "ir_container_integrity.exe")
-    equiv = build(clang, [ROOT / "tests" / "ir_container_equiv.c",
+    equiv = build(compiler, [ROOT / "tests" / "ir_container_equiv.c",
                           ROOT / "source" / "ir_container.c",
                           ROOT / "source" / "ir_decode.c",
                           ROOT / "source" / "ir_exec.c",
@@ -265,7 +289,7 @@ def main():
                           ROOT / "staged" / "fpu.c",
                           ROOT / "tests" / "ir_aot_fixture.c"],
                   work / "ir_container_equiv.exe")
-    preentry = build(clang, [ROOT / "tests" / "ir_container_preentry.c",
+    preentry = build(compiler, [ROOT / "tests" / "ir_container_preentry.c",
                              ROOT / "source" / "ir_container.c",
                              ROOT / "source" / "ir_decode.c",
                              ROOT / "source" / "ir_exec.c",
@@ -276,7 +300,7 @@ def main():
                           ROOT / "third_party" / "lz4" / "lz4.c",
                              ROOT / "staged" / "fpu.c"],
                      work / "ir_container_preentry.exe")
-    preentry_dispatch = build(clang, [ROOT / "tests" / "ir_container_preentry_dispatch.c",
+    preentry_dispatch = build(compiler, [ROOT / "tests" / "ir_container_preentry_dispatch.c",
                                      ROOT / "source" / "guest.c",
                           ROOT / "source" / "guest_swap.c",
                           ROOT / "third_party" / "lz4" / "lz4.c",
@@ -288,7 +312,7 @@ def main():
                                      ROOT / "source" / "n3ds_lift_runtime.c",
                                      ROOT / "staged" / "fpu.c"],
                               work / "ir_container_preentry_dispatch.exe")
-    integration = build(clang, [ROOT / "tests" / "ir_container_integration.c",
+    integration = build(compiler, [ROOT / "tests" / "ir_container_integration.c",
                                 ROOT / "source" / "guest.c",
                           ROOT / "source" / "guest_swap.c",
                           ROOT / "third_party" / "lz4" / "lz4.c",
@@ -301,6 +325,18 @@ def main():
                                 ROOT / "staged" / "fpu.c",
                                 ROOT / "tests" / "ir_aot_fixture.c"],
                   work / "ir_container_integration.exe")
+    gap_dispatch = build(compiler, [ROOT / "tests" / "ir_gap_dispatch.c",
+                                ROOT / "source" / "guest.c",
+                          ROOT / "source" / "guest_swap.c",
+                          ROOT / "third_party" / "lz4" / "lz4.c",
+                                ROOT / "source" / "ir_container.c",
+                                ROOT / "source" / "ir_decode.c",
+                                ROOT / "source" / "ir_exec.c",
+                                ROOT / "source" / "ir_core.c",
+                          ROOT / "source" / "rep_movs.c",
+                                ROOT / "source" / "n3ds_lift_runtime.c",
+                                ROOT / "staged" / "fpu.c"],
+                  work / "ir_gap_dispatch.exe")
 
     inp = work / "corpus_input.bin"
     nfun, payload, macros = build_input(ROOT / "tests" / "ir_corpus.h", inp)
@@ -335,6 +371,88 @@ def main():
     if p.returncode != 0 or "IR container pre-entry dispatch PASS" not in p.stdout:
         print(p.stderr)
         return 1
+
+    print("== gap fallback must not shadow a complete container record ==")
+    gap_input = work / "gap_input.bin"
+    build_gap_input(gap_input)
+    gap_container = work / "gap.irc"
+    p = run([packer, gap_input, gap_container])
+    print(p.stdout.rstrip())
+    if p.returncode != 0:
+        print(p.stderr)
+        return 1
+    p = run([gap_dispatch, gap_container])
+    print(p.stdout.rstrip())
+    if p.returncode != 0 or "IR gap dispatch PASS" not in p.stdout:
+        print(p.stderr)
+        return 1
+
+    print("== targeted container trace ==")
+    trace_base = dict(os.environ)
+    trace_base.pop("N3DS_IRC_TRACE", None)
+    trace_base.pop("N3DS_IRC_TRACE_LIMIT", None)
+
+    def trace_records(stderr):
+        return [line for line in stderr.splitlines()
+                if line.startswith("[irc-trace]") and
+                (" enter " in line or " block " in line)]
+
+    trace_env = dict(trace_base, N3DS_IRC_TRACE="0x1010, 0x1000",
+                     N3DS_IRC_TRACE_LIMIT="8")
+    p = run([preentry, preentry_container, "preentry"], env=trace_env)
+    print(p.stdout.rstrip())
+    records = trace_records(p.stderr)
+    if p.returncode != 0 or len(records) != 3:
+        print("FAIL: targeted trace did not emit exactly entry + two blocks")
+        print(p.stderr)
+        return 1
+    if not any("enter func=00001010" in line and "al=ab" in line
+               for line in records):
+        print("FAIL: function-entry trace missed the pre-execution AL value")
+        print(p.stderr)
+        return 1
+    if not any("block func=00001010 ip=00001010" in line for line in records) or \
+       not any("block func=00001010 ip=00001000" in line and "al=00" in line
+               for line in records):
+        print("FAIL: targeted block trace missed the entry/cold block")
+        print(p.stderr)
+        return 1
+
+    p = run([preentry, preentry_container, "preentry"], env=trace_base)
+    if p.returncode != 0 or "[irc-trace]" in p.stderr:
+        print("FAIL: container trace is not silent by default")
+        print(p.stderr)
+        return 1
+
+    filter_env = dict(trace_base, N3DS_IRC_TRACE="0x1000",
+                      N3DS_IRC_TRACE_LIMIT="8")
+    p = run([preentry, preentry_container, "preentry"], env=filter_env)
+    records = trace_records(p.stderr)
+    if p.returncode != 0 or len(records) != 1 or \
+       "block func=00001010 ip=00001000" not in records[0]:
+        print("FAIL: exact block filter emitted an entry or unrelated block")
+        print(p.stderr)
+        return 1
+
+    limit_env = dict(trace_base, N3DS_IRC_TRACE="0x1010,0x1000",
+                     N3DS_IRC_TRACE_LIMIT="1")
+    p = run([preentry, preentry_container, "preentry"], env=limit_env)
+    records = trace_records(p.stderr)
+    if p.returncode != 0 or len(records) != 1 or \
+       "enter func=00001010" not in records[0]:
+        print("FAIL: trace record limit was not enforced")
+        print(p.stderr)
+        return 1
+
+    for bad_spec in ("0xZZ", "-1"):
+        bad_env = dict(trace_base, N3DS_IRC_TRACE=bad_spec)
+        p = run([preentry, preentry_container, "preentry"], env=bad_env)
+        if p.returncode != 0 or trace_records(p.stderr) or \
+           "invalid address list" not in p.stderr:
+            print(f"FAIL: malformed trace filter {bad_spec!r} was not rejected explicitly")
+            print(p.stderr)
+            return 1
+    print("targeted trace filtering/limit/disabled/malformed PASS")
 
     missing_input = work / "preentry_missing_input.bin"
     build_preentry_input(missing_input, include_cold=False)

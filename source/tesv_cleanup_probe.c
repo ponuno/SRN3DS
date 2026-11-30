@@ -1,0 +1,174 @@
+#include "tesv_cleanup_probe.h"
+#include "n3ds_lift_runtime.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CLEANUP_CALL_ADDR 0x00a5ce4eu
+#define CLEANUP_REAL_ADDR 0x009241a0u
+#define CLEANUP_STUB_ADDR 0x30000020u
+
+static const uint8_t cleanup_call_expected[5] = {
+    0xe8, 0x4d, 0x73, 0xec, 0xff
+};
+static int cleanup_patch_active;
+
+static void dump_bytes(const uint8_t *bytes, size_t count) {
+    if (!bytes) {
+        fprintf(stderr, "<unreadable>");
+        return;
+    }
+    for (size_t i = 0; i < count; ++i)
+        fprintf(stderr, "%s%02X", i ? " " : "", bytes[i]);
+}
+
+int tesv_cleanup_probe_install(GuestMemory *m) {
+    const char *enabled = getenv("TESV_CLEANUP_PTR_GUARD");
+    cleanup_patch_active = 0;
+    if (!enabled || strcmp(enabled, "1")) return 0;
+    if (!m) {
+        fprintf(stderr, "[cleanup-probe] REFUSED: null GuestMemory; no patch\n");
+        return -1;
+    }
+
+    uint8_t call[sizeof cleanup_call_expected];
+    int ok = guest_read(m, CLEANUP_CALL_ADDR, call, sizeof call) == 0;
+    if (!ok || memcmp(call, cleanup_call_expected, sizeof call)) {
+        fprintf(stderr,
+                "[cleanup-probe] REFUSED: 0x%08lx expected ",
+                (unsigned long)CLEANUP_CALL_ADDR);
+        dump_bytes(cleanup_call_expected, sizeof cleanup_call_expected);
+        fprintf(stderr, " got ");
+        dump_bytes(ok ? call : NULL, sizeof call);
+        fputc('\n', stderr);
+        return -1;
+    }
+
+    uint32_t rel = CLEANUP_STUB_ADDR - (CLEANUP_CALL_ADDR + 5u);
+    uint8_t patch[5] = {0xe8,
+                        (uint8_t)rel, (uint8_t)(rel >> 8),
+                        (uint8_t)(rel >> 16), (uint8_t)(rel >> 24)};
+    if (guest_write(m, CLEANUP_CALL_ADDR, patch, sizeof patch)) {
+        fprintf(stderr, "[cleanup-probe] REFUSED: patch write failed\n");
+        return -1;
+    }
+    cleanup_patch_active = 1;
+    fprintf(stderr,
+            "[cleanup-probe] MEASUREMENT ONLY: 0x%08lx call 0x%08lx -> "
+            "host guard 0x%08lx; invalid refs are skipped, not shippable\n",
+            (unsigned long)CLEANUP_CALL_ADDR,
+            (unsigned long)CLEANUP_REAL_ADDR,
+            (unsigned long)CLEANUP_STUB_ADDR);
+    return 0;
+}
+
+void tesv_cleanup_probe_stub(CPU *c) {
+    if (!c) return;
+    uint32_t ptr = c->r[1];
+    if (cleanup_patch_active && ptr && n3ds_lift_probe_ptr(ptr, 4)) {
+        rt_call(c, CLEANUP_REAL_ADDR);
+        return;
+    }
+    static unsigned skipped;
+    if (skipped < 16u || (skipped & 1023u) == 0u) {
+        fprintf(stderr,
+                "[cleanup-probe] MEASUREMENT ONLY: skip invalid release "
+                "ptr=%08lx esp=%08lx count=%u\n",
+                (unsigned long)ptr, (unsigned long)c->r[4], skipped + 1u);
+    }
+    ++skipped;
+    c->r[4] += 4u;   /* drop the guest call's return address */
+}
+
+/* ---- native-registry binder guard (measurement only) --------------------
+ * 0xc5daa0 iterates BSFixedString arrays at [this+0x18]/[this+0x28] and
+ * assigns each element with 0xa51280.  The data-driven corruption observed
+ * on 2026-11-29 leaves [this+0x18] as a small integer (e.g. 0x1c), so the
+ * assignment reads address 0x1c and faults.  When TESV_NATIVE_REG_GUARD=1,
+ * the call at 0xc5db43 is redirected here: a mapped source calls the real
+ * assignment, an unmapped one is skipped and logged.  This hides the corrupt
+ * registry entry; it is not shippable and leaks nothing (no allocation is
+ * involved), but script/native registrations may be incomplete afterwards. */
+#define NATIVE_REG_CALL_ADDR 0x00c5db43u
+#define NATIVE_REG_REAL_ADDR 0x00a51280u
+#define NATIVE_REG_STUB_ADDR 0x30000030u
+static const uint8_t native_reg_call_expected[5] = {
+    0xe8, 0x38, 0x37, 0xdf, 0xff
+};
+static int native_reg_patch_active;
+static GuestMemory *native_reg_mem;
+
+int tesv_native_reg_guard_install(GuestMemory *m) {
+    const char *enabled = getenv("TESV_NATIVE_REG_GUARD");
+    native_reg_patch_active = 0;
+    native_reg_mem = m;
+    if (!enabled || strcmp(enabled, "1")) return 0;
+    if (!m) {
+        fprintf(stderr, "[native-reg] REFUSED: null GuestMemory; no patch\n");
+        return -1;
+    }
+    uint8_t call[sizeof native_reg_call_expected];
+    int ok = guest_read(m, NATIVE_REG_CALL_ADDR, call, sizeof call) == 0;
+    if (!ok || memcmp(call, native_reg_call_expected, sizeof call)) {
+        fprintf(stderr, "[native-reg] REFUSED: 0x%08lx expected ",
+                (unsigned long)NATIVE_REG_CALL_ADDR);
+        dump_bytes(native_reg_call_expected, sizeof native_reg_call_expected);
+        fprintf(stderr, " got ");
+        dump_bytes(ok ? call : NULL, sizeof call);
+        fputc('\n', stderr);
+        return -1;
+    }
+    uint32_t rel = NATIVE_REG_STUB_ADDR - (NATIVE_REG_CALL_ADDR + 5u);
+    uint8_t patch[5] = {0xe8,
+                        (uint8_t)rel, (uint8_t)(rel >> 8),
+                        (uint8_t)(rel >> 16), (uint8_t)(rel >> 24)};
+    if (guest_write(m, NATIVE_REG_CALL_ADDR, patch, sizeof patch)) {
+        fprintf(stderr, "[native-reg] REFUSED: patch write failed\n");
+        return -1;
+    }
+    native_reg_patch_active = 1;
+    fprintf(stderr,
+            "[native-reg] MEASUREMENT ONLY: 0x%08lx assignment 0x%08lx -> host "
+            "guard 0x%08lx; unmapped source arrays are skipped, not shippable\n",
+            (unsigned long)NATIVE_REG_CALL_ADDR,
+            (unsigned long)NATIVE_REG_REAL_ADDR,
+            (unsigned long)NATIVE_REG_STUB_ADDR);
+    return 0;
+}
+
+void tesv_native_reg_stub(CPU *c) {
+    if (!c) return;
+    uint32_t src = 0u;
+    if (native_reg_mem) (void)guest_read32(native_reg_mem, c->r[4] + 4u, &src);
+    if (native_reg_patch_active && src && n3ds_lift_probe_ptr(src, 1u)) {
+        rt_call(c, NATIVE_REG_REAL_ADDR);
+        return;
+    }
+    static unsigned skipped;
+    if (skipped < 16u || (skipped & 1023u) == 0u) {
+        fprintf(stderr,
+                "[native-reg] MEASUREMENT ONLY: skip unmapped element src=%08lx "
+                "dst=%08lx esp=%08lx count=%u\n",
+                (unsigned long)src, (unsigned long)c->r[1],
+                (unsigned long)c->r[4], skipped + 1u);
+        /* The binder's `this` is esi.  Dump enough of it to name the class and
+         * see which field holds the real array pointer. */
+        uint32_t self = c->r[6];
+        uint32_t w[12] = {0};
+        if (native_reg_mem && self)
+            for (unsigned i = 0; i < 12; ++i)
+                (void)guest_read32(native_reg_mem, self + 4u * i, &w[i]);
+        fprintf(stderr,
+                "[native-reg] this=%08lx +00=%08lx +04=%08lx +08=%08lx "
+                "+0c=%08lx +10=%08lx +14=%08lx +18=%08lx +1c=%08lx "
+                "+20=%08lx +24=%08lx +28=%08lx +2c=%08lx\n",
+                (unsigned long)self, (unsigned long)w[0], (unsigned long)w[1],
+                (unsigned long)w[2], (unsigned long)w[3], (unsigned long)w[4],
+                (unsigned long)w[5], (unsigned long)w[6], (unsigned long)w[7],
+                (unsigned long)w[8], (unsigned long)w[9], (unsigned long)w[10],
+                (unsigned long)w[11]);
+    }
+    ++skipped;
+    c->r[4] += 8u;   /* drop the return address and the stdcall argument */
+}

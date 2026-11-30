@@ -25,6 +25,9 @@
 #include "d3d9_pica_vs_blit_table.inc"
 /* Wide-varying world VS: packed D3D TEXCOORD rank map, paired PS contract. */
 #include "d3d9_pica_vs_wide_table.inc"
+/* Emitted-verified programs the owning pack left draw-disabled: selectable by
+ * exact hash, never executable, named draw refusal. */
+#include "d3d9_pica_vs_plan_table.inc"
 
 /* ------------------------------------------------------------------------- */
 /* SHA-256 (FIPS 180-4), used to pin the embedded .shbin bytes. */
@@ -171,6 +174,45 @@ const D9PicaVsProgram *d9_pica_vs_lookup(const char *sha256_hex) {
     return NULL;
 }
 
+/* Non-executable catalogue: emitted-verified programs the pack left
+ * draw-disabled.  Selection is exact-hash only, and a row is never returned by
+ * d9_pica_vs_lookup(), so it can never be uploaded by the draw path. */
+static const D9PicaVsPlan *d9_pica_vs_plan_active = d9_pica_vs_plan_entries;
+static unsigned d9_pica_vs_plan_active_count = D9_PICA_VS_PLAN_ENTRY_COUNT;
+
+unsigned d9_pica_vs_plan_count(void) {
+    return d9_pica_vs_plan_active_count;
+}
+
+const D9PicaVsPlan *d9_pica_vs_plan_at(unsigned index) {
+    if (index >= d9_pica_vs_plan_active_count) return NULL;
+    return &d9_pica_vs_plan_active[index];
+}
+
+const D9PicaVsPlan *d9_pica_vs_plan_lookup(const char *sha256_hex) {
+    if (!sha256_hex || strlen(sha256_hex) != 64) return NULL;
+    for (unsigned i = 0; i < d9_pica_vs_plan_active_count; ++i)
+        if (d9_pica_vs_sha256_equal(d9_pica_vs_plan_active[i].sha256,
+                                    sha256_hex))
+            return &d9_pica_vs_plan_active[i];
+    return NULL;
+}
+
+#ifdef D9_PICA_VS_TEST_HOOKS
+int d9_pica_vs_test_set_plans(const D9PicaVsPlan *rows, unsigned count) {
+    if (!rows || !count) {
+        d9_pica_vs_plan_active = d9_pica_vs_plan_entries;
+        d9_pica_vs_plan_active_count = D9_PICA_VS_PLAN_ENTRY_COUNT;
+        return 0;
+    }
+    for (unsigned i = 0; i < count; ++i)
+        if (!rows[i].sha256 || strlen(rows[i].sha256) != 64) return -1;
+    d9_pica_vs_plan_active = rows;
+    d9_pica_vs_plan_active_count = count;
+    return 0;
+}
+#endif
+
 static uint32_t le32(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
            (uint32_t)p[3] << 24;
@@ -276,18 +318,33 @@ int d9_pica_vs_validate(const D9PicaVsProgram *program,
                      program->id);
         return -1;
     }
+    /* The declared-slot budget is part of the contract: one entry per D3D
+     * declaration semantic.  A plan that needs more is refused, never
+     * truncated to the first seven. */
+    if (program->attr_count > D9_PICA_VS_MAX_VARYINGS) {
+        if (why && why_size)
+            snprintf(why, why_size,
+                     "plan %s: %u declared varying slots exceed the %u-slot limit",
+                     program->id, program->attr_count,
+                     D9_PICA_VS_MAX_VARYINGS);
+        return -1;
+    }
     uint32_t seen = 0;
     for (unsigned a = 0; a < program->attr_count; ++a) {
         const D9PicaVsAttr *attr = &program->attrs[a];
         if (attr->reg >= 16u || !attr->components || attr->components > 4u ||
             attr->decl_type == 0 || attr->format > D9_PICA_VS_FMT_UBYTE_NORM ||
-            attr->attr > D9_PICA_VS_ATTR_BINORMAL || (seen & (1u << attr->reg))) {
+            attr->attr > D9_PICA_VS_ATTR_BINORMAL || attr->usage_index > 15u ||
+            (seen & (1u << attr->reg))) {
             if (why && why_size)
                 snprintf(why, why_size,
-                         "plan %s: attribute %u has an invalid register/format",
+                         "plan %s: attribute %u has an invalid register/format/usage index",
                          program->id, a);
             return -1;
         }
+        /* The same semantic may feed more than one PICA register (for example
+         * `ui.vs.1d758c12` loads TEXCOORD0 into v1 and v2); the register, not
+         * the semantic, must be unique. */
         seen |= 1u << attr->reg;
     }
     return 0;
@@ -320,8 +377,8 @@ enum { D9_USAGE_BLENDWEIGHT_ = 1, D9_USAGE_BLENDINDICES_ = 2,
        D9_USAGE_NORMAL_ = 3, D9_USAGE_TANGENT_ = 6,
        D9_USAGE_BINORMAL_ = 7 };
 
-static unsigned attr_usage(const D9PicaVsAttr *attr) {
-    switch (attr->attr) {
+static unsigned attr_id_usage(unsigned attr) {
+    switch (attr) {
     case D9_PICA_VS_ATTR_POSITION: return D9_USAGE_POSITION;
     case D9_PICA_VS_ATTR_BLENDWEIGHT: return D9_USAGE_BLENDWEIGHT_;
     case D9_PICA_VS_ATTR_BLENDINDICES: return D9_USAGE_BLENDINDICES_;
@@ -334,18 +391,32 @@ static unsigned attr_usage(const D9PicaVsAttr *attr) {
     }
 }
 
-static const char *attr_name(const D9PicaVsAttr *attr) {
-    switch (attr->attr) {
-    case D9_PICA_VS_ATTR_POSITION: return "position";
-    case D9_PICA_VS_ATTR_BLENDWEIGHT: return "blendweight";
-    case D9_PICA_VS_ATTR_BLENDINDICES: return "blendindices";
-    case D9_PICA_VS_ATTR_TEXCOORD: return "texcoord";
-    case D9_PICA_VS_ATTR_COLOR: return "color";
-    case D9_PICA_VS_ATTR_NORMAL: return "normal";
-    case D9_PICA_VS_ATTR_TANGENT: return "tangent";
-    case D9_PICA_VS_ATTR_BINORMAL: return "binormal";
-    default: return "attribute";
+static unsigned attr_usage(const D9PicaVsAttr *attr) {
+    return attr_id_usage(attr->attr);
+}
+
+/* D3D usage value -> name, for a declaration element the plan does not read.
+ * Returns NULL for a usage the PICA contract does not model. */
+static const char *d3d_usage_name(unsigned usage) {
+    switch (usage) {
+    case D9_USAGE_POSITION: return "position";
+    case D9_USAGE_BLENDWEIGHT_: return "blendweight";
+    case D9_USAGE_BLENDINDICES_: return "blendindices";
+    case D9_USAGE_NORMAL_: return "normal";
+    case D9_USAGE_TEXCOORD: return "texcoord";
+    case D9_USAGE_TANGENT_: return "tangent";
+    case D9_USAGE_BINORMAL_: return "binormal";
+    case D9_USAGE_COLOR: return "color";
+    default: return NULL;
     }
+}
+
+/* "<usage><index>" (texcoord3) or "usage <n> index <i>" when unnamed. */
+static void decl_semantic(char *buf, size_t cap, unsigned usage,
+                          unsigned usage_index) {
+    const char *name = d3d_usage_name(usage);
+    if (name) snprintf(buf, cap, "%s%u", name, usage_index);
+    else snprintf(buf, cap, "usage %u index %u", usage, usage_index);
 }
 
 int d9_pica_vs_declare(const D9PicaVsProgram *program, const D9Decl *decl,
@@ -359,6 +430,23 @@ int d9_pica_vs_declare(const D9PicaVsProgram *program, const D9Decl *decl,
     if (decl->count == 0) {
         if (why && why_size)
             snprintf(why, why_size, "plan %s: no active vertex declaration", program->id);
+        return -1;
+    }
+    /* The declared-slot budget is checked here as well as in validate(): a
+     * caller may hand the loader a program that was never validated. */
+    if (!program->attr_count) {
+        if (why && why_size)
+            snprintf(why, why_size, "plan %s: no declared attribute slots",
+                     program->id);
+        return -1;
+    }
+    if (program->attr_count > D9_PICA_VS_MAX_VARYINGS ||
+        program->attr_count > D9_PICA_VS_MAX_ATTRS) {
+        if (why && why_size)
+            snprintf(why, why_size,
+                     "plan %s: %u declared varying slots exceed the %u-slot limit",
+                     program->id, program->attr_count,
+                     D9_PICA_VS_MAX_VARYINGS);
         return -1;
     }
     /* One stream only: the PICA loader set is bound to one buffer. */
@@ -378,6 +466,8 @@ int d9_pica_vs_declare(const D9PicaVsProgram *program, const D9Decl *decl,
     for (unsigned a = 0; a < program->attr_count; ++a) {
         const D9PicaVsAttr *attr = &program->attrs[a];
         const D9VertexElement *found = NULL;
+        char want[40];
+        decl_semantic(want, sizeof want, attr_usage(attr), attr->usage_index);
         for (unsigned i = 0; i < decl->count; ++i) {
             const D9VertexElement *e = &decl->elements[i];
             if (e->stream == 0xff) continue;
@@ -385,8 +475,8 @@ int d9_pica_vs_declare(const D9PicaVsProgram *program, const D9Decl *decl,
             if (found) {
                 if (why && why_size)
                     snprintf(why, why_size,
-                             "plan %s: duplicate usage %u in the declaration",
-                             program->id, e->usage);
+                             "plan %s: duplicate %s in the declaration",
+                             program->id, want);
                 return -1;
             }
             found = e;
@@ -395,7 +485,24 @@ int d9_pica_vs_declare(const D9PicaVsProgram *program, const D9Decl *decl,
             if (why && why_size)
                 snprintf(why, why_size,
                          "plan %s: declaration has no %s element (required as v%u)",
-                         program->id, attr_name(attr), attr->reg);
+                         program->id, want, attr->reg);
+            return -1;
+        }
+        /* The decoded wide-fetch contract has one FLOAT2 field for each of
+         * TEXCOORD1..4.  The menu FLOAT1..4 compatibility applies to index 0
+         * only: accepting FLOAT3/FLOAT4/integer data here would silently
+         * truncate or reinterpret a wide source. */
+        if (attr->attr == D9_PICA_VS_ATTR_TEXCOORD && attr->usage_index > 0u &&
+            (found->type != D9_DECL_FLOAT2 ||
+             attr->decl_type != D9_DECL_FLOAT2 ||
+             attr->components != 2u ||
+             attr->format != D9_PICA_VS_FMT_FLOAT)) {
+            if (why && why_size)
+                snprintf(why, why_size,
+                         "plan %s: %s wide fetch source requires FLOAT2 with 2 FLOAT components "
+                         "(declaration type %u, plan type %u, components %u, format %u)",
+                         program->id, want, found->type, attr->decl_type,
+                         attr->components, attr->format);
             return -1;
         }
         if (found->type != attr->decl_type) {
@@ -416,7 +523,7 @@ int d9_pica_vs_declare(const D9PicaVsProgram *program, const D9Decl *decl,
                 if (why && why_size)
                     snprintf(why, why_size,
                              "plan %s: %s element type %u != required %u",
-                             program->id, attr_name(attr), found->type,
+                             program->id, want, found->type,
                              attr->decl_type);
                 return -1;
             }
@@ -425,14 +532,14 @@ int d9_pica_vs_declare(const D9PicaVsProgram *program, const D9Decl *decl,
             if (why && why_size)
                 snprintf(why, why_size,
                          "plan %s: %s offset %u is not 4-byte aligned",
-                         program->id, attr_name(attr), found->offset);
+                         program->id, want, found->offset);
             return -1;
         }
         if (decl_type_components(found->type) < attr->components) {
             if (why && why_size)
                 snprintf(why, why_size,
                          "plan %s: %s supplies %u component(s), shader loads %u",
-                         program->id, attr_name(attr),
+                         program->id, want,
                          decl_type_components(found->type), attr->components);
             return -1;
         }
@@ -443,30 +550,40 @@ int d9_pica_vs_declare(const D9PicaVsProgram *program, const D9Decl *decl,
         loader->components = attr->components;
         loader->format = attr->format;
         loader->reg = attr->reg;
+        loader->usage_index = attr->usage_index;
+        loader->decl_type = found->type;
         out->mask |= 1u << attr->reg;
     }
-    /* No silent drops: every declared usage must belong to the emitted
-     * program.  A declaration element the shader never reads is a contract
-     * mismatch, not something to ignore.  The GFx menu family is the
-     * exception: Scaleform declarations are shared between programs and may
-     * carry elements a particular program does not read; only the emitted
-     * inputs are loaded. */
-    if (program->bone_rows == 0) return 0;
+    /* No silent drops: every declared element must belong to the emitted
+     * program, by usage *and* usage index.  A declaration element the shader
+     * never reads is a contract mismatch, not something to ignore; that is how
+     * a TEXCOORD5 declaration element is refused when the plan declares only
+     * texcoord0..4.
+     *
+     * The GFx menu family keeps its documented exception: Scaleform shares one
+     * declaration between programs, so an element whose *usage* the program
+     * reads nowhere (normal0 in the menu declaration, for example) is ignored
+     * there.  An element whose usage the program does read, but with a
+     * different index, is a slot the plan does not declare and is refused by
+     * name for every program class -- index 0 is never substituted. */
     for (unsigned i = 0; i < decl->count; ++i) {
         const D9VertexElement *e = &decl->elements[i];
         if (e->stream == 0xff) continue;
-        int known = 0;
-        for (unsigned a = 0; a < program->attr_count; ++a)
-            if (e->usage == attr_usage(&program->attrs[a]) &&
-                e->usage_index == program->attrs[a].usage_index)
-                known = 1;
-        if (!known) {
-            if (why && why_size)
-                snprintf(why, why_size,
-                         "plan %s: declaration usage %u is not an input of the emitted shader",
-                         program->id, e->usage);
-            return -1;
+        int known = 0, share_usage = 0;
+        for (unsigned a = 0; a < program->attr_count; ++a) {
+            if (e->usage != attr_usage(&program->attrs[a])) continue;
+            share_usage = 1;
+            if (e->usage_index == program->attrs[a].usage_index) known = 1;
         }
+        if (known) continue;
+        if (program->bone_rows == 0 && !share_usage) continue;
+        char semantic[40];
+        decl_semantic(semantic, sizeof semantic, e->usage, e->usage_index);
+        if (why && why_size)
+            snprintf(why, why_size,
+                     "plan %s: declaration %s is not an input of the emitted shader",
+                     program->id, semantic);
+        return -1;
     }
     return 0;
 }
@@ -569,6 +686,36 @@ int d9_pica_vs_gate(const D9PicaVsProgram *program, const D9Decl *decl,
         if (why && why_size) snprintf(why, why_size, "%s", step);
         return -1;
     }
+    /* A declaration slot the packed fetch cannot fill is refused here, by
+     * name, before any bank/backend work.  TEXCOORD1..4 have their own FLOAT2
+     * sources; nothing may reuse TEXCOORD0 for a higher semantic, another
+     * attribute, or an unsupported wide type. */
+    {
+        int unsourced = d9_pica_vs_unsourced(out_decl);
+        if (unsourced >= 0) {
+            const D9PicaVsLoader *l = &out_decl->loader[unsourced];
+            char semantic[40];
+            decl_semantic(semantic, sizeof semantic, attr_id_usage(l->attr),
+                          l->usage_index);
+            if (why && why_size) {
+                if (l->attr == D9_PICA_VS_ATTR_TEXCOORD && l->usage_index > 4u)
+                    snprintf(why, why_size,
+                             "PICA VS %s: declaration %s maps to v%u, but TEXCOORD%u is beyond the TEXCOORD0..4 wide-fetch sources",
+                             program->id, semantic, l->reg, l->usage_index);
+                else if (l->attr == D9_PICA_VS_ATTR_TEXCOORD && l->usage_index > 0u)
+                    snprintf(why, why_size,
+                             "PICA VS %s: declaration %s maps to v%u, but the wide fetch requires FLOAT2 with 2 FLOAT components "
+                             "(declaration type %u, components %u, format %u)",
+                             program->id, semantic, l->reg, l->decl_type,
+                             l->components, l->format);
+                else
+                    snprintf(why, why_size,
+                             "PICA VS %s: declaration %s maps to v%u, but the packed fetch has no source for usage index %u",
+                             program->id, semantic, l->reg, l->usage_index);
+            }
+            return -1;
+        }
+    }
     if (d9_pica_vs_bank(program, out_bank, step, sizeof step)) {
         if (why && why_size) snprintf(why, why_size, "%s", step);
         return -1;
@@ -600,7 +747,7 @@ static unsigned attr_component_size(uint8_t format, unsigned components) {
 
 unsigned d9_pica_vs_vertex_stride(const D9PicaVsDecl *decl) {
     unsigned stride = 0;
-    if (!decl) return 0;
+    if (!decl || decl->count > D9_PICA_VS_MAX_VARYINGS) return 0;
     for (unsigned i = 0; i < decl->count; ++i) {
         unsigned size = attr_component_size(decl->loader[i].format,
                                             decl->loader[i].components);
@@ -608,6 +755,27 @@ unsigned d9_pica_vs_vertex_stride(const D9PicaVsDecl *decl) {
         stride += size;
     }
     return stride;
+}
+
+int d9_pica_vs_unsourced(const D9PicaVsDecl *decl) {
+    if (!decl) return -1;
+    /* POSITION0, COLOR0, NORMAL0, TANGENT0, BINORMAL0, BLENDWEIGHT0 and
+     * BLENDINDICES0 have exactly one source each.  TEXCOORD0..4 each have
+     * their own FLOAT2 pair; higher indices and non-FLOAT2 wide sources are
+     * named here instead of being pasted from texcoord0. */
+    for (unsigned i = 0; i < decl->count; ++i) {
+        const D9PicaVsLoader *loader = &decl->loader[i];
+        if (loader->attr == D9_PICA_VS_ATTR_TEXCOORD) {
+            if (loader->usage_index > 4u) return (int)i;
+            if (loader->usage_index > 0u &&
+                (loader->decl_type != D9_DECL_FLOAT2 ||
+                 loader->components != 2u ||
+                 loader->format != D9_PICA_VS_FMT_FLOAT)) return (int)i;
+        } else if (loader->usage_index) {
+            return (int)i;
+        }
+    }
+    return -1;
 }
 
 uint64_t d9_pica_vs_bufinfo_permutation(const D9PicaVsDecl *decl) {
@@ -623,7 +791,15 @@ static const float *attr_source(const D9PicaVsLoader *loader,
     switch (loader->attr) {
     case D9_PICA_VS_ATTR_POSITION: return &v->x;
     case D9_PICA_VS_ATTR_BLENDWEIGHT: return v->weight;
-    case D9_PICA_VS_ATTR_TEXCOORD: return &v->u;
+    case D9_PICA_VS_ATTR_TEXCOORD:
+        switch (loader->usage_index) {
+        case 0u: return &v->u;
+        case 1u: return &v->u1;
+        case 2u: return &v->u2;
+        case 3u: return &v->u3;
+        case 4u: return &v->u4;
+        default: return NULL;
+        }
     case D9_PICA_VS_ATTR_COLOR: return &v->r;
     case D9_PICA_VS_ATTR_NORMAL: return &v->nx;
     case D9_PICA_VS_ATTR_TANGENT: return &v->tx;
@@ -634,7 +810,12 @@ static const float *attr_source(const D9PicaVsLoader *loader,
 
 int d9_pica_vs_pack_vertex(const D9PicaVsDecl *decl, const D9SkinVertex *v,
                            uint8_t *dst) {
-    if (!decl || !v || !dst) return -1;
+    if (!decl || !v || !dst || !decl->count ||
+        decl->count > D9_PICA_VS_MAX_VARYINGS) return -1;
+    /* Validate the whole source contract before writing any bytes.  In
+     * particular, TEXCOORD1..4 select their own fields and TEXCOORD5+/another
+     * attribute's index 1 can never fall back to texcoord0. */
+    if (d9_pica_vs_unsourced(decl) >= 0) return -1;
     unsigned offset = 0;
     for (unsigned i = 0; i < decl->count; ++i) {
         const D9PicaVsLoader *loader = &decl->loader[i];
@@ -748,6 +929,22 @@ int d9_pica_vs_device_bind(D9PicaVsDevice *device,
                      "PICA VS program %s does not match the loaded device/declaration",
                      program->id);
         return -1;
+    }
+    {
+        int unsourced = d9_pica_vs_unsourced(decl);
+        if (unsourced >= 0) {
+            const D9PicaVsLoader *l = &decl->loader[unsourced];
+            char semantic[40];
+            decl_semantic(semantic, sizeof semantic, attr_id_usage(l->attr),
+                          l->usage_index);
+            if (why && why_size)
+                snprintf(why, why_size,
+                         "plan %s: loader %s on v%u has no supported packed-fetch source "
+                         "(usage index %u, declaration type %u, components %u, format %u)",
+                         program->id, semantic, l->reg, l->usage_index,
+                         l->decl_type, l->components, l->format);
+            return -1;
+        }
     }
     if (row_count < program->uniform_rows) {
         if (why && why_size)

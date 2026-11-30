@@ -398,6 +398,9 @@ MenuBsaStatus menu_bsa_resolve_ex(GuestHeap *heap,
                         bsa_status_name(st), archive_reason);
             goto done;
         }
+        fprintf(stderr, "[menu-bsa] open '%s' index=%llu bytes\n",
+                name ? name : "<unnamed>",
+                (unsigned long long)bsa_index_bytes(archives[i]));
         index_total += bsa_index_bytes(archives[i]);
         if (index_total > total_index_budget) {
             result_fail(out, MENU_BSA_BUDGET,

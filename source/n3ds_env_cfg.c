@@ -1,4 +1,4 @@
-#include "n3ds_env_cfg.h"
+﻿#include "n3ds_env_cfg.h"
 
 #include <ctype.h>
 #include <stdlib.h>
@@ -25,6 +25,14 @@ static const char *const supported_keys[] = {
     "N3DS_IRC_REQUIRED",
     "N3DS_IRC_CACHE_BYTES",
     "N3DS_IRC_CACHE_RECORDS",
+    "N3DS_IRC_TRACE",
+    "N3DS_IRC_TRACE_LIMIT",
+    "N3DS_IR_TRACE",
+    "N3DS_IR_TRACE_LIMIT",
+    "N3DS_CALL_TRACE",
+    "N3DS_CALL_TRACE_LIMIT",
+    "N3DS_DUMP_ADDR",
+    "TESV_CLEANUP_PTR_GUARD",
     "N3DS_IR_CACHE_MB",
     "N3DS_MEM_EVERY",
     "N3DS_SWAP",
@@ -33,7 +41,48 @@ static const char *const supported_keys[] = {
     "N3DS_INDIRECT_TRACE",
     "N3DS_RT_TRACE",
     "TESV_MEMPROBE",
+    /* Diagnostic startup switches used by the menu investigation; all are
+     * measurement-only and never change DevCaps. */
+    "TESV_FORCE_MENU",
+    "TESV_NATIVE_REG_GUARD",
+    "TESV_BINK_NO_DECODER",
+    /* Device log volume: the boot loop repeats the same D3D9 refusal ~10^5
+     * times per run and every line lands on the SD card.  The same collapse
+     * the host runner uses is reachable from the allowlisted cfg file. */
+    "N3DS_D3D9_QUIET",
+    /* Device progress signal and one-shot thread dump (win32_thread.c): the
+     * 3DS has no watchdog thread, so these drive the scheduler heartbeat. */
+    "TESV_BEAT_MS",
+    "TESV_DUMP_AFTER_MS",
+    /* Host-call watchdog threshold (win32_shims.c): logs any guest -> host call
+     * that blocks at or above this many milliseconds. */
+    "TESV_SLOW_CALL_MS",
+    /* One line per GetPrivateProfileStringA/IntA lookup (win32_shims.c): the
+     * engine's INI reads decide the back-buffer size, and the device has no
+     * console to ask. */
+    "TESV_INI_TRACE",
+    /* Measurement-only bundle: enables the host runner's D3D9 diagnostic
+     * probes from the device cfg while the individual switch names stay
+     * outside this allowlist. */
+    "TESV_DIAG_PROBES",
+    /* Audio backend selection: the ndsp path crashed once during init on the
+     * device, and a rendering diagnostic does not need sound. */
+    "N3DS_AUDIO",
+    /* File-system probe block in tesv_slice_main.c (off by default). */
+    "TESV_FS_PROBE",
+    /* 804 MHz/L2 speed-up request (default on; 0 skips osSetSpeedupEnable). */
+    "N3DS_SPEEDUP",
+    /* Text console on the top screen (default off: consoleInit crashes). */
+    "N3DS_CONSOLE",
+    "N3DS_SLICE_MS",
 };
+
+/* The allowlist must fit the per-file entry table: a supported key beyond the
+ * capacity is dropped instead of applied, which is invisible in a device log
+ * except for the generic "ignored" count. */
+_Static_assert(sizeof supported_keys / sizeof supported_keys[0] <=
+                   N3DS_ENV_CFG_MAX_ENTRIES,
+               "N3DS_ENV_CFG_MAX_ENTRIES must cover every supported key");
 
 static char *trim(char *text) {
     while (*text && isspace((unsigned char)*text)) ++text;
@@ -214,7 +263,9 @@ int n3ds_env_cfg_apply_defaults(FILE *log) {
 #ifdef __3DS__
 int n3ds_env_cfg_load(const char *path, FILE *log) {
     if (!path || !*path) return -1;
-    N3dsEnvCfg cfg;
+    /* 48 * (64 + 512) bytes is far too much for the device stack; the reader is
+     * single-shot at boot, so the table lives in .bss instead. */
+    static N3dsEnvCfg cfg;
     size_t ignored = 0;
     int rc = 0;
     FILE *file = fopen(path, "r");
@@ -231,8 +282,9 @@ int n3ds_env_cfg_load(const char *path, FILE *log) {
             rc = -1;
         }
         if (ignored && log)
-            fprintf(log, "[cfg] ignored %lu unknown/malformed line(s)\n",
-                    (unsigned long)ignored);
+            fprintf(log, "[cfg] ignored %lu line(s): unknown key, malformed, or over "
+                         "the %d-entry capacity (applied %d)\n",
+                    (unsigned long)ignored, (int)N3DS_ENV_CFG_MAX_ENTRIES, count);
         if (n3ds_env_cfg_apply(&cfg, log) < 0) rc = -1;
     }
     if (n3ds_env_cfg_apply_defaults(log) < 0) rc = -1;

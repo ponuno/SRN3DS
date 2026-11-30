@@ -34,9 +34,13 @@ param(
 
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
-$bash = "C:\devkitPro\msys2\usr\bin\bash.exe"
+$bashCandidates = @("C:\devkitPro\msys2\usr\bin\bash.exe", "C:\msys64\usr\bin\bash.exe")
+$bash = $bashCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $bash) { throw "MSYS2 bash not found (tried: $($bashCandidates -join ', '))" }
 $devkit = "/opt/devkitpro"
-if (-not (Test-Path $bash)) { throw "MSYS2 bash not found: $bash" }
+$devkitWinCandidates = @("C:\devkitPro", "C:\msys64\opt\devkitpro")
+$devkitWin = $devkitWinCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $devkitWin) { throw "devkitPro toolchain not found (tried: $($devkitWinCandidates -join ', '))" }
 
 $unixRoot = "/" + ((Split-Path $root -Qualifier).TrimEnd(":")) + ($root.Substring(2) -replace '\\', '/')
 $unixRoot = $unixRoot.ToLower()
@@ -131,7 +135,7 @@ if ($Isolated) {
 
 $cleanCmd = if ($NoClean) { "" } else { "make clean $vars && " }
 $jobsFlag = if ($Jobs -gt 0) { "-j$Jobs " } else { "" }
-$cmd = "cd `"$unixRoot`" && export PATH=$devkit/devkitARM/bin:$devkit/tools/bin:`$PATH && ${cleanCmd}make ${jobsFlag}$vars"
+$cmd = "cd `"$unixRoot`" && export DEVKITPRO=$devkit DEVKITARM=$devkit/devkitARM && export PATH=$devkit/devkitARM/bin:$devkit/tools/bin:`$PATH && ${cleanCmd}make ${jobsFlag}$vars"
 
 $dist = Join-Path $root "dist\$target"
 $bin = Join-Path $root "build\$target"
@@ -154,7 +158,6 @@ $dsx = Join-Path $root "$target.3dsx"
 if (-not (Test-Path $elf) -or -not (Test-Path $dsx)) { Write-Error "Missing $target.elf/.3dsx"; exit 1 }
 Copy-Item $elf, $dsx -Destination $dist -Force
 
-$devkitWin = "C:\devkitPro"
 $size = & "$devkitWin\devkitARM\bin\arm-none-eabi-size.exe" $elf 2>&1
 $gccVer = (& "$devkitWin\devkitARM\bin\arm-none-eabi-gcc.exe" --version | Select-Object -First 1)
 

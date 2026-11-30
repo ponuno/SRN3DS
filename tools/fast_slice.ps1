@@ -12,11 +12,11 @@
 
 param(
     [switch]$Reslice,
-    [string]$OutDir = 'E:\slice_fast',
-    [string]$Irc = 'E:\census_ir2\ir_container\tesv.irc',
-    [string]$Gen = 'E:\Skyrim_N3DS_build\live_arm_check2\gen',
-    [string]$Exe = 'E:\harness_skyrim\TESV.exe',
-    [string]$Root = 'E:\harness_skyrim',
+    [string]$OutDir = '',
+    [string]$Irc = '',
+    [string]$Gen = '',
+    [string]$Exe = '',
+    [string]$Root = '',
     [uint64]$Steps = 3000000000,
     [uint64]$Budget = 167772160,
     [int]$HangMs = 8000,
@@ -28,6 +28,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+$hasE = Test-Path -LiteralPath 'E:\'
+if (-not $OutDir) { $OutDir = if ($hasE) { 'E:\slice_fast' } else { 'C:\SkyrimN3DS_build\slice_fast' } }
+if (-not $Irc) { $Irc = if ($hasE) { 'E:\census_ir2\ir_container\tesv.irc' } else { 'C:\SkyrimN3DS_build\ir_container\tesv.irc' } }
+if (-not $Gen) { $Gen = if ($hasE) { 'E:\Skyrim_N3DS_build\live_arm_check2\gen' } else { 'C:\SkyrimN3DS_build\live_arm_check2\gen' } }
+if (-not $Exe) { $Exe = if ($hasE) { 'E:\harness_skyrim\TESV.exe' } else { 'C:\SkyrimN3DS_build\harness_skyrim\TESV.exe' } }
+if (-not $Root) { $Root = if ($hasE) { 'E:\harness_skyrim' } else { 'C:\SkyrimN3DS_build\harness_skyrim' } }
 
 function Find-Slice {
     if (-not (Test-Path -LiteralPath $OutDir)) { return $null }
@@ -46,7 +52,7 @@ if ($Reslice -or -not $slice) {
     $env:HOST_CLANG_JOBS = if ($env:HOST_CLANG_JOBS) { $env:HOST_CLANG_JOBS } else { '8' }
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'tools\run_host_tests.ps1') `
         -TesvIrc $Irc -TesvSliceGen $Gen -TesvExe $Exe -AllowDiagnosticFault `
-        -OutDir $OutDir -Only tesv_slice -SkipPython -TestTimeoutSec 900 |
+        -OutDir $OutDir -Only tesv_slice -SkipPython -BuildOnly -TestTimeoutSec 900 |
         Select-String -Pattern 'BUILD|Summary|Diagnostic|HOST' | ForEach-Object { $_.Line }
     $slice = Find-Slice
     if ($previousSlice -and $slice -eq $previousSlice) {

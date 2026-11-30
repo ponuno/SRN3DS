@@ -489,3 +489,137 @@ tools/run_host_tests.ps1 -Only pica_vs_runtime         # 280 checks passed
 `staged/` is produced by `tools/stage_upstream.py` and was deliberately not
 touched here. The compile failure is a missing generated input, not a shader
 regression.
+
+## 2j. Explicit `quality: approx` COLOR1 contract (host measured)
+
+Outcome **(b)** was implemented; PICA200 still has no second interpolated
+primary-colour carrier.  `D9TEV_PLAN_COLOR1_APPROX` is an exact-hash,
+pre-baked-plan policy bit.  The unmarked gate still names `COLOR1` /
+`FRAG_PRIMARY` as a refusal.  The marked gate accepts only two reduced shapes:
+`MODULATE(PREV, COLOR1)` or `INTERPOLATE(PREV, COLOR1, COLOR1.a)` on a side
+becomes `REPLACE(PREV)`; an alpha-only multiply keeps the RGB pass-through.
+Any other COLOR1 shape is `color1-approx-shape`, and combining the policy with
+the menu ambient fold is `color1-approx-contract`.
+
+`source/shader_packs/lighting/color1_approx.py` measured the four paired PS
+against their retail ps_3_0 IR with 4,096 deterministic samples per hash:
+RGBA texels/varyings/material constants in `[0,1]`, point positions in
+`[-2,2]`, directions in `[-1,1]`, final RGBA clamped to `[0,1]`.  The declared
+tolerance is **1.0 absolute per RGBA channel** (deliberately coarse; not
+parity).  Maximum absolute errors were `ui.ps.15c553db` **0.995953**,
+`ui.ps.b8f4e53c` **0.996101**, `ui.ps.c5d8f0a0` **0.612150**, and
+`ui.ps.fdbc428b` **1.000000**.  The latter two already omitted COLOR1 in their
+simplified descriptors; the record makes that loss explicit.  The b8f4e53c
+override also removes unused external c1 (no emitted stage reads it).
+
+The six paired VS rows remain draw-refused by name:
+`lit.vs.2b6fc858`, `lit.vs.5102e34f`, `lit.vs.7bf75173`,
+`lit.vs.810e8155`, `lit.vs.d526784f`, and `lit.vs.ef6207ba` are not in the
+runtime PICA VS catalog.  Twelve other runtime TEV rows that still contain
+unmarked `FRAG_PRIMARY` remain named refusals outside this exact-hash
+contract; `color1_approx_report.json` enumerates them.  No VS was promoted.
+No frame, Azahar run, hardware run, capability change, or parity result is
+claimed.
+
+## Wide VS re-certification after P1.3 (host only, 2026-11-29)
+
+Re-ran `tools/vs_wide_certify.py` against
+`C:\SkyrimN3DS_build\harness_skyrim\Data` with
+`PICASSO=C:\msys64\opt\devkitpro\tools\bin\picasso.exe`.  The tool overwrites
+`source/shader_packs/wide_vs_certification.json` in place (there is no output
+flag); the pre-run record is preserved outside the tree at
+`C:\Users\vasya\AppData\Local\Temp\opencode\old_wide_vs_certification_20261129.json`.
+The valid baseline took 28.5 s and the corrected run took 31.1 s.  All 15
+256-sample numeric proofs and picasso assemblies pass, but **0 of 15 are
+promotable** and all 15 stay `draw_enabled: 0`.  **Nothing was promoted**; no
+runtime/generated table was changed or regenerated.
+
+Three stale certifier behaviours were corrected:
+
+* the pair envelope now comes from the source D3D outputs, not the
+  already-lowered `entry["outputs"]` (14 envelopes changed);
+* TANGENT0/BINORMAL0 are accepted as sourced after P1.3; only higher tangent or
+  binormal indices retain `vs_attr_source_unsupported` (the four old rows now
+  become `no_ps_partner`);
+* a measured, generated `quality: approx` COLOR1-drop contract is attached to
+  its PS partner and quoted in the refusal.  It does **not** weaken the strict
+  promotion rule: a raw COLOR1 reader is still `ps_reads_color1`, never `ok`.
+
+| Verdict | Before | After |
+|---|---:|---:|
+| `ps_reads_color1` | 6 | 6 |
+| `ps_not_runtime` | 3 | 3 |
+| `no_ps_partner` | 2 | 6 |
+| `vs_attr_source_unsupported` | 4 | 0 |
+| `ok` | 0 | 0 |
+
+Classification below describes the certifier refusal.  `data` means the PS-side
+plan/approximation data exists; `runtime` means a new translator/runtime layer
+is needed; `blocked` means the retail package has no same-technique PS partner.
+
+| Plan | Before -> after | Class | Current reason key |
+|---|---|---|---|
+| `lit.vs.2b6fc858` | `ps_reads_color1` -> same | data | C1-15c553db |
+| `lit.vs.475db3a3` | `no_ps_partner` -> same | blocked | no PS chunk shares the technique key 672663 |
+| `lit.vs.5102e34f` | `ps_reads_color1` -> same | data | C1-15c553db |
+| `lit.vs.5c915b8e` | `no_ps_partner` -> same | blocked | no PS chunk shares the technique key 148375 |
+| `lit.vs.7bf75173` | `ps_reads_color1` -> same | data | C1-c5d8f0a0 |
+| `lit.vs.810e8155` | `ps_reads_color1` -> same | data | C1-c5d8f0a0 |
+| `lit.vs.91edbfd1` | `ps_not_runtime` -> same | runtime | PNR-bda33984 |
+| `lit.vs.b376c937` | `ps_not_runtime` -> same | runtime | PNR-bda33984 |
+| `lit.vs.d1c92b1a` | `ps_not_runtime` -> same | runtime | PNR-8fce433c |
+| `lit.vs.d526784f` | `ps_reads_color1` -> same | data | C1-b8f4e53c |
+| `lit.vs.ef6207ba` | `ps_reads_color1` -> same | data | C1-fdbc428b |
+| `skin.vs.7800effd` | `vs_attr_source_unsupported` -> `no_ps_partner` | blocked | no PS chunk shares the technique key 33555459 |
+| `skin.vs.80c76b45` | `vs_attr_source_unsupported` -> `no_ps_partner` | blocked | no PS chunk shares the technique key 33555474 |
+| `skin.vs.8be5cabf` | `vs_attr_source_unsupported` -> `no_ps_partner` | blocked | no PS chunk shares the technique key 33555475 |
+| `skin.vs.e54c8f75` | `vs_attr_source_unsupported` -> `no_ps_partner` | blocked | no PS chunk shares the technique key 33555458 |
+
+Verbatim tool reasons for the grouped keys:
+
+* **C1-15c553db:** `paired PS 15c553db samples COLOR1; explicit quality:approx drop contract exists (4096 samples, max RGBA error 0.995953, parity=0), but this certifier requires a PS that reads no COLOR1`
+* **C1-c5d8f0a0:** `paired PS c5d8f0a0 samples COLOR1; explicit quality:approx drop contract exists (4096 samples, max RGBA error 0.612150, parity=0), but this certifier requires a PS that reads no COLOR1`
+* **C1-b8f4e53c:** `paired PS b8f4e53c samples COLOR1; explicit quality:approx drop contract exists (4096 samples, max RGBA error 0.996101, parity=0), but this certifier requires a PS that reads no COLOR1`
+* **C1-fdbc428b:** `paired PS fdbc428b samples COLOR1; explicit quality:approx drop contract exists (4096 samples, max RGBA error 1.000000, parity=0), but this certifier requires a PS that reads no COLOR1`
+* **PNR-bda33984:** `paired PS bda33984 has no draw-enabled runtime plan`
+* **PNR-8fce433c:** `paired PS 8fce433c has no draw-enabled runtime plan`
+
+`C.plan_ps()` independently returns `unsupported_opcode: rcp` for both PNR
+hashes, so those three rows need opcode lowering/a runtime plan, not a counter
+change.  The six `data` rows already have the explicit approximate PS contract,
+but it is not a no-COLOR1 pair under this certifier's rule.
+
+Independent of the pair verdict, none of these 15 exact VS hashes is in the
+executable PICA VS catalog, and the current packed fetch sources semantic index
+0 only (TEXCOORD1..4 still have no `D9SkinVertex` field).  A future `ok` pair
+would therefore still need runtime registration and a wide fetch layer before
+it could draw.  `tools/vs_wide_emit.py` targets only `b3a9babe`/`8513aaac`, and
+`vs_contract_emit.py emit-runtime` admits only exact index-0 identity contracts;
+neither documented emitter can promote these 15 as-is.
+
+Verification summary lines:
+
+```
+wide_vs_certification_test: 109 checks, 0 failures (15 programs, 0 promotable)
+vs_wide_runtime_test: 33 checks, 0 failures (2 wide programs)
+world_shader_audit_test: 21 checks, 0 failures (18 world draw-enabled, 18 runtime paths, 5 packs)
+pica_runtime_audit_test: 6 checks, 0 failures (136 draw-enabled, 136 runtime paths, 38 VS programs)
+pica_vs_texcoord_index: 50 checks passed
+```
+
+`tests/wide_vs_runtime_test.py` is absent from this tree; the committed wide
+record gate is `tests/wide_vs_certification_test.py`.  No engine, Azahar,
+hardware, frame, parity, or capability result is claimed.
+
+## 2k. Terrain multi-pass resource proposals (2026-11-29)
+
+`classify.build_refusals` re-derives 109 remaining terrain hashes / 137 chunks:
+103 `needs_multipass` / 131 chunks and 6 `stage_budget` / 6 chunks, with no
+disagreement from the committed audit. `source/shader_packs/terrain/multipass_plans.json`
+and `multipass.py` record 103 conservative resource
+envelopes (2,916 proposed passes, 10..40 per hash) plus a named-reason
+validator. All 103 envelopes fit six stages / three units / eight constants;
+0 are runtime-valid or executable because pass dispatch, per-pass texture/RT
+binding, float4 constants, stage lowering and material/normal contracts are
+missing. See `docs/TERRAIN_MULTIPASS.md` and `tests/terrain_multipass_test.py`.
+No C, generated runtime table, draw flag, frame or parity result changed.

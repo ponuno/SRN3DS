@@ -89,7 +89,9 @@ void win32_sync_dump(FILE *f);
  *   (183); failed opens set ERROR_FILE_NOT_FOUND (2).
  * - Names longer than 63 characters fail with ERROR_INVALID_PARAMETER (87)
  *   instead of being truncated.
- * - ReleaseSemaphore saturates the count at the creation maximum (0x7fffffff
- *   when lMaximumCount was 0) and still reports success; Windows fails with
- *   ERROR_TOO_MANY_POSTS instead. The previous count is written first.
+ * - ReleaseSemaphore fails with ERROR_TOO_MANY_POSTS (298) and leaves the
+ *   count unchanged when the release would exceed the creation maximum
+ *   (0x7fffffff when lMaximumCount was 0), exactly like Windows.  The previous
+ *   count is written first.  Saturating instead let a duplicate completion
+ *   report success and made the engine run its request completion twice.
  */

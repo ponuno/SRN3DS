@@ -208,8 +208,13 @@ enum {
     D3DSIO_END = 0xFFFF,
     D3DSIO_COMMENT = 0xFFFE,
     D3DSIO_PHASE = 0xFFFD,
+    D3DSIO_LRP = 0x12,
     D3DSIO_DCL = 0x1F,
-    D3DSIO_TEXLD = 0x42
+    D3DSIO_NRM = 0x24,
+    D3DSIO_TEXLD = 0x42,
+    /* Measured menu members reach 107 instructions; keep a fixed upper bound
+     * with headroom while still rejecting unbounded/garbage streams. */
+    D9_MENU_VS_MAX_INSTRUCTIONS = 256u
 };
 
 /* Measured static menu VS opcode set.  It excludes texture samples, branches,
@@ -243,6 +248,8 @@ static int vs_opcode_allowed(unsigned op) {
 
 static int vs_input_allowed(unsigned usage, unsigned index) {
     if (usage == 0u && index == 0u) return 1;       /* position0 */
+    if (usage == 1u && index == 0u) return 1;       /* blendweight0 */
+    if (usage == 2u && index == 0u) return 1;       /* blendindices0 */
     if (usage == 3u && index == 0u) return 1;       /* normal0 (logo light) */
     if (usage == 5u && index <= 4u) return 1;       /* texcoord0..4 */
     if (usage == 6u && index == 0u) return 1;       /* tangent0 (measured) */
@@ -290,6 +297,155 @@ static void vs_reg(uint32_t token, int dst, unsigned *type, unsigned *num,
     *relative = (token & (1u << 13)) != 0;
 }
 
+/* vs_3_0 source modifiers: none, negate, abs, absneg.  Everything else is a
+ * vs_1_1 tensor/sign modifier with no exact PICA lowering here. */
+static int vs_source_modifier_ok(unsigned modifier) {
+    return modifier == 0u || modifier == 1u || modifier == 11u ||
+           modifier == 12u;
+}
+
+static const char *vs_source_modifier_name(unsigned modifier) {
+    switch (modifier) {
+    case 0: return "none";
+    case 1: return "negate";
+    case 11: return "abs";
+    case 12: return "absneg";
+    default: return "unsupported";
+    }
+}
+
+static unsigned vs_source_modifier_abs(unsigned modifier) {
+    return modifier == 11u || modifier == 12u;
+}
+
+int d9_menu_shader_vs_lower(unsigned opcode, const uint32_t *operands,
+                            size_t operand_count, D9MenuVsLowering *out,
+                            char *why, size_t why_size) {
+    unsigned needed, dtype, dnum, dswz, dmod, dmask;
+    int drel;
+    unsigned abs_sources = 0, stage = 0;
+    unsigned escapes = 0;
+    if (out) memset(out, 0, sizeof *out);
+    if (why && why_size) why[0] = 0;
+    if (opcode == D3DSIO_NRM) {
+        needed = 2u;   /* dst, src */
+        escapes = 2u;  /* dp3, rsq (mul and the w copy are mask-dependent) */
+    } else if (opcode == D3DSIO_LRP) {
+        needed = 4u;   /* dst, src0, src1, src2 */
+        escapes = 2u;  /* add, mad */
+    } else {
+        if (why && why_size)
+            snprintf(why, why_size, "opcode 0x%02x has no registered lowering",
+                     opcode);
+        return -1;
+    }
+    if (!operands || operand_count != needed) {
+        if (why && why_size)
+            snprintf(why, why_size, "opcode 0x%02x needs %u operands, found %u",
+                     opcode, needed, (unsigned)operand_count);
+        return -1;
+    }
+
+    vs_reg(operands[0], 1, &dtype, &dnum, &dswz, &dmod, &dmask, &drel);
+    (void)dnum;
+    (void)dswz;
+    /* vs_reg() reports the source-modifier field for both readings; the D3D9
+     * destination modifier lives in bits 20..23. */
+    dmod = (operands[0] >> 20) & 0xFu;
+    if (drel) {
+        if (why && why_size)
+            snprintf(why, why_size, "relative destination is not lowerable");
+        return -1;
+    }
+    if (dmod != 0u) {
+        if (why && why_size)
+            snprintf(why, why_size,
+                     "destination modifier %u is not lowerable (need saturate-free)",
+                     dmod);
+        return -1;
+    }
+    if (!dmask) {
+        if (why && why_size)
+            snprintf(why, why_size, "empty destination write mask");
+        return -1;
+    }
+    if (dtype != 0u && dtype != 6u) {
+        if (why && why_size)
+            snprintf(why, why_size,
+                     "destination register type %u is not a temp/output",
+                     dtype);
+        return -1;
+    }
+
+    for (unsigned s = 0; s < needed - 1u; ++s) {
+        unsigned stype, snum, sswz, smod, smask;
+        int srel;
+        vs_reg(operands[1u + s], 0, &stype, &snum, &sswz, &smod, &smask, &srel);
+        (void)snum;
+        (void)sswz;
+        (void)smask;
+        if (srel) {
+            if (why && why_size)
+                snprintf(why, why_size,
+                         "source %u uses relative addressing", s);
+            return -1;
+        }
+        if (stype > 2u) {
+            if (why && why_size)
+                snprintf(why, why_size,
+                         "source %u register type %u is not temp/input/constant",
+                         s, stype);
+            return -1;
+        }
+        if (!vs_source_modifier_ok(smod)) {
+            if (why && why_size)
+                snprintf(why, why_size, "source %u modifier %u (%s) is not lowerable",
+                         s, smod, vs_source_modifier_name(smod));
+            return -1;
+        }
+        if (vs_source_modifier_abs(smod)) ++abs_sources;
+    }
+
+    if (opcode == D3DSIO_NRM) {
+        unsigned stype, snum, sswz, smod, smask;
+        int srel;
+        vs_reg(operands[1], 0, &stype, &snum, &sswz, &smod, &smask, &srel);
+        (void)snum;
+        (void)sswz;
+        (void)smod;
+        /* dp3 takes the source in both slots.  A uniform constant cannot sit in
+         * the second slot, so it is staged in a temporary first. */
+        stage = (stype == 2u) ? 1u : 0u;
+        out->kind = D9_MENU_VS_LOWER_NRM;
+        out->writes_w = (dmask & 8u) ? 1u : 0u;
+        /* dp3 + rsq + mul: every masked lane, w included, takes the scale. */
+        out->pica_steps = escapes + 1u;
+        out->temporaries = 1u + abs_sources + stage;
+    } else {
+        unsigned s2type, s2num, s2swz, s2mod, s2mask;
+        int s2rel;
+        vs_reg(operands[3], 0, &s2type, &s2num, &s2swz, &s2mod, &s2mask, &s2rel);
+        (void)s2num;
+        (void)s2swz;
+        (void)s2mod;
+        (void)s2mask;
+        (void)s2rel;
+        /* src2 is mad's third source (register only) and the add's negated
+         * second source; a constant is staged once for both. */
+        stage = (s2type == 2u) ? 1u : 0u;
+        out->kind = D9_MENU_VS_LOWER_LRP;
+        out->pica_steps = escapes + stage;
+        /* add + mad, plus the staged operand; abs materialisation is counted
+         * separately so the sequence stays readable. */
+        out->temporaries = 1u + abs_sources + stage;
+    }
+    out->opcode = opcode;
+    out->dst_mask = dmask;
+    out->abs_sources = abs_sources;
+    out->stages_operand = stage;
+    return 0;
+}
+
 /* The core's COM draw applies exactly four clip rows (c0..c3) to position,
  * copies the declaration's texcoord and copies the declaration's COLOR0.  A
  * menu VS member is executable only when its *visible* outputs are precisely
@@ -321,6 +477,8 @@ static int vs_cpu_safe(const uint32_t *code, size_t words,
             unsigned type, num, swz, mod, mask; int rel;
             vs_reg(dst, 1, &type, &num, &swz, &mod, &mask, &rel);
             if (type == 1u) {
+                if ((usage == 1u || usage == 2u) && index == 0u)
+                    return 0;   /* skinned input is never the fixed 2D CPU path */
                 if (usage == 0u && index == 0u) position_input = num;
                 else if (usage == 5u) {
                     if (texcoord_count < sizeof texcoord_input / sizeof texcoord_input[0])
@@ -446,6 +604,7 @@ static int walk_vs(const uint32_t *code, size_t words, D9MenuShaderMatch *out,
     D9ShaderInfo info;
     size_t i;
     int end = 0;
+    unsigned lowered_nrm = 0, lowered_lrp = 0;
     if (d9_shader_analyze(code, words, &info) == D9_SHADER_INVALID ||
         info.stream != D9_SHADER_STREAM_VALID || !info.saw_end) {
         if (why && why_size)
@@ -458,11 +617,11 @@ static int walk_vs(const uint32_t *code, size_t words, D9MenuShaderMatch *out,
                      (unsigned)info.version);
         return -1;
     }
-    if (!info.instructions || info.instructions > 96u) {
+    if (!info.instructions || info.instructions > D9_MENU_VS_MAX_INSTRUCTIONS) {
         if (why && why_size)
             snprintf(why, why_size,
-                     "menu.generic.vs: %u instructions is outside the static menu bound (1..96)",
-                     info.instructions);
+                     "menu.generic.vs: %u instructions is outside the static menu bound (1..%u)",
+                     info.instructions, (unsigned)D9_MENU_VS_MAX_INSTRUCTIONS);
         return -1;
     }
 
@@ -497,20 +656,32 @@ static int walk_vs(const uint32_t *code, size_t words, D9MenuShaderMatch *out,
                 snprintf(why, why_size, "menu.generic.vs: texture sample is outside the static VS family");
             return -1;
         }
-        if (!vs_opcode_allowed(op)) {
-            if (why && why_size) {
-                /* lrp is measured but has no accepted PICA VS equivalent: the
-                 * fixed backend is not an interpreter, and every dumped lrp
-                 * member also needs a non-fixed position path.  Keep it a
-                 * named refusal instead of pretending to execute it. */
-                if (op == 0x12u)
+        if (op == D3DSIO_NRM || op == D3DSIO_LRP) {
+            /* Outside the measured static set, but with an exact PICA VS
+             * lowering.  The operand form is decoded here; an unsupported form
+             * stays a named refusal instead of being skipped. */
+            D9MenuVsLowering lower;
+            char lower_why[96];
+            size_t operands = total > 1u ? total - 1u : 0u;
+            if (d9_menu_shader_vs_lower(op, total > 1u ? &code[i + 1] : NULL,
+                                        operands, &lower,
+                                        lower_why, sizeof lower_why) < 0) {
+                if (why && why_size)
                     snprintf(why, why_size,
-                             "menu.generic.vs: opcode 'lrp' (0x12) has no accepted PICA VS equivalent");
-                else
-                    snprintf(why, why_size,
-                             "menu.generic.vs: opcode '0x%02x' is outside the measured static VS set",
-                             op);
+                             "menu.generic.vs: opcode '%s' (0x%02x) has no exact PICA VS lowering: %s",
+                             op == D3DSIO_NRM ? "nrm" : "lrp", op, lower_why);
+                return -1;
             }
+            if (op == D3DSIO_NRM) ++lowered_nrm;
+            else ++lowered_lrp;
+            i += total;
+            continue;
+        }
+        if (!vs_opcode_allowed(op)) {
+            if (why && why_size)
+                snprintf(why, why_size,
+                         "menu.generic.vs: opcode '0x%02x' is outside the measured static VS set",
+                         op);
             return -1;
         }
         if (op == D3DSIO_DCL) {
@@ -576,14 +747,15 @@ static int walk_vs(const uint32_t *code, size_t words, D9MenuShaderMatch *out,
             snprintf(why, why_size, "menu.generic.vs: missing position0 output declaration");
         return -1;
     }
-    if (!(out->output_semantic_mask & D9_MENU_VS_OUT_TEXCOORD0)) {
-        if (why && why_size)
-            snprintf(why, why_size, "menu.generic.vs: missing texcoord0 output declaration");
-        return -1;
-    }
+    /* texcoord0 is required for the fixed CPU/COM path, but a structural
+     * member (skinned/3D loading scene) may omit it.  Such a member is still
+     * accepted here and vs_cpu_safe() refuses it by dataflow, so creation can
+     * proceed without pretending the visible path is executable. */
     /* color0/color1 are optional: the measured GFx set includes a
      * position+texgen member (6186c545) and members without color1. */
     int uvgen = 0, color_swap = 0;
+    out->lowered_nrm = lowered_nrm;
+    out->lowered_lrp = lowered_lrp;
     /* The member is selectable even when it computes logo lighting.  The
      * visible 2D path is executable only when position0/texcoord0/color0 are
      * the fixed transform the COM core already performs; normal and color1

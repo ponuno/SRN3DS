@@ -1560,6 +1560,90 @@ indexing, displacement mapping, and a third texture unit. A real frame is not
 claimed.
 
 
+## 5.12 PICA VS skinned fetch in the core (2026-11-29)
+
+The core already submits an active verified PICA VS through
+`draw_pica_vs_batch()` and chooses the fetch from the *program*
+(`pica_vs_program.bone_rows`), not from the declaration:
+`bone_rows != 0` uses `fetch_skin()` (BLENDWEIGHT0 float4 / BLENDINDICES0
+UBYTE4N, 4-bone palette + WVP bank), `bone_rows == 0` uses `fetch_plain()`
+(identity bank).  This pass closes the remaining named refusals on that path:
+
+- `fetch_skin()` now zeroes the whole `D9SkinVertex` scratch before decoding,
+  so TANGENT0/BINORMAL0 are deterministic zeros instead of uninitialised
+  memory (the header already documented them as zero; P1.3 is still the work
+  that gives them a source).
+- `skin_fetch_covers()` refuses by name when a skinned program reads an input
+  the skinned fetch cannot pack: TANGENT0/BINORMAL0 (`(P1.3)`), TEXCOORD1..4 or
+  COLOR1.  `d9_pica_vs_declare()` only proves the declaration has the element;
+  this is the separate proof that the fetch reads it.
+- a PICA VS draw with an empty recorded loader set is refused
+  (`no recorded loader declaration`) instead of submitting an empty BufInfo;
+- a skinned PICA VS draw whose bound stream/stride cannot cover the
+  declaration layout now says so (`PICA VS skinned draw: the bound stream ...
+  stride ...`) instead of the generic stream message.
+
+`tests/d3d9_skin_submit_smoke.c` (`d3d9_skin_submit`, 142 checks) drives
+`skin.vs.20f4db07` (16 rows), `skin.vs.60dbd11a` (17 rows), `lit.vs.0c1d7df0`
+and `blit.vs.31d368ce` through the core and asserts the bank mapping
+(c0..c11 -> PICA c0..c11, c180..c183 -> PICA c12..c15, c184 -> PICA c16), the
+weight/index/uv/colour decode, the plain-fetch direction (no bone rows, zero
+skin fields, TANGENT0/BINORMAL0 decoded), and every refusal above.
+
+Not claimed: no frame, no Azahar run, no New 3DS result.  The
+`draw_pica_vs` callback is only recorded by the host backend.  Two limits stay
+outside this file: a blended-position **FVF** (`D3DFVF_XYZB1..B5`, position mask
+`0x006..0x00e`) is still mapped by `d9_decl_from_fvf()` in
+`d3d9_vertex.c`/`d3d9_com.c` as an XYZRHW alias and needs a mask check there;
+and a skinned declaration with no PICA VS runtime path still falls through to
+the generic draw path, which ignores the blend elements (`pica_vs_draw_smoke`
+pins that fallback), so the "created but not drawable" plan refusal remains the
+COM gate's job (`pica_vs_plan_com`).  WORLD_SHADER_CLOSURE section 2f still
+describes the pre-plain-fetch `draw_skinned()` behaviour and is stale relative
+to the code.
+
+
+## 5.13 Multi-texcoord declaration loader (usage index > 0, 2026-11-29)
+
+`d9_pica_vs_declare()` matches a declaration element by usage **and** usage
+index against the plan's `D9PicaVsAttr` table: the plan entry, not the
+declaration order, names the PICA register (`TEXCOORD3` on the plan's slot
+`v5`).  This pass makes that contract explicit and testable:
+
+- `D9PicaVsLoader` records the bound `usage_index`, so the mapping is no longer
+  implicit in the register number alone.
+- A declaration element whose index the plan does not declare is a named
+  refusal for every program class (`declaration texcoord5 is not an input of the
+  emitted shader`).  It used to be silently ignored for identity-bank programs
+  that already read that usage at another index; index 0 is never substituted.
+- The GFx menu exception stays, narrowed to what Scaleform needs: an element
+  whose *usage* the program reads nowhere (for example `normal0` in a shared
+  Scaleform declaration) is still ignored.  A declaration that supplies only
+  index-0 elements maps byte-identically to before.
+- A plan declaring more than `D9_PICA_VS_MAX_VARYINGS` (7) slots is refused by
+  `d9_pica_vs_validate()`/`d9_pica_vs_declare()` (`N declared varying slots
+  exceed the 7-slot limit`), the same budget the runtime audits apply
+  (`MAX_VARYINGS = 7`).  The widest committed program, `lit.vs.2b6fc858`,
+  declares exactly seven (position0, color0, texcoord0..4).
+- `d9_pica_vs_declare()` accepts the slot because that is the declaration
+  contract, but `d9_pica_vs_gate()` refuses the draw by name: the packed fetch
+  (`D9SkinVertex`) carries semantic index 0 only, so
+  `declaration texcoord1 maps to v3, but the packed fetch has no source for
+  usage index 1`.  `d9_pica_vs_pack_vertex()` returns -1 for the same loader
+  (slot 0's uv can never be pasted into v3..v6) and
+  `d9_pica_vs_unsourced()` names the first such loader.  No PICA VS program
+  with usage index > 0 is draw-enabled; none of the 15 emitted-verified wide VS
+  is promoted here.
+- `tests/pica_vs_texcoord_index_smoke.c` (50 checks) pins an index-0..4
+  declaration against `lit.vs.2b6fc858`'s seven declared slots, every named
+  refusal above, and a fingerprint over all 38 committed programs proving their
+  index-0 declaration mapping, packed vertex bytes, mask, stride, permutation
+  and exact-hash `.shbin` selection are unchanged.
+
+Not claimed: no frame, no Azahar or New 3DS run, no
+`GetDeviceCaps`/`DevCaps` change.
+
+
 ## 6. Deliberate non-goals
 
 - No external pixel-shader constant upload path.

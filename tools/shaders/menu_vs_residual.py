@@ -10,8 +10,10 @@ replays the structural runtime contract from
                    transform (no CPU draw; named refusal at draw time);
   ``inputs_only``  rejected by an input semantic that is outside the measured
                    family (skinning blendweight/blendindices);
-  ``needs_math``   rejected by a real arithmetic opcode without a PICA VS
-                   equivalent (``lrp``, ``nrm``);
+  ``needs_math``   rejected by a real arithmetic opcode that has no exact PICA
+                   VS lowering, or by a ``nrm``/``lrp`` operand form the
+                   lowering cannot take (relative addressing, an unsupported
+                   source modifier, a destination modifier);
   ``shape``        rejected for a structural reason (version, length, missing
                    outputs).
 
@@ -52,7 +54,42 @@ OPCODE_NAMES = {
 ALLOWED_OPCODES = {
     0x01, 0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C,
     0x0D, 0x13, 0x1F, 0x20, 0x23, 0x25, 0x2E, 0x51,
+    # Exact PICA VS lowering (d9_menu_shader_vs_lower): checked below for the
+    # operand form the lowering can take.
+    0x12, 0x24,
 }
+
+#: Source modifiers the nrm/lrp lowering accepts: none/negate/abs/absneg.
+LOWERING_SRC_MODIFIERS = {0, 1, 11, 12}
+LOWERING_OPS = {"nrm": 0x24, "lrp": 0x12}
+
+
+def lowering_refusal(op: int, operands) -> str:
+    """Python twin of d9_menu_shader_vs_lower(): "" or a named refusal."""
+    needed = 2 if op == 0x24 else 4
+    if len(operands) != needed:
+        return "opcode %s needs %d operands, found %d" % (
+            OPCODE_NAMES.get(op, "0x%02x" % op), needed, len(operands))
+    dtype, _dnum, _dswz, _dmod, dmask, drel = reg(operands[0])
+    dst_mod = (operands[0] >> 20) & 0xF
+    if drel:
+        return "relative destination is not lowerable"
+    if dst_mod:
+        return "destination modifier %d is not lowerable" % dst_mod
+    if not dmask:
+        return "empty destination write mask"
+    if dtype not in (0, 6):
+        return "destination register type %d is not a temp/output" % dtype
+    for index in range(1, needed):
+        stype, _snum, _sswz, smod, _smask, srel = reg(operands[index])
+        if srel:
+            return "source %d uses relative addressing" % (index - 1)
+        if stype > 2:
+            return "source %d register type %d is not temp/input/constant" % (
+                index - 1, stype)
+        if smod not in LOWERING_SRC_MODIFIERS:
+            return "source %d modifier %d is not lowerable" % (index - 1, smod)
+    return ""
 
 USAGE_NAMES = {0: "position", 1: "blendweight", 2: "blendindices",
                3: "normal", 4: "psize", 5: "texcoord", 6: "tangent",
@@ -81,7 +118,7 @@ def reg(token):
 def parse(words):
     info = {"version": words[0] if words else 0, "instructions": 0,
             "ops": collections.Counter(), "inputs": [], "outputs": [],
-            "bad": None, "texld": False}
+            "bad": None, "texld": False, "lowering": ""}
     if not words:
         info["bad"] = "empty"
         return info
@@ -107,6 +144,8 @@ def parse(words):
             info["texld"] = True
         info["instructions"] += 1
         info["ops"][OPCODE_NAMES.get(op, "op_0x%02x" % op)] += 1
+        if op in (0x12, 0x24) and not info["lowering"]:
+            info["lowering"] = lowering_refusal(op, words[i + 1:i + total])
         if op == DCL and total == 3:
             decl, dst = words[i + 1], words[i + 2]
             usage, index = decl & 0x1F, (decl >> 16) & 0xF
@@ -334,9 +373,9 @@ def classify(info, words):
     allowed_names = {OPCODE_NAMES[o] for o in ALLOWED_OPCODES}
     bad_ops = sorted(name for name in info["ops"] if name not in allowed_names)
     if bad_ops:
-        if "lrp" in bad_ops:
-            return "needs_math", "lrp (0x12) has no PICA VS equivalent"
         return "needs_math", "opcode " + ", ".join(bad_ops)
+    if info.get("lowering"):
+        return "needs_math", info["lowering"]
     outs = {(u, i) for u, i, _ in info["outputs"]}
     if (0, 0) not in outs:
         return "shape", "missing position0 output"

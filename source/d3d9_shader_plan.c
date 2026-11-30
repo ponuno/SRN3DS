@@ -1,4 +1,5 @@
 #include "d3d9_shader_plan.h"
+#include "d3d9_pica_tev.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -17,6 +18,24 @@
 /* Per-family coverage index (tools/shader_packs.py), append-only. */
 #include "d3d9_shader_pack_table.inc"
 
+/* Pack-local, exact-hash approximation policy.  The canonical generated table
+ * remains byte-identical for the audits; only these four quality=approx PS
+ * hashes receive the explicit backend policy bit at selection time.  The
+ * caller copies plan->tev before this function returns (d3d9_com.c), and a
+ * thread-local copy avoids sharing mutable state between device threads. */
+typedef struct {
+    const char *sha256;
+    const char *plan_id;
+    const char *runtime_note;
+    uint8_t constant_count;
+    uint8_t constant_reg[8];
+} D9Color1ApproxPlan;
+#include "shader_packs/lighting/color1_approx_plans.inc"
+
+static _Thread_local D9ShaderPlan d9_color1_approx_override[
+    sizeof d9_color1_approx_plans / sizeof d9_color1_approx_plans[0]];
+static const D9ShaderPlan *select_color1_approx_plan(const D9ShaderPlan *plan);
+
 unsigned d9_shader_pack_count(void) {
     return (unsigned)D9_SHADER_PACK_ROW_COUNT;
 }
@@ -32,7 +51,7 @@ unsigned d9_shader_plan_count(void) {
 
 const D9ShaderPlan *d9_shader_plan_at(unsigned index) {
     if (index >= D9_SHADER_PLAN_ENTRY_COUNT) return NULL;
-    return &d9_shader_plan_entries[index];
+    return select_color1_approx_plan(&d9_shader_plan_entries[index]);
 }
 
 #ifdef D9_SHADER_PLAN_TEST_HOOKS
@@ -75,6 +94,26 @@ int d9_shader_plan_sha256_equal(const char *a, const char *b) {
     return a[64] == 0 && b[64] == 0;
 }
 
+static const D9ShaderPlan *select_color1_approx_plan(const D9ShaderPlan *plan) {
+    if (!plan || !plan->sha256 || plan->kind != D9_SHADER_PLAN_TEV) return plan;
+    for (unsigned i = 0; i < sizeof d9_color1_approx_plans /
+                            sizeof d9_color1_approx_plans[0]; ++i) {
+        const D9Color1ApproxPlan *approx = &d9_color1_approx_plans[i];
+        if (strcmp(plan->sha256, approx->sha256) != 0 ||
+            strcmp(plan->id ? plan->id : "", approx->plan_id) != 0)
+            continue;
+        D9ShaderPlan *selected = &d9_color1_approx_override[i];
+        *selected = *plan;
+        selected->tev.backend_flags |= D9TEV_PLAN_COLOR1_APPROX;
+        selected->tev.constants = approx->constant_count;
+        memcpy(selected->tev.constant_reg, approx->constant_reg,
+               sizeof approx->constant_reg);
+        selected->note = approx->runtime_note;
+        return selected;
+    }
+    return plan;
+}
+
 unsigned d9_generated_vs_count(void) {
     return (unsigned)D9_GENERATED_VS_ENTRY_COUNT;
 }
@@ -115,7 +154,7 @@ int d9_shader_plan_lookup(unsigned stage, const char *sha256_hex,
         const D9ShaderPlan *plan = &entries[i];
         if (plan->stage != stage) continue;
         if (!d9_shader_plan_sha256_equal(plan->sha256, sha256_hex)) continue;
-        if (out) *out = plan;
+        if (out) *out = select_color1_approx_plan(plan);
         return 1;
     }
     if (why && why_size) {
@@ -148,6 +187,108 @@ static int plan_tev_check(const D9ShaderPlan *plan, const D9TevProgram *tev,
             snprintf(why, why_size, "plan %s: %s constants %u outside 0..%u",
                      id ? id : "(unnamed)", label, tev->constants,
                      (unsigned)D9TEV_MAX_CONSTANTS);
+        return -1;
+    }
+    return 0;
+}
+
+static int plan_pass_binding_check(const D9ShaderPlan *plan, unsigned index,
+                                   const D9ShaderPlanPass *pass,
+                                   char *why, size_t why_size) {
+    const unsigned known = D9_SHADER_PLAN_PASS_BIND_TEXTURES |
+                           D9_SHADER_PLAN_PASS_BIND_TARGET;
+    if (pass->binding_flags & ~known) {
+        if (why && why_size)
+            snprintf(why, why_size,
+                     "plan %s: pass %u has unknown binding flag(s) 0x%02x",
+                     plan->id ? plan->id : "(unnamed)", index,
+                     (unsigned)pass->binding_flags);
+        return -1;
+    }
+    if (pass->texture_count > D9_SHADER_PLAN_MAX_PASS_TEXTURES) {
+        if (why && why_size)
+            snprintf(why, why_size,
+                     "plan %s: pass %u names %u texture slots outside 0..%u",
+                     plan->id ? plan->id : "(unnamed)", index,
+                     (unsigned)pass->texture_count,
+                     (unsigned)D9_SHADER_PLAN_MAX_PASS_TEXTURES);
+        return -1;
+    }
+    if (!(pass->binding_flags & D9_SHADER_PLAN_PASS_BIND_TEXTURES)) {
+        if (pass->texture_count || pass->texture[0] || pass->texture[1] ||
+            pass->texture[2]) {
+            if (why && why_size)
+                snprintf(why, why_size,
+                         "plan %s: pass %u has texture handles without "
+                         "D9_SHADER_PLAN_PASS_BIND_TEXTURES",
+                         plan->id ? plan->id : "(unnamed)", index);
+            return -1;
+        }
+        if (pass->tev.textures > 2u) {
+            if (why && why_size)
+                snprintf(why, why_size,
+                         "plan %s: third_texture_binding pass %u needs an "
+                         "explicit physical-unit texture table",
+                         plan->id ? plan->id : "(unnamed)", index);
+            return -1;
+        }
+    } else {
+        if (pass->texture_count != pass->tev.textures) {
+            if (why && why_size)
+                snprintf(why, why_size,
+                         "plan %s: pass %u names %u texture handles for %u "
+                         "TEV texture slots",
+                         plan->id ? plan->id : "(unnamed)", index,
+                         (unsigned)pass->texture_count,
+                         (unsigned)pass->tev.textures);
+            return -1;
+        }
+        for (unsigned unit = 0; unit < pass->texture_count; ++unit) {
+            if (!pass->texture[unit]) {
+                if (why && why_size)
+                    snprintf(why, why_size,
+                             "plan %s: %s pass %u texture unit %u has no "
+                             "source handle",
+                             plan->id ? plan->id : "(unnamed)",
+                             unit == 2u ? "third_texture_binding"
+                                       : "per_pass_texture_binding",
+                             index, unit);
+                return -1;
+            }
+        }
+    }
+    if (pass->binding_flags) {
+        for (unsigned unit = 0; unit < pass->tev.textures; ++unit) {
+            if (pass->tev.texture[unit].sampler_type != 2u ||
+                pass->tev.texture[unit].texcoord_reg != 0u) {
+                if (why && why_size)
+                    snprintf(why, why_size,
+                             "plan %s: third_texture_binding pass %u unit %u "
+                             "needs a 2D sampler on texcoord0",
+                             plan->id ? plan->id : "(unnamed)", index, unit);
+                return -1;
+            }
+        }
+        for (unsigned constant = 0; constant < pass->tev.constants; ++constant) {
+            if (pass->tev.constant_reg[constant] >= D9_SHADER_PLAN_CONST_REGS) {
+                if (why && why_size)
+                    snprintf(why, why_size,
+                             "plan %s: per_pass_constant_binding pass %u "
+                             "references c%u outside c0..c%u",
+                             plan->id ? plan->id : "(unnamed)", index,
+                             (unsigned)pass->tev.constant_reg[constant],
+                             (unsigned)(D9_SHADER_PLAN_CONST_REGS - 1u));
+                return -1;
+            }
+        }
+    }
+    if (!(pass->binding_flags & D9_SHADER_PLAN_PASS_BIND_TARGET) &&
+        pass->render_target) {
+        if (why && why_size)
+            snprintf(why, why_size,
+                     "plan %s: pass %u has a render-target handle without "
+                     "D9_SHADER_PLAN_PASS_BIND_TARGET",
+                     plan->id ? plan->id : "(unnamed)", index);
         return -1;
     }
     return 0;
@@ -270,14 +411,25 @@ int d9_shader_plan_draw_allowed(const D9ShaderPlan *plan,
     if (plan->pass_count) {
         if (plan->pass_count < 2u ||
             plan->pass_count > D9_SHADER_PLAN_MAX_PASSES) {
-            if (why && why_size)
-                snprintf(why, why_size,
-                         "plan %s: %u passes outside 2..%u",
-                         plan->id ? plan->id : "(unnamed)",
-                         (unsigned)plan->pass_count,
-                         (unsigned)D9_SHADER_PLAN_MAX_PASSES);
+            if (why && why_size) {
+                if (plan->pass_count < 2u)
+                    snprintf(why, why_size,
+                             "plan %s: %u passes outside 2..4; extended "
+                             "dispatch accepts 2..%u",
+                             plan->id ? plan->id : "(unnamed)",
+                             (unsigned)plan->pass_count,
+                             (unsigned)D9_SHADER_PLAN_MAX_PASSES);
+                else
+                    snprintf(why, why_size,
+                             "plan %s: larger_pass_dispatch %u passes exceeds "
+                             "the named %u-pass limit",
+                             plan->id ? plan->id : "(unnamed)",
+                             (unsigned)plan->pass_count,
+                             (unsigned)D9_SHADER_PLAN_MAX_PASSES);
+            }
             return -1;
         }
+        int extended = 0;
         for (unsigned i = 0; i < plan->pass_count; ++i) {
             const D9ShaderPlanPass *pass = &plan->pass[i];
             char label[24];
@@ -297,6 +449,24 @@ int d9_shader_plan_draw_allowed(const D9ShaderPlan *plan,
                              "plan %s: pass %u has an invalid blend/depth state",
                              plan->id ? plan->id : "(unnamed)", i);
                 return -1;
+            }
+            if (plan_pass_binding_check(plan, i, pass, why, why_size))
+                return -1;
+            if (pass->binding_flags || pass->tev.textures > 2u)
+                extended = 1;
+        }
+        if (extended) {
+            const unsigned required = D9_SHADER_PLAN_PASS_BIND_TEXTURES |
+                                      D9_SHADER_PLAN_PASS_BIND_TARGET;
+            for (unsigned i = 0; i < plan->pass_count; ++i) {
+                if ((plan->pass[i].binding_flags & required) != required) {
+                    if (why && why_size)
+                        snprintf(why, why_size,
+                                 "plan %s: extended pass %u must explicitly "
+                                 "bind every texture and the render target",
+                                 plan->id ? plan->id : "(unnamed)", i);
+                    return -1;
+                }
             }
         }
     }

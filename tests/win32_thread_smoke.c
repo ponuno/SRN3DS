@@ -36,6 +36,17 @@ static void body_return(CPU *c) {
 }
 static void body_exit(CPU *c) { (void)c; n3ds_lift_exit(42); }
 static void body_fault(CPU *c) { (void)c; rt_unimpl(NULL, 0, "thread smoke fault"); }
+/* New threads must see the *pristine* TLS template, not the creating
+ * thread's live TLS values.  TESV keeps a per-thread heap object in TLS. */
+#define TLS_SEEN (DATA + 0x30)
+static void body_tls(CPU *c) {
+    uint32_t arr = M32(c->fs_base + 0x2c);
+    uint32_t blk = arr ? M32(arr) : 0;   /* module 0 slot */
+    M32(TLS_SEEN) = blk;
+    M32(TLS_SEEN + 4) = blk ? M32(blk + 0x10) : 0xdead;
+    M32(TLS_SEEN + 8) = (blk && blk != 0x18200000u) ? 1u : 0u;
+    ret_stdcall(c, 0);
+}
 /* A non-suspended worker that must get the CPU between main's Sleep(0) calls:
  * it records each run and yields four times. */
 static void body_stepper(CPU *c) {
@@ -71,7 +82,7 @@ static void body_mutex(CPU *c) {
 static const FnEntry table[] = {
     {0x00500000u, body_return}, {0x00501000u, body_exit},
     {0x00502000u, body_fault}, {0x00503000u, body_mutex},
-    {0x00504000u, body_stepper},
+    {0x00504000u, body_stepper}, {0x00505000u, body_tls},
 };
 
 int main(void) {
@@ -79,9 +90,17 @@ int main(void) {
     GuestMemory m;
     guest_init(&m, 16u << 20);
     if (guest_map(&m, DATA, 4096) || guest_map(&m, CONSOLE, 4096)) goto done;
+    /* GP_TEB/GP_TLS so win32_thread_init() has a template to snapshot. */
+    if (guest_map(&m, 0x18000000u, 0x2000u) ||
+        guest_map(&m, 0x18200000u, 0x1000u)) goto done;
     mapped = 1;
     if (n3ds_lift_bind(&m, table, sizeof table / sizeof table[0])) goto done;
+    /* M32 goes through the lift runtime's bound memory, so write the TLS
+     * template after bind and before win32_init() snapshots it. */
+    M32(0x18001000u) = 0x18200000u;            /* TEB TLS array, module 0 */
+    M32(0x18200010u) = 0x11111111u;            /* pristine template value */
     if (win32_init(&m, 0x200000, ".")) goto done;
+    M32(0x18200010u) = 0x22222222u;            /* main thread's live value */
     CPU *cpu = calloc(1, sizeof *cpu);
     if (!cpu) goto done;
     n3ds_lift_init_cpu(cpu, CONSOLE + 4096 - 64, 0);
@@ -104,6 +123,18 @@ int main(void) {
     a[0] = thread; a[1] = 0; CHECK(!K(WaitForSingleObject, a, 2) && r == 0);
     a[0] = 1; a[1] = CONSOLE + 0x120; M32(CONSOLE + 0x120) = thread; a[2] = 0; a[3] = 0;
     CHECK(!K(WaitForMultipleObjects, a, 4) && r == 0);
+
+    /* 1b. A created thread starts from the pristine TLS template, not from
+     * the creating thread's live TLS (TESV keeps a per-thread heap there). */
+    M32(TLS_SEEN) = 0; M32(TLS_SEEN + 4) = 0; M32(TLS_SEEN + 8) = 0;
+    a[0] = 0; a[1] = 0x20000; a[2] = 0x00505000u; a[3] = 0; a[4] = 0; a[5] = CONSOLE + 0x150;
+    CHECK(!K(CreateThread, a, 6) && r >= WIN32_THREAD_HANDLE_BASE);
+    uint32_t tls_thread = r;
+    CHECK(M32(TLS_SEEN + 4) == 0x11111111u);       /* template value */
+    CHECK(M32(TLS_SEEN + 8) == 1);                 /* own block, not GP_TLS */
+    a[0] = tls_thread; a[1] = CONSOLE + 0x154;
+    CHECK(!K(GetExitCodeThread, a, 2) && r == 1 && M32(CONSOLE + 0x154) == 0);
+    a[0] = tls_thread; CHECK(!K(CloseHandle, a, 1) && r == 1);
 
     /* 2. CREATE_SUSPENDED defers the body until ResumeThread; ExitThread code. */
     a[0] = 0; a[1] = 0x10000u; a[2] = 0x00501000u; a[3] = 0; a[4] = 4; a[5] = CONSOLE + 0x108;

@@ -9,10 +9,10 @@
   Writes a JSON journal. Does not modify the game or publish generated code.
 #>
 param(
-    [string]$Exe = "E:\skyr\TESV.exe",
-    [string]$Functions = "E:\Skyrim_N3DS_build\analysis\tesv\functions.json",
-    [string]$WorkRoot = "E:\Skyrim_N3DS_build\analysis\growth",
-    [string]$HostOut = "E:\Skyrim_N3DS_build\host",
+    [string]$Exe = "",
+    [string]$Functions = "",
+    [string]$WorkRoot = "",
+    [string]$HostOut = "",
     [string[]]$TlsRoots = @("0xf794ab", "0xf5b303"),
     [string]$ExtraRoots = "",
     [string]$ExtraRootFile = "",
@@ -27,6 +27,11 @@ param(
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
+$hasE = Test-Path -LiteralPath 'E:\'
+if (-not $Exe) { $Exe = if ($hasE) { 'E:\skyr\TESV.exe' } else { 'C:\skyr\TESV.exe' } }
+if (-not $Functions) { $Functions = if ($hasE) { 'E:\Skyrim_N3DS_build\analysis\tesv\functions.json' } else { 'C:\SkyrimN3DS_build\analysis\tesv\functions.json' } }
+if (-not $WorkRoot) { $WorkRoot = if ($hasE) { 'E:\Skyrim_N3DS_build\analysis\growth' } else { 'C:\SkyrimN3DS_build\analysis\growth' } }
+if (-not $HostOut) { $HostOut = if ($hasE) { 'E:\Skyrim_N3DS_build\host' } else { 'C:\SkyrimN3DS_build\host' } }
 $hardFail = $false
 $python = Join-Path $root ".venv\Scripts\python.exe"
 if (-not (Test-Path $python)) { throw "venv python missing: $python" }

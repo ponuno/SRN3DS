@@ -407,6 +407,22 @@ static void test_root(void) {
     memset(&cpu, 0, sizeof cpu);
     cpu.r[4] = STACK + STACK_SIZE - 256u;
 
+    uint32_t args[5], r = 0;
+    /* First miss must preserve ERROR_FILE_NOT_FOUND even though the lazy
+     * overlay opens/parses every configured archive before reporting a miss. */
+    CHECK(!get_attrs(&cpu, "Data\\Strings\\FirstMissing.strings", NULL, NULL));
+    args[0] = 0;
+    CHECK(!invoke(&cpu, "kernel32.dll", "GetLastError", args, 0, &r));
+    if (r != 2u)
+        fprintf(stderr, "first ExA miss: GetLastError=%lu (expected 2)\n",
+                (unsigned long)r);
+    CHECK(r == 2u);
+    args[0] = put_str(DATA + S_IN, "Data\\Strings\\FirstMissing.strings");
+    CHECK(!invoke(&cpu, "kernel32.dll", "GetFileAttributesA", args, 1, &r) &&
+          r == UINT32_MAX);
+    args[0] = 0;
+    CHECK(!invoke(&cpu, "kernel32.dll", "GetLastError", args, 0, &r) && r == 2u);
+
     uint32_t attr = 0;
     uint64_t size = 0;
     CHECK(get_attrs(&cpu, "Data\\Strings\\Y.strings", &attr, &size));
@@ -415,7 +431,6 @@ static void test_root(void) {
 
     uint32_t h = open_read(&cpu, "Data\\Strings\\Y.strings");
     CHECK(h != 0 && h != UINT32_MAX);
-    uint32_t args[5], r = 0;
     args[0] = h; args[1] = DATA + S_OUT;
     CHECK(!invoke(&cpu, "kernel32.dll", "GetFileSizeEx", args, 2, &r) && r);
     CHECK(rd64(DATA + S_OUT) == (uint64_t)strlen(k_strings));

@@ -195,14 +195,22 @@ int main(void) {
     CHECK_EQ(call(release_sem, args, 3), 0);
     CHECK_EQ(last_error(), 87);
 
-    /* count saturates at lMaximumCount instead of overflowing */
+    /* an over-release fails like Windows: maximum 1, release 5 is refused with
+     * ERROR_TOO_MANY_POSTS (298) and the count stays 0 */
     args[0] = 0; args[1] = 0; args[2] = 1; args[3] = 0;
     uint32_t capped = call(create_sem, args, 4);
     args[0] = capped; args[1] = 5; args[2] = previous;
-    CHECK_EQ(call(release_sem, args, 3), 1);
+    CHECK_EQ(call(release_sem, args, 3), 0);
+    CHECK_EQ(last_error(), 298);
     CHECK_EQ(M32(previous), 0);
-    args[0] = capped; args[1] = 0; CHECK_EQ(call(wait_one, args, 2), 0);
     args[0] = capped; args[1] = 0; CHECK_EQ(call(wait_one, args, 2), 258);
+    /* one legal release still works, the next one is refused again */
+    args[0] = capped; args[1] = 1; args[2] = previous;
+    CHECK_EQ(call(release_sem, args, 3), 1);
+    args[0] = capped; args[1] = 1; args[2] = previous;
+    CHECK_EQ(call(release_sem, args, 3), 0);
+    CHECK_EQ(last_error(), 298);
+    args[0] = capped; args[1] = 0; CHECK_EQ(call(wait_one, args, 2), 0);
 
     /* lMaximumCount 0 means 0x7fffffff */
     args[0] = 0; args[1] = 0; args[2] = 0; args[3] = 0;

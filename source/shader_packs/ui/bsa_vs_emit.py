@@ -535,16 +535,17 @@ def emit(plan: dict, ir: C.IR, bones: int = BONES) -> str:
             lines.append("    mul %s, %s, %s" % (scratch2, scratch2, b[0]))
             lines.append("    ex2 %s, %s" % (dst, scratch2))
         elif ins.name == "lrp":
-            # D3D lrp: dst = a*(1-c) + b*c = a + (b-a)*c.
+            # D3D lrp: dst = src0*(src1-src2) + src2.  src2 is the mad's
+            # third source (register only), so a constant is staged once.
             a, b, c = ops[0], ops[1], ops[2]
             if scratch2 is None:
                 raise Refusal("no_second_temporary")
-            if a[1] != "reg":
-                lines.append("    mov %s, %s" % (scratch, a[0]))
-                a = (scratch, "reg")
-            lines.append("    add %s, %s, %s" % (scratch2, b[0], negate(a[0])))
+            if c[1] != "reg":
+                lines.append("    mov %s, %s" % (scratch, c[0]))
+                c = (scratch, "reg")
+            lines.append("    add %s, %s, %s" % (scratch2, b[0], negate(c[0])))
             lines.append("    mad %s, %s, %s, %s"
-                         % (dst, scratch2, c[0], a[0]))
+                         % (dst, scratch2, a[0], c[0]))
         index += 1
     # PICA clip space differs from D3D9: the top-LCD is rotated and PICA z is
     # [-w,0], the same convention d9_pica_transform() applies to fixed draws.
@@ -659,10 +660,11 @@ def interpret_ir(ir: C.IR, inputs: dict, consts: dict,
         elif ins.name == "nrm":
             length = math.sqrt(sum(ops[0][i] * ops[0][i] for i in range(3)))
             scale = 1.0 / length if length else 0.0
-            result = [ops[0][0] * scale, ops[0][1] * scale,
-                      ops[0][2] * scale, ops[0][3]]
+            # D3D nrm scales all four components, including w.
+            result = [ops[0][i] * scale for i in range(4)]
         elif ins.name == "lrp":
-            result = [ops[0][i] * (1.0 - ops[2][i]) + ops[1][i] * ops[2][i]
+            # D3D lrp: src0 is the blend factor, src1/src2 the end points.
+            result = [ops[0][i] * (ops[1][i] - ops[2][i]) + ops[2][i]
                       for i in range(4)]
         else:
             raise Refusal("reference_opcode_%s" % ins.name)

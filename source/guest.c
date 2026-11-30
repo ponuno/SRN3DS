@@ -68,6 +68,16 @@ void guest_watch_dump(GuestMemory *m) {
 }
 
 static void guest_watch_record(GuestMemory *m, const char *source) {
+    static int verbose = -1;
+    static uint32_t pc_min = 0, pc_max = 0xffffffffu;
+    if (verbose < 0) {
+        const char *v = getenv("N3DS_WATCH_VERBOSE");
+        verbose = v && *v && strcmp(v, "0") ? 1 : 0;
+        const char *min_text = getenv("N3DS_WATCH_PC_MIN");
+        const char *max_text = getenv("N3DS_WATCH_PC_MAX");
+        if (min_text && *min_text) pc_min = (uint32_t)strtoul(min_text, NULL, 0);
+        if (max_text && *max_text) pc_max = (uint32_t)strtoul(max_text, NULL, 0);
+    }
     if (!m) m = guest_watch.memory;
     if (!m) return;
     uint32_t value;
@@ -87,6 +97,20 @@ static void guest_watch_record(GuestMemory *m, const char *source) {
     if (value) guest_watch_locate(m, value, &r->value_base, &r->value_size, &r->value_slab);
     guest_watch.old_value = value;
     guest_watch.have_old = 1;
+    /* N3DS_WATCH_RING=1: a store of a pointer-looking value into the watched
+     * word dumps the writing thread's recent block ring, which is what names
+     * the writer function (the sampled `pc` alone is the *next* dispatch). */
+    static int ring_on = -1;
+    if (ring_on < 0) {
+        const char *v = getenv("N3DS_WATCH_RING");
+        ring_on = v && *v && strcmp(v, "0") ? 1 : 0;
+    }
+    if (ring_on && value >= 0x01000000u && value < 0x80000000u) {
+        fprintf(stderr, "[watch] pointer store %08x -> field %08x\n", value,
+                guest_watch.address);
+        guest_watch_print_record(r);
+        guest_pc_ring_dump_thread(stderr, guest_watch.last_thread);
+    }
     if (value == guest_watch.target && !guest_watch.target_seen) {
         guest_watch.target_seen = 1;
         fprintf(stderr, "[watch] FIRST target %08x at field %08x\n", value, guest_watch.address);
@@ -94,7 +118,8 @@ static void guest_watch_record(GuestMemory *m, const char *source) {
         /* The writer's own block path is what places the store; the global ring
          * is interleaved, the per-thread ring is not. */
         guest_pc_ring_dump_thread(stderr, guest_watch.last_thread);
-    } else if (guest_watch.sequence <= 16u) {
+    } else if ((verbose && r->pc >= pc_min && r->pc <= pc_max) ||
+               guest_watch.sequence <= 16u) {
         guest_watch_print_record(r);
     }
     if (guest_watch.sequence == 128u) guest_watch_dump(m);

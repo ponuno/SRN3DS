@@ -23,6 +23,7 @@ sys.path.insert(0, HERE)
 
 from tools.shaders import compile as C  # noqa: E402
 from tools.shaders import plan_verify  # noqa: E402
+import color1_approx as C1  # noqa: E402
 import lighting_plans as LP  # noqa: E402
 
 CORPUS = r"E:\host_sm3"
@@ -232,6 +233,45 @@ class CommittedPlansTest(unittest.TestCase):
         bad = copy.deepcopy(plan)
         bad["stage_data"][1]["src_rgb"][2] = C.SRC_TEX0
         self.assertFalse(LP.verify(ir, bad, shadow)["ok"])
+
+
+class Color1ApproxContractTest(unittest.TestCase):
+    def test_committed_contract_is_explicit_and_measured(self):
+        with open(C1.REPORT_PATH, encoding="utf-8") as handle:
+            report = json.load(handle)
+        self.assertEqual(report["quality"], "approx")
+        self.assertIs(report["parity"], False)
+        self.assertEqual(len(report["ps_plans"]), 4)
+        self.assertEqual(len(report["paired_vs_plans"]), 6)
+        self.assertEqual(len(report["outside_contract_refusals"]), 12)
+        self.assertEqual(report["samples_per_ps"], 4096)
+        self.assertEqual(report["tolerance_abs"], 1.0)
+        for row in report["ps_plans"]:
+            err = row["approx_error"]
+            self.assertEqual(row["quality"], "approx")
+            self.assertEqual(err["samples"], 4096)
+            self.assertLessEqual(err["max_abs_error"], 1.0)
+            self.assertIs(err["parity"], False)
+            self.assertTrue(err["domain"])
+            self.assertFalse(any(C.SRC_FRAG_PRIMARY in stage["src_rgb"] or
+                                 C.SRC_FRAG_PRIMARY in stage["src_a"]
+                                 for stage in row["lowered_stage_data"]))
+        for row in report["paired_vs_plans"]:
+            self.assertEqual(row["quality"], "approx")
+            self.assertEqual(row["draw_enabled"], 0)
+            self.assertIn("not in the runtime PICA VS catalog", row["refusal"])
+        for row in report["outside_contract_refusals"]:
+            self.assertIn("unmarked FRAG_PRIMARY/COLOR1", row["refusal"])
+
+    def test_generated_override_include_matches_report(self):
+        with open(C1.REPORT_PATH, encoding="utf-8") as handle:
+            report = json.load(handle)
+        with open(C1.INCLUDE_PATH, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), C1.emit_include(report))
+        b8 = next(row for row in report["ps_plans"]
+                  if row["sha256"].startswith("b8f4e53c"))
+        self.assertEqual(b8["pruned_unused_constants"], [1])
+        self.assertEqual(b8["lowered_constants"], [0])
 
 
 if __name__ == "__main__":

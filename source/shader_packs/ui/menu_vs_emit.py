@@ -117,6 +117,128 @@ def out_name(item: dict) -> str:
                   % item["usage_index"])
 
 
+class _FreeTemps:
+    """Free PICA temporaries for the nrm/lrp lowerings.
+
+    ``r15`` belongs to the clip remap at the end of the program, and every
+    temporary the D3D program itself names is preserved.  The lowerings only
+    need 1..4 extra registers; running out is a named refusal, never a silent
+    clobber.
+    """
+
+    def __init__(self, ir: C.IR):
+        self.used = {15}
+        for ins in ir.body:
+            if ins.dst is not None and ins.dst.reg_type == asm.REG_TEMP:
+                self.used.add(ins.dst.index)
+            for src in ins.srcs:
+                if src.reg_type == asm.REG_TEMP:
+                    self.used.add(src.index)
+
+    def take(self) -> str:
+        for index in range(15):
+            if index not in self.used:
+                self.used.add(index)
+                return "r%d" % index
+        raise Refusal("no_free_temporary_register")
+
+
+def _source_text(src) -> str:
+    """Base register + swizzle, before any source modifier."""
+    if src.reg_type == asm.REG_INPUT:
+        base = "v%d" % src.index
+    elif src.reg_type == asm.REG_TEMP:
+        base = "r%d" % src.index
+    elif src.reg_type == asm.REG_CONST:
+        if src.relative:
+            raise Refusal("relative_constant_unsupported")
+        base = "c%d" % src.index
+    else:
+        raise Refusal("source_type_%d_unsupported" % src.reg_type)
+    return base + ("" if src.swizzle == "xyzw" else "." + src.swizzle)
+
+
+def _negate(text: str) -> str:
+    return text[1:] if text.startswith("-") else "-" + text
+
+
+def _materialise(src, temps: _FreeTemps, lines,
+                 force_register: bool = False):
+    """(text, is_constant) with the D3D source modifier applied.
+
+    ABS/ABSNEG have no PICA source modifier, so they become ``max t, x, -x``.
+    ``force_register`` stages a constant through a temporary for PICA slots
+    that only accept a register (dp3's second source, mad's third source).
+    A NEG modifier is applied *after* staging so it is never baked into the
+    staged register and then negated a second time by the caller.
+    """
+    text = _source_text(src)
+    is_const = src.reg_type == asm.REG_CONST
+    negate_after = False
+    if src.modifier in (11, 12):
+        reg = temps.take()
+        lines.append("    max %s, %s, %s" % (reg, text, _negate(text)))
+        text = reg
+        is_const = False
+        negate_after = src.modifier == 12
+    elif src.modifier == 1:
+        negate_after = True
+    elif src.modifier != 0:
+        raise Refusal("source_modifier_%d_unsupported" % src.modifier)
+    if force_register and is_const:
+        reg = temps.take()
+        lines.append("    mov %s, %s" % (reg, text))
+        text = reg
+        is_const = False
+    if negate_after:
+        text = _negate(text)
+    return text, is_const
+
+
+def _dest_text(target: str, mask: int) -> str:
+    return target + ("" if mask == 0xF else "." +
+                     "".join(SWZ[i] for i in range(4) if mask & (1 << i)))
+
+
+def _emit_nrm(src, target: str, mask: int, temps: _FreeTemps,
+              lines) -> None:
+    """nrm dst, src  ->  dp3 / rsq / mul.
+
+    D3D: dest = src * (1 / sqrt(src.x^2 + src.y^2 + src.z^2)) for all four
+    components, including w, after the source swizzle/modifier.  (When the
+    length is zero Direct3D substitutes FLT_MAX; the emitted rsq lane has the
+    same limitation as every other rsq lowering in this project.)
+    """
+    a, _ = _materialise(src, temps, lines, force_register=True)
+    length = temps.take()
+    lines.append("    dp3 %s, %s, %s" % (length, a, a))
+    lines.append("    rsq %s, %s.xxxx" % (length, length))
+    lines.append("    mul %s, %s, %s"
+                 % (_dest_text(target, mask), a, length))
+
+
+def _emit_lrp(ins, target: str, mask: int, temps: _FreeTemps,
+              lines) -> None:
+    """lrp dst, src0, src1, src2  ->  add + mad.
+
+    Direct3D: dest = src0 * (src1 - src2) + src2
+                    = src0*src1 + (1 - src0)*src2.
+    src0 is the blend factor; src1/src2 are the end points.
+    """
+    if len(ins.srcs) != 3:
+        raise Refusal("lrp_arity_%d" % len(ins.srcs))
+    s0, s1, s2 = ins.srcs
+    factor, _ = _materialise(s0, temps, lines)
+    first, _ = _materialise(s1, temps, lines)
+    # src2 is the mad's third source (register only) and the add's negated
+    # second source, so a constant is staged once for both uses.
+    second, _ = _materialise(s2, temps, lines, force_register=True)
+    diff = temps.take()
+    lines.append("    add %s, %s, %s" % (diff, first, _negate(second)))
+    lines.append("    mad %s, %s, %s, %s"
+                 % (_dest_text(target, mask), diff, factor, second))
+
+
 def emit(plan: dict, ir: C.IR) -> str:
     outputs = {}
     for item in plan["outputs"]:
@@ -149,52 +271,74 @@ def emit(plan: dict, ir: C.IR) -> str:
         lines.append(".out %s %s" % (name, semantic))
     lines += ["", ".proc main"]
 
-    def operand(src) -> str:
-        if src.reg_type == asm.REG_INPUT:
-            base = "v%d" % src.index
-        elif src.reg_type == asm.REG_CONST and not src.relative:
-            base = "c%d" % src.index
-        else:
-            raise Refusal("opcode_%s_source_type_%d_unsupported"
-                          % (ins.name, src.reg_type))
-        text = base + ("" if src.swizzle == "xyzw" else "." + src.swizzle)
-        return ("-" + text) if src.modifier == 1 else text
-
+    temps = _FreeTemps(ir)
     for ins in ir.body:
         if ins.name in ("def", "nop"):
             continue
         dst = ins.dst
-        if dst is None or dst.reg_type not in (asm.REG_OUTPUT, asm.REG_RASTOUT,
-                                               asm.REG_ATTROUT, asm.REG_COLOROUT):
+        if dst is None:
+            raise Refusal("opcode_%s_without_destination" % ins.name)
+        if dst.reg_type == asm.REG_TEMP:
+            target = "r%d" % dst.index
+        elif dst.reg_type in (asm.REG_OUTPUT, asm.REG_RASTOUT,
+                              asm.REG_ATTROUT, asm.REG_COLOROUT):
+            target = outputs.get((dst.reg_type, dst.index))
+            if target is None:
+                # A dropped color1 output has no PICA semantic; skip its write.
+                if any(item["reg_index"] == dst.index and is_dropped(item)
+                       for item in plan["outputs"]):
+                    continue
+                raise Refusal("output_%d_unmapped" % dst.index)
+        else:
             raise Refusal("opcode_%s_destination_%d_unsupported"
-                          % (ins.name, dst.reg_type if dst else -1))
-        target = outputs.get((dst.reg_type, dst.index))
-        if target is None:
-            # A dropped color1 output has no PICA semantic; skip its write.
-            if any(item["reg_index"] == dst.index and is_dropped(item)
-                   for item in plan["outputs"]):
-                continue
-            raise Refusal("output_%d_unmapped" % dst.index)
-        mask = "".join(SWZ[i] for i in range(4) if dst.mask & (1 << i))
+                          % (ins.name, dst.reg_type))
+        mask = dst.mask
         if not mask:
             raise Refusal("instruction_without_destination_mask")
-        dest = target + ("" if mask == "xyzw" else "." + mask)
-        ops = [operand(src) for src in ins.srcs]
-        if ins.name == "dp4":
-            if len(ops) != 2:
-                raise Refusal("dp4_arity_%d" % len(ops))
-            # picasso wants the register as the second source; the constant
-            # may be first.
-            a, b = ops
-            const = a.startswith(("c", "-c"))
-            if const:
-                lines.append("    dp4 %s, %s, %s" % (dest, a, b))
+        if dst.modifier:
+            # Saturation/partial-precision destination modifiers are not part
+            # of the menu VS corpus; do not drop them silently.
+            raise Refusal("opcode_%s_destination_modifier_%d_unsupported"
+                          % (ins.name, dst.modifier))
+        dest = _dest_text(target, mask)
+
+        if ins.name == "nrm":
+            if len(ins.srcs) != 1:
+                raise Refusal("nrm_arity_%d" % len(ins.srcs))
+            _emit_nrm(ins.srcs[0], target, mask, temps, lines)
+        elif ins.name == "lrp":
+            _emit_lrp(ins, target, mask, temps, lines)
+        elif ins.name in ("dp4", "dp3", "mov", "mul", "add", "min", "max"):
+            if ins.name == "mov":
+                if len(ins.srcs) != 1:
+                    raise Refusal("mov_arity_%d" % len(ins.srcs))
+                a, _ = _materialise(ins.srcs[0], temps, lines)
+                lines.append("    mov %s, %s" % (dest, a))
+                continue
+            if ins.name in ("dp4", "dp3") and len(ins.srcs) != 2:
+                raise Refusal("%s_arity_%d" % (ins.name, len(ins.srcs)))
+            if ins.name in ("mul", "add", "min", "max") and len(ins.srcs) != 2:
+                raise Refusal("%s_arity_%d" % (ins.name, len(ins.srcs)))
+            a, a_const = _materialise(ins.srcs[0], temps, lines)
+            b, b_const = _materialise(ins.srcs[1], temps, lines)
+            if ins.name in ("dp4", "dp3"):
+                # picasso wants the register as the second source; the constant
+                # may be first.  This keeps the historical operand order.
+                if not a_const:
+                    a, b = b, a
+                if a_const and b_const:
+                    reg = temps.take()
+                    lines.append("    mov %s, %s" % (reg, b))
+                    b = reg
+                lines.append("    %s %s, %s, %s" % (ins.name, dest, a, b))
             else:
-                lines.append("    dp4 %s, %s, %s" % (dest, b, a))
-        elif ins.name == "mov":
-            if len(ops) != 1:
-                raise Refusal("mov_arity_%d" % len(ops))
-            lines.append("    mov %s, %s" % (dest, ops[0]))
+                if not a_const:
+                    a, b = b, a
+                if a_const and b_const:
+                    reg = temps.take()
+                    lines.append("    mov %s, %s" % (reg, b))
+                    b = reg
+                lines.append("    %s %s, %s, %s" % (ins.name, dest, a, b))
         else:
             raise Refusal("unsupported_opcode_%s" % ins.name)
 
@@ -217,6 +361,9 @@ def build_sample(rng, plan):
         reg, usage = item["reg_index"], item["usage"]
         if usage == 0:
             inputs[reg] = [rng.uniform(-5, 5) for _ in range(3)] + [1.0]
+        elif usage == 3:
+            # Non-unit normals exercise the whole nrm path (length != 1).
+            inputs[reg] = [rng.uniform(-2, 2) for _ in range(3)] + [0.0]
         elif usage in (5, 10):
             inputs[reg] = [rng.random() for _ in range(4)]
         else:
@@ -284,12 +431,16 @@ def attrs_for(plan, ir):
     for item in plan["inputs"]:
         inputs[item["usage"]] = item["reg_index"]
     attrs = []
-    order = [0, 5, 10]
+    order = [0, 3, 5, 10]
     for usage in order:
         if usage not in inputs:
             continue
         if usage == 0:
             attrs.append(("D9_PICA_VS_ATTR_POSITION", "D9_DECL_FLOAT3", 3,
+                          "D9_PICA_VS_FMT_FLOAT", inputs[usage]))
+        elif usage == 3:
+            # nrm reads NORMAL0; the loader accepts a float3 attribute.
+            attrs.append(("D9_PICA_VS_ATTR_NORMAL", "D9_DECL_FLOAT3", 3,
                           "D9_PICA_VS_FMT_FLOAT", inputs[usage]))
         elif usage == 5:
             attrs.append(("D9_PICA_VS_ATTR_TEXCOORD", "D9_DECL_FLOAT2", 2,

@@ -27,10 +27,12 @@ typedef struct {
     unsigned weight,index;
     unsigned required[D9_MAX_STREAMS];
 } D9Decl;
-/* Decoded skinned vertex for the verified PICA VS path.  weight is the
+/* Decoded vertex for the verified PICA VS path.  weight is the
  * BLENDWEIGHT0 float4; index is BLENDINDICES0 after normalisation, quantised
  * back to the 0..255 byte the PICA loader reads.  The other fields are the same
- * decode the fixed-function path uses. */
+ * decode the fixed-function path uses.  TEXCOORD1..4 are appended after the
+ * original fields so every existing offset and positional initializer keeps its
+ * meaning; each is a FLOAT2 source for the wide world vertex programs. */
 typedef struct {
     float x,y,z;
     float u,v;
@@ -38,11 +40,12 @@ typedef struct {
     float nx,ny,nz;
     float weight[4];
     uint8_t index[4];
-    /* TANGENT0/BINORMAL0 for the non-skinned PICA VS plain fetch.  Appended
-     * so the skinned field layout and every existing initializer keep their
-     * meaning; the skinned fetch leaves them zero. */
     float tx,ty,tz;
     float bx,by,bz;
+    float u1,v1;
+    float u2,v2;
+    float u3,v3;
+    float u4,v4;
 } D9SkinVertex;
 unsigned d9_decl_type_size(unsigned type);
 unsigned d9_decl_components(unsigned type);

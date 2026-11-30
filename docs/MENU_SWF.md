@@ -1438,18 +1438,85 @@ suite with the generated slice: **135 passed, 1 diagnostic, 0 failed**; the
 diagnostic is the known TESV startup memory gate. ARM `-Mode com` also links in
 an isolated directory.
 
-Manual Azahar step (not performed by the build agent):
+Manual Azahar step (performed on 2026-11-29; see 21.1):
 
-1. Launch `E:\azahar_run\Skyrim_N3DS_menu_frame.3dsx` in Azahar.
-2. Wait for `MENU_FRAME_STATUS`, then save a screenshot, for example
-   `E:\azahar_run\shot_menu_frame.png`.
+1. Launch the `-Mode menu` `.3dsx` in Azahar.
+2. Wait for `MENU_FRAME_STATUS`, then save a screenshot.
 3. Archive `%APPDATA%\Azahar\sdmc\Skyrim_N3DS_stderr.log`; expected markers are
    `MENU_INPUT`, `MENU_CPU`, `DEVCAPS=00082000`, `PICA_DRAW`, and
-   `MENU_FRAME_STATUS=SUBMISSION_PASS_FRAME_NOT_CLAIMED` when submission works.
+   `MENU_FRAME_STATUS=SUBMISSION_PASS_FRAME_PRESENTED` when submission works.
 
-Until that screenshot/log exists this section is **build-only; frame not
-claimed**. The next possible blocker is actual Azahar `GPU_A8` sampling or
-visible rasterisation, not host geometry or index counts.
+The first Azahar run with those markers and an archived screenshot is recorded
+in 21.1. The remaining visible gap is imported text (fonts 34/41), not the
+PICA/A8 submission path.
+
+### 21.1 First Azahar launch (2026-11-29)
+
+The runner now links and reaches the real StartMenu. Three concrete defects
+were fixed on the way:
+
+1. `Makefile`: `bsa_reader.o` and `menu_bsa_runtime.o` appeared both in the
+   `MENU_FRAME` explicit list and in the `LIFT_STAGE` append, so the linker
+   reported multiple definitions and `-Mode menu` could not produce an ELF.
+   `OFILES` is deduped with `$(sort ...)` after all mode blocks (object order
+   does not affect linking or codegen).
+2. `source/menu_frame_main.c`: `main` is compiled with the SWF builder
+   inlined and needs a ~45 KiB frame, but libctru's default `__stacksize__`
+   is 32 KiB. Azahar logged unmapped `push`es inside `gfxInit` and then an
+   `Undefined Instruction` exception at PC 0 with the stack below the heap
+   base. The runner now declares `__stacksize__ = 512 KiB`,
+   `__ctru_heap_size = 16 MiB` and `__ctru_linear_heap_size = 8 MiB`.
+3. The first-frame counters were pinned to the `Update.bsa` revision
+   (57,484 vertices / 86,160 indices). The harness INI list resolves the older
+   `Skyrim - Interface.bsa` copy (60,157 B, crc32 `cc1c9285`), whose measured
+   first frame is 57,572 / 86,292. Both revisions are now explicit rows in
+   `g_known_revisions`; a different CRC is a named refusal, not an accepted
+   frame.
+
+`menu_bsa_resolve_ex` also logs every opened archive with its index size; that
+line is what showed the INI order (Misc, Shaders, Interface, Textures) on the
+device.
+
+Measured Azahar run (2126.1.2, New 3DS profile, the `-Mode menu` artifact):
+four archives open with indices 168,036 / 1,396 / 1,616 / 184,752 B;
+`MENU_INPUT bytes=60157 crc32=cc1c9285`; the display list has 216 records,
+71 sprites, 53 shapes and 57 text records; the 53 shapes tessellate to
+57,568 vertices in about three minutes of emulated ARM time.
+
+Measured submission (menucheck12, the artifact whose hashes are listed below):
+
+```text
+TEVPROG valid=1 stages=1 textures=1 flags=00000004 frgb=0 fa=1 srgb=0,0,0 sa=3,0,0
+PICA_DRAW apply=1 draw_elements=1 bind=1 indices=86292 type=1
+          index_hash=8b1eaf89 expected_hash=8b1eaf89 vertices=57572
+          plan=menu_text stages=1 textures=1 texture=64x64 format=8 viewport=400x240
+MENU_SUBMISSION: PASS
+MENU_FRAME_STATUS=SUBMISSION_PASS_FRAME_PRESENTED cpu=1 submitted=1 present=1 checks=36 errors=0
+```
+
+`frgb=0` is `D9TEV_FUNC_REPLACE`, `fa=1` is `MODULATE`, `sa=3` is
+`D9TEV_SRC_TEX0` and `0` is `PRIMARY`: the canonical A8 text plan from
+`d3d9_text_plan.h` (RGB from the vertex colour, alpha from texture coverage ×
+vertex alpha). The runner's old expectation of `MODULATE(TEXTURE0,PRIMARY)` for
+RGB was stale and has been replaced with that plan.
+
+The archived Azahar screenshot is
+`build_azahar/20261129-090735-menu_frame_final_pass/screen.png`
+(SHA-256 `46302803...db313`). It shows the StartMenu's dark-blue background and
+the white Font3 `!` control; nothing else is visible because imported font ids
+34/41 are unresolved. This is a real submitted/presented diagnostic frame,
+**not** the game's playable menu with its buttons and text.
+
+Final artifacts from the measured run:
+
+```text
+dist/Skyrim_N3DS_menu_frame_menucheck12/Skyrim_N3DS_menu_frame_menucheck12.3dsx
+  1,563,312 B  sha256 4C43D238...7D7E878
+dist/.../Skyrim_N3DS_menu_frame_menucheck12.elf  9,536,716 B
+  sha256 E8455491...579F2D
+C:\SkyrimN3DS_build\cia_menu_frame\Skyrim_N3DS_menu_frame.cia
+  978,880 B  sha256 D051839B...7E4D4E  title 000400000F0D5900
+```
 
 ## 22. External-asset closure (2026-11-27)
 

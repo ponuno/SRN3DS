@@ -239,6 +239,11 @@ struct D9Device {
      * completion barrier at Present. */
     uint32_t frame_generation;
     Stream streams[D9_MAX_STREAMS];D9Handle index,texture;const D9TevProgram *pixel_shader;D9Decl declaration;int decl_active;
+    /* Non-NULL only while d9_draw_plan_passes submits an explicitly bound
+     * extended pass.  draw() uses its complete three-unit table instead of the
+     * legacy g.tex/g.tex1 slots; ordinary draws keep the old path byte-for-byte. */
+    const D9ShaderPlanPass *plan_pass;
+    unsigned plan_pass_index;
     float tev_constants[D9_TEV_CONSTANT_ROWS][4];
     /* Derived plan constants written by d9_set_derived_constants().  The mask
      * is cleared whenever the raw SetPixelShaderConstantF bank changes, so a
@@ -281,14 +286,26 @@ static int rehydrate_cube(D9Device *d,CubeTexture *c);
 static int rehydrate_volume(D9Device *d,VolumeTexture *v);
 static void scissor_surface(const D9Device *d,unsigned *w,unsigned *h);
 static int push_scissor(D9Device *d);
-static int cache_release_guest(void *ctx,void *guest,size_t bytes){(void)ctx;(void)bytes;free(guest);return 0;}
+static int cache_release_guest(void *ctx,void *guest,size_t bytes){
+    D9Device *d=ctx;(void)bytes;free(guest);
+    /* The texcache may evict or remove the CPU store while the owning Texture
+     * still points at it.  Clear the owner so a later bind/publish cannot read
+     * freed memory (N3DS_TEX_BIND_TRACE prints pixels=%d for exactly this). */
+    if(d)for(unsigned i=0;i<MAX_TEXTURES;++i)
+        if(d->textures[i].id&&d->textures[i].pixels==guest)d->textures[i].pixels=NULL;
+    return 0;
+}
 static int cache_release_gpu(void *ctx,void *gpu,size_t bytes){
     D9Device *d=ctx;(void)bytes;
     int rc;
     if(d->ops.texture_release)rc=d->ops.texture_release(d->ctx,gpu);
     else{d->ops.texture_delete(d->ctx,gpu);rc=0;}
-    if(!rc&&d)for(unsigned i=0;i<MAX_VOLUMES;++i)if(d->volumes[i].id&&d->volumes[i].native==gpu)
-        d->volumes[i].native=NULL;
+    if(!rc&&d){
+        for(unsigned i=0;i<MAX_TEXTURES;++i)if(d->textures[i].id&&d->textures[i].native==gpu)
+            d->textures[i].native=NULL;
+        for(unsigned i=0;i<MAX_VOLUMES;++i)if(d->volumes[i].id&&d->volumes[i].native==gpu)
+            d->volumes[i].native=NULL;
+    }
     return rc;
 }
 static int cache_release_cube_gpu(void *ctx,void *gpu,size_t bytes){
@@ -467,9 +484,14 @@ static void frame_clear_slot(D9Device *d,D9Handle *slot){
  * reachable by GPU commands that may still be pending at Present. */
 static void frame_pin_draw_set(D9Device *d){
     if(!d||!d->frame_generation)return;
-    D9Handle h[6]={d->texture,d->texture1,d->cube_texture,d->cube_texture1,
-                   d->volume_texture,d->volume_texture1};
-    for(unsigned i=0;i<6;++i)
+    D9Handle h[9]={d->texture,d->texture1,d->cube_texture,d->cube_texture1,
+                   d->volume_texture,d->volume_texture1,0,0,0};
+    if(d->plan_pass){
+        h[6]=d->plan_pass->texture[0];
+        h[7]=d->plan_pass->texture[1];
+        h[8]=d->plan_pass->texture[2];
+    }
+    for(unsigned i=0;i<9;++i)
         if(h[i])(void)d9_texcache_frame_pin(&d->tex_cache,h[i],d->frame_generation);
 }
 /* Present is the only safe unpin point: ops.end has closed the frame and the
@@ -819,8 +841,13 @@ static int create_buffer(D9Device *d,size_t bytes,unsigned kind,D9Handle *out){
 int d9_create_vertex_buffer(D9Device *d,size_t bytes,D9Handle *out){return create_buffer(d,bytes,0,out);}
 int d9_create_index_buffer(D9Device *d,size_t bytes,unsigned fmt,D9Handle *out){if(fmt==D9_INDEX16&&!(bytes&1))return create_buffer(d,bytes,1,out);
     if(fmt==D9_INDEX32&&!(bytes&3))return create_buffer(d,bytes,2,out);return D9_INVALID;}
+/* D3D9 allows a vertex/index buffer to be locked inside BeginScene/EndScene;
+ * that is how per-frame DYNAMIC geometry is filled (retail GFx does exactly
+ * this for its UI batch: lock 0xf0 bytes with NOOVERWRITE, write, unlock,
+ * SetStreamSource, DrawPrimitive).  The bridge keeps buffers in host memory,
+ * so an in-scene lock needs no GPU work and is safe on every backend. */
 int d9_buffer_lock(D9Device *d,D9Handle h,size_t off,size_t bytes,void **ptr){
-    if(!d||d->scene||!ptr)return D9_INVALID;Buffer *b=buffer(d,h);
+    if(!d||!ptr)return D9_INVALID;Buffer *b=buffer(d,h);
     if(!b||b->locked||off>=b->bytes||bytes>b->bytes-off)return D9_INVALID;b->locked=1;*ptr=b->data+off;return D9_OK;
 }
 int d9_buffer_unlock(D9Device *d,D9Handle h){Buffer *b=d?buffer(d,h):NULL;if(!b||!b->locked)return D9_INVALID;b->locked=0;return D9_OK;}
@@ -960,7 +987,19 @@ int d9_create_texture_ex(D9Device *d,unsigned w,unsigned h,unsigned fmt,unsigned
             (void)d9_texcache_remove(&d->tex_cache,key);delete_unowned_native(d,t.native);return D9_BACKEND;
         }
     }
-    t.id=d->next++;*slot=t;*out=t.id;return D9_OK;
+    t.id=d->next++;*slot=t;*out=t.id;
+    {   /* N3DS_TEX_BIND_TRACE=1: creation state, so a later rejection can be
+         * matched against what the resource looked like when it was made. */
+        static int tc=-1;
+        if(tc<0){const char *v=getenv("N3DS_TEX_BIND_TRACE");tc=(v&&*v&&strcmp(v,"0"))?1:0;}
+        static unsigned shown;
+        if(tc&&shown<48u){++shown;
+            fprintf(stderr,"[tex-create] h=%03x %ux%u fmt=%u levels=%u pool=%u usage=0x%lx "
+                    "native=%d pixels=%d gpu_only=%d cpu_only=%d\n",
+                    (unsigned)t.id,t.w,t.h,t.format,t.levels,t.pool,(unsigned long)t.usage,
+                    t.native?1:0,t.pixels?1:0,t.gpu_only,t.cpu_only);}
+    }
+    return D9_OK;
 }
 int d9_create_texture_levels(D9Device *d,unsigned w,unsigned h,unsigned fmt,unsigned levels,D9Handle *out){
     return d9_create_texture_ex(d,w,h,fmt,levels,D9_POOL_DEFAULT,0,0,out);
@@ -1040,12 +1079,17 @@ static int upload_texture_level(D9Device *d,Texture *t,unsigned level){
     if(!rc&&d->ops.texture_upload(d->ctx,t->native,level,tmp,bytes))rc=D9_BACKEND;
     free(tmp);return rc;
 }
-/* Publish CPU levels written inside a frame.  Called at EndScene (frame closed,
- * GPU idle) and from SetTexture when the caller binds a texture that was
- * created/filled in the previous frame. */
-static int publish_pending_texture(D9Device *d,Texture *t){
-    if(!d||!t||!t->pending_upload)return D9_OK;
-    if(d->scene||d->teardown||t->cpu_only||!t->native||!t->pixels)return D9_UNSUPPORTED;
+/* Upload every CPU level that has no GPU copy yet.
+ *
+ * MANAGED and DYNAMIC textures own a CPU store in this bridge, and D3D9 lets a
+ * MANAGED texture be sampled at any time - the runtime uploads it on demand.
+ * A texture that was created but never locked/filled is therefore bindable;
+ * its content is the zeroed store.  Measured 2026-11-29: the engine's menu
+ * batch binds four such textures per frame, and rejecting them skipped the
+ * whole batch with "texture native is missing or not uploaded". */
+static int publish_texture_store(D9Device *d,Texture *t){
+    if(!d||!t||d->teardown||t->cpu_only||!t->native||!t->pixels)
+        return D9_UNSUPPORTED;
     for(unsigned i=0;i<t->gpu_levels&&i<t->levels;++i){
         if(t->level[i].uploaded)continue;
         int rc=upload_texture_level(d,t,i);if(rc)return rc;
@@ -1057,6 +1101,14 @@ static int publish_pending_texture(D9Device *d,Texture *t){
         return D9_BACKEND;
     t->pending_upload=0;return D9_OK;
 }
+/* Publish CPU levels written inside a frame.  Called at EndScene (frame closed,
+ * GPU idle) and from SetTexture when the caller binds a texture that was
+ * created/filled in the previous frame. */
+static int publish_pending_texture(D9Device *d,Texture *t){
+    if(!d||!t||!t->pending_upload)return D9_OK;
+    if(d->scene||d->teardown||t->cpu_only||!t->native||!t->pixels)return D9_UNSUPPORTED;
+    return publish_texture_store(d,t);
+}
 int d9_publish_pending_textures(D9Device *d){
     if(!d||d->teardown||d->scene)return D9_INVALID;
     int first=D9_OK;
@@ -1066,6 +1118,24 @@ int d9_publish_pending_textures(D9Device *d){
             if(rc&&first==D9_OK)first=rc;
         }
     return first;
+}
+/* Publish every texture whose CPU store has never reached the GPU.  Called
+ * from BeginScene, i.e. before the backend frame starts, where uploads are
+ * always allowed.  Without this, a texture the engine creates but never fills
+ * (or fills before the frame) stays "created, never uploaded": D3D9 lets it be
+ * sampled (its content is undefined there, the port's zeroed store here), but
+ * the bind refused it.  Measured 2026-11-29: four such binds per frame failed
+ * for the whole 20-minute run with "texture native is missing or not
+ * uploaded" (A8 1024x1024 DEFAULT, plus MANAGED UI textures). */
+static void publish_created_textures(D9Device *d){
+    if(!d||d->teardown||d->scene)return;
+    for(unsigned i=0;i<MAX_TEXTURES;++i){
+        Texture *t=&d->textures[i];
+        if(!t->id||t->cpu_only||t->gpu_only||!t->native||!t->pixels)continue;
+        if(t->locked)continue;   /* a lock spans just one level; never publish half-written data */
+        if(t->level[0].uploaded&&!t->pending_upload)continue;
+        (void)publish_texture_store(d,t);
+    }
 }
 static int rehydrate_texture(D9Device *d,Texture *t){
     if(!d||!t)return D9_INVALID;
@@ -2869,11 +2939,19 @@ static int stage_arg_ok(unsigned arg,unsigned allow_current){
 }
 int d9_set_texture_stage_state(D9Device *d,unsigned stage,unsigned type,unsigned value){
     if(!d)return D9_INVALID;
-    if(stage>7){set_diagnosis(d,"SetTextureStageState: only stages 0..7 exist");return D9_UNSUPPORTED;}
+    if(stage>7){snprintf(d->diagnosis,sizeof d->diagnosis,
+        "SetTextureStageState: stage %u does not exist; only stages 0..7 exist",stage);return D9_UNSUPPORTED;}
     if(stage>=d9_stage_count(d)){
         if(type!=D9_TSS_COLOROP&&type!=D9_TSS_ALPHAOP){
-            set_diagnosis(d,"SetTextureStageState: only COLOROP/ALPHAOP are accepted on stages 1..7");return D9_UNSUPPORTED;}
-        if(value!=D9_TOP_DISABLE){set_diagnosis(d,"SetTextureStageState: stage 1..7 must be DISABLE");return D9_UNSUPPORTED;}
+            snprintf(d->diagnosis,sizeof d->diagnosis,
+                     "SetTextureStageState: stage %u type %u (value %u) is not implemented; only COLOROP/ALPHAOP are accepted on stages above the backend stage count",
+                     stage,type,value);
+            return D9_UNSUPPORTED;}
+        if(value!=D9_TOP_DISABLE){
+            snprintf(d->diagnosis,sizeof d->diagnosis,
+                     "SetTextureStageState: stage %u %s %u is not implemented; stages above the backend stage count must be DISABLE",
+                     stage,type==D9_TSS_COLOROP?"COLOROP":"ALPHAOP",value);
+            return D9_UNSUPPORTED;}
         set_diagnosis(d,"");return D9_OK;
     }
     D9DrawState *state=stage?&d->second:&d->state;
@@ -2881,7 +2959,10 @@ int d9_set_texture_stage_state(D9Device *d,unsigned stage,unsigned type,unsigned
     case D9_TSS_COLOROP:
     case D9_TSS_ALPHAOP:
         if(value!=D9_TOP_DISABLE&&value!=D9_TOP_SELECTARG1&&value!=D9_TOP_SELECTARG2&&value!=D9_TOP_MODULATE){
-            set_diagnosis(d,"SetTextureStageState: only DISABLE/SELECTARG1/SELECTARG2/MODULATE are implemented");return D9_UNSUPPORTED;}
+            snprintf(d->diagnosis,sizeof d->diagnosis,
+                     "SetTextureStageState: stage %u %s %u is not implemented; only DISABLE/SELECTARG1/SELECTARG2/MODULATE are",
+                     stage,type==D9_TSS_COLOROP?"COLOROP":"ALPHAOP",value);
+            return D9_UNSUPPORTED;}
         if(type==D9_TSS_COLOROP)state->stage_colorop=value;else state->stage_alphaop=value;
         break;
     case D9_TSS_COLORARG1:
@@ -2896,10 +2977,19 @@ int d9_set_texture_stage_state(D9Device *d,unsigned stage,unsigned type,unsigned
         else state->stage_alphaarg2=value;
         break;
     case D9_TSS_TEXCOORDINDEX:
-        if((stage==1&&value!=0)||value>7){set_diagnosis(d,"SetTextureStageState: stage 1 supports only explicit TEXCOORDINDEX 0; stage 0 accepts indices 0..7");return D9_UNSUPPORTED;}
+        if((stage==1&&value!=0)||value>7){
+            snprintf(d->diagnosis,sizeof d->diagnosis,
+                     "SetTextureStageState: stage %u TEXCOORDINDEX %u is not implemented; stage 0 accepts 0..7 and stage 1 only 0",
+                     stage,value);
+            return D9_UNSUPPORTED;}
         state->stage_texcoordindex=value;break;
     default:
-        set_diagnosis(d,"SetTextureStageState: only COLOROP/COLORARG1/COLORARG2/ALPHAOP/ALPHAARG1/ALPHAARG2/TEXCOORDINDEX are implemented");
+        /* Name the exact stage/type/value: the GFx pass asks for the same
+         * unimplemented type thousands of times, and a bare "not implemented"
+         * cannot tell which D3DTSS_* enum the guest wanted. */
+        snprintf(d->diagnosis,sizeof d->diagnosis,
+                 "SetTextureStageState: stage %u type %u (value %u) is not implemented; only COLOROP/COLORARG1/COLORARG2/ALPHAOP/ALPHAARG1/ALPHAARG2/TEXCOORDINDEX are",
+                 stage,type,value);
         return D9_UNSUPPORTED;
     }
     set_diagnosis(d,"");return D9_OK;
@@ -2930,6 +3020,29 @@ int d9_get_texture_stage_state(D9Device *d,unsigned stage,unsigned type,unsigned
 int d9_set_indices(D9Device *d,D9Handle h){Buffer *b=d?buffer(d,h):NULL;if(d&&!h){d->index=0;return D9_OK;}if(!b||!b->kind||b->locked)return D9_INVALID;d->index=h;return D9_OK;}
 unsigned d9_stage_count(const D9Device *d){return d&&d->ops.draw_two?2:1;}
 int d9_set_texture(D9Device *d,D9Handle h){return d9_bind_texture(d,0,h);}
+/* N3DS_TEX_BIND_TRACE=1: first 32 bind failures print the resource state.  The
+ * guest's diagnosis alone ("texture native is missing or not uploaded") cannot
+ * say whether the bound texture is SYSTEMMEM, DEFAULT-pool, or a MANAGED one
+ * whose fill path never published a level. */
+static void trace_bind_failure(D9Device *d,const Texture *t,D9Handle h,int publish_rc){
+    static int on=-1;
+    if(on<0){const char *v=getenv("N3DS_TEX_BIND_TRACE");on=(v&&*v&&strcmp(v,"0"))?1:0;}
+    if(!on)return;
+    static unsigned printed;
+    if(printed>=32u)return;
+    ++printed;
+    D9TexEntry *e=d9_texcache_find(&d->tex_cache,h);
+    fprintf(stderr,
+            "[tex-bind] h=%03x %ux%u fmt=%u levels=%u gpu_levels=%u pool=%u usage=0x%lx "
+            "native=%d pixels=%d up0=%d pending=%d cpu_only=%d gpu_only=%d rt=%u scene=%d "
+            "cache=%s/%s/%s/%s publish=%d\n",
+            (unsigned)h,t?t->w:0,t?t->h:0,t?t->format:0,t?t->levels:0,
+            t?t->gpu_levels:0,t?t->pool:0,(unsigned long)(t?t->usage:0),
+            t&&t->native?1:0,t&&t->pixels?1:0,t?t->level[0].uploaded:0,t?t->pending_upload:0,
+            t?t->cpu_only:0,t?t->gpu_only:0,t?(unsigned)t->rt_target:0, d->scene,
+            e?"found":"none", e&&e->has_guest?"guest":"-", e&&e->has_gpu?"gpu":"-",
+            e&&e->gpu_ready?"ready":"-", publish_rc);
+}
 int d9_bind_texture(D9Device *d,unsigned stage,D9Handle h){
     if(!d||stage>=D9_SAMP_STAGES){if(d){char why[96];snprintf(why,sizeof why,"stage %u is outside D3D9's 16 texture stages",stage);set_diagnosis(d,why);}return D9_INVALID;}
     if(stage>=d9_stage_count(d)){
@@ -2961,8 +3074,36 @@ int d9_bind_texture(D9Device *d,unsigned stage,D9Handle h){
         int pr=publish_pending_texture(d,t);
         if(pr&&!t->level[0].uploaded)return pr;
     }
+    /* A MANAGED/DYNAMIC texture that was created but never filled is still
+     * sampleable in D3D9; publish its (possibly zeroed) CPU store on first
+     * bind instead of refusing the bind.  Inside a frame the GPU work is not
+     * allowed, so the refusal below keeps its named diagnosis there. */
+    /* A texture that was created but never filled is still sampleable in
+     * D3D9: its content is undefined, and the runtime uploads the system-memory
+     * image on demand.  Publish the port's CPU store on first bind instead of
+     * refusing the bind.  Measured case: GFx creates and binds an A8
+     * 1024x1024 DEFAULT texture inside one frame (ret=0x00f821bc) and never
+     * fills it.  Inside a frame the backend decides whether it can upload; if
+     * it cannot, the named refusal below is kept. */
+    int first_bind_rc=D9_OK;
+    if(h&&!t->level[0].uploaded&&t->native&&!t->cpu_only&&!t->gpu_only&&t->pixels&&
+       (!d->scene||d->ops.allows_upload_in_frame)){
+        first_bind_rc=publish_texture_store(d,t);
+        if(first_bind_rc==D9_BACKEND||first_bind_rc==D9_MEMORY)return first_bind_rc;
+        if(!first_bind_rc){
+            static unsigned notes;
+            if(notes<8u){++notes;
+                fprintf(stderr,"[d3d9] SetTexture: published texture %03x "
+                        "(%ux%u fmt=%u pool=%u) from its CPU store on first bind%s\n",
+                        (unsigned)h,t->w,t->h,t->format,t->pool,
+                        d->scene?" (inside BeginScene)":"");}
+        }
+    }
     if(h&&(!t->native||!t->level[0].uploaded)){
-        set_diagnosis(d,"texture native is missing or not uploaded");
+        trace_bind_failure(d,t,h,first_bind_rc);
+        set_diagnosis(d,t->cpu_only?
+            "SYSTEMMEM textures are CPU-only and cannot be sampled (D3D9: use a MANAGED/DEFAULT texture)":
+            "texture native is missing or not uploaded");
         return D9_INVALID;
     }
     if(stage){
@@ -3664,13 +3805,17 @@ int d9_set_scissor_enable(D9Device *d,unsigned enable){
     d->state.scissor_test=enable;
     return push_scissor(d);
 }
-int d9_begin_scene_ex(D9Device *d,uint32_t argb,int clear_target){
+int d9_begin_scene_ex_flags(D9Device *d,uint32_t argb,int clear_target,int clear_back){
     if(!d||d->teardown||d->scene)return D9_INVALID;
     /* The default back buffer is the retained target when lockable. */
     int on_back=!d->target&&d->back_target;
     Target *t=d->target?target(d,d->target):
         (d->back_target?target(d,d->back_target):NULL);
     if(d->target&&!t)return D9_INVALID;
+    /* Textures created or filled since the last frame become sampleable before
+     * the backend frame opens; inside the frame the backend may refuse uploads
+     * (citro3d cannot touch a texture the GPU may still read). */
+    publish_created_textures(d);
     /* A depth surface bound before BeginScene attaches lazily to this colour
      * target.  This is the last safe point: an attachment cannot be added once
      * the frame is open. */
@@ -3684,7 +3829,7 @@ int d9_begin_scene_ex(D9Device *d,uint32_t argb,int clear_target){
      * A retained back buffer is therefore cleared at every BeginScene (with the
      * queued Clear colour when the guest asked for one, zero otherwise); an
      * explicit render target keeps the caller's exact clear intent. */
-    int want_clear=clear_target||on_back;
+    int want_clear=clear_target||(on_back&&clear_back);
     uint32_t color=clear_target?argb:0u;
     if(d->ops.target_bind&&d->ops.target_bind(d->ctx,t?t->native:NULL)){
         d->ops.end(d->ctx);d->scene=0;return D9_BACKEND;
@@ -3703,6 +3848,7 @@ int d9_begin_scene_ex(D9Device *d,uint32_t argb,int clear_target){
     if(t&&t->is_cube_face)cube_face_mark_ready(d,t->cube,t->cube_face,t->cube_level);
     return D9_OK;
 }
+int d9_begin_scene_ex(D9Device *d,uint32_t argb,int clear_target){return d9_begin_scene_ex_flags(d,argb,clear_target,1);}
 int d9_begin_scene(D9Device *d,uint32_t argb){return d9_begin_scene_ex(d,argb,1);}
 typedef struct {const uint8_t *data;size_t stride,max_index;} DrawStream;
 /* Optional stream-zero/index override for D3D9 UP draws.  vertices/indices are
@@ -3793,20 +3939,14 @@ static int decode_usage0(D9Device *d,const DrawStream *s,uint64_t index,
                               (size_t)index*s[p->stream].stride+p->offset,
                           d9_decl_type_size(p->type),out);
 }
-/* Plain (non-bone) decode for a verified PICA VS program: the same
- * position/texcoord0/colour0/normal0 decode as the fixed path, plus the
- * optional TANGENT0/BINORMAL0 inputs, and zero skin weights/indices.  No bone
- * palette or WVP rows are consulted; the program's own identity uniform bank
- * carries the transform. */
-static int fetch_plain(D9Device *d,const DrawStream *s,uint64_t index,
-                       D9SkinVertex *out){
-    D9Vertex v;D9ColorVertex c;float normal[3];
-    int rc=fetch_raw(d,s,index,&v,&c,normal,0);
-    if(rc)return rc;
-    memset(out,0,sizeof *out);
-    out->x=v.x;out->y=v.y;out->z=v.z;out->u=v.u;out->v=v.v;
-    out->r=c.r;out->g=c.g;out->b=c.b;out->a=c.a;
-    out->nx=normal[0];out->ny=normal[1];out->nz=normal[2];
+/* Optional TANGENT0/BINORMAL0 decode shared by the plain and the skinned
+ * fetch.  `D9SkinVertex` carries exactly one tangent and one binormal, so only
+ * semantic index 0 has a source; a program that reads a higher index is refused
+ * by name at the gate (skin_fetch_covers / d9_pica_vs_unsourced), never fed
+ * index 0's vector.  An absent declaration element leaves the documented zero
+ * so a program that does not read the attribute is unaffected. */
+static int decode_tangent_binormal(D9Device *d,const DrawStream *s,uint64_t index,
+                                   D9SkinVertex *out){
     float t[4]={0,0,0,1},b[4]={0,0,0,1};
     if(decode_usage0(d,s,index,D9_USAGE_TANGENT,t)||
        decode_usage0(d,s,index,D9_USAGE_BINORMAL,b))return D9_INVALID;
@@ -3815,17 +3955,73 @@ static int fetch_plain(D9Device *d,const DrawStream *s,uint64_t index,
     return isfinite(out->tx)&&isfinite(out->ty)&&isfinite(out->tz)&&
            isfinite(out->bx)&&isfinite(out->by)&&isfinite(out->bz)?D9_OK:D9_INVALID;
 }
+/* TEXCOORD1..4 are independent FLOAT2 streams, never aliases of TEXCOORD0.
+ * An absent element stays zero (the program does not read it after declaration
+ * validation); a present non-FLOAT2 element is an explicit refusal. */
+static int decode_wide_texcoords(D9Device *d,const DrawStream *s,uint64_t index,
+                                 D9SkinVertex *out,char *why,size_t why_cap){
+    float uv[4][2]={{0,0},{0,0},{0,0},{0,0}};
+    for(unsigned n=1;n<=4;++n){
+        unsigned i=UINT32_MAX;
+        for(unsigned e=0;e<d->declaration.count;++e)
+            if(d->declaration.elements[e].usage==D9_USAGE_TEXCOORD&&
+               d->declaration.elements[e].usage_index==n){i=e;break;}
+        if(i==UINT32_MAX)continue;
+        const D9VertexElement *p=&d->declaration.elements[i];
+        if(p->type!=D9_DECL_FLOAT2){
+            if(why&&why_cap)snprintf(why,why_cap,
+                "PICA VS wide fetch: TEXCOORD%u declaration type %u requires FLOAT2",n,p->type);
+            return D9_UNSUPPORTED;
+        }
+        float value[4];
+        if(d9_decl_decode(p->type,s[p->stream].data+
+                          (size_t)index*s[p->stream].stride+p->offset,
+                          d9_decl_type_size(p->type),value))return D9_INVALID;
+        if(!isfinite(value[0])||!isfinite(value[1]))return D9_INVALID;
+        uv[n-1][0]=value[0];uv[n-1][1]=value[1];
+    }
+    out->u1=uv[0][0];out->v1=uv[0][1];
+    out->u2=uv[1][0];out->v2=uv[1][1];
+    out->u3=uv[2][0];out->v3=uv[2][1];
+    out->u4=uv[3][0];out->v4=uv[3][1];
+    return D9_OK;
+}
+/* Plain (non-bone) decode for a verified PICA VS program: the same
+ * position/texcoord0/colour0/normal0 decode as the fixed path, plus
+ * TEXCOORD1..4, optional TANGENT0/BINORMAL0, and zero skin weights/indices.  No
+ * bone palette or WVP rows are consulted; the program's own identity uniform
+ * bank carries the transform. */
+static int fetch_plain(D9Device *d,const DrawStream *s,uint64_t index,
+                       D9SkinVertex *out,char *why,size_t why_cap){
+    D9Vertex v;D9ColorVertex c;float normal[3];
+    int rc=fetch_raw(d,s,index,&v,&c,normal,0);
+    if(rc)return rc;
+    memset(out,0,sizeof *out);
+    out->x=v.x;out->y=v.y;out->z=v.z;out->u=v.u;out->v=v.v;
+    out->r=c.r;out->g=c.g;out->b=c.b;out->a=c.a;
+    out->nx=normal[0];out->ny=normal[1];out->nz=normal[2];
+    int wide_rc=decode_wide_texcoords(d,s,index,out,why,why_cap);
+    if(wide_rc)return wide_rc;
+    return decode_tangent_binormal(d,s,index,out);
+}
 /* Skinned decode for the verified PICA VS path: the ordinary position/uv/
  * color/normal decode plus BLENDWEIGHT0 (float4) and BLENDINDICES0 (normalised
  * bytes quantised back to 0..255).  A declaration without both inputs is a
- * named refusal; the shader is never submitted with default weights. */
+ * named refusal; the shader is never submitted with default weights.
+ *
+ * The decode covers POSITION0/TEXCOORD0..4/COLOR0/NORMAL0/TANGENT0/BINORMAL0
+ * plus the two index-0 blend inputs.  TEXCOORD1..4 are FLOAT2 only;
+ * TEXCOORD5+, COLORn>0 and TANGENTn/BINORMALn>0 have no source: a program that
+ * reads one of those is refused by name before the fetch (skin_fetch_covers),
+ * so index 0 is never substituted. */
 static int fetch_skin(D9Device *d,const DrawStream *s,uint64_t index,
-                      D9SkinVertex *out){
+                      D9SkinVertex *out,char *why,size_t why_cap){
     const D9Decl *decl=&d->declaration;
     if(decl->weight==UINT32_MAX||decl->index==UINT32_MAX)return D9_UNSUPPORTED;
     D9Vertex v;D9ColorVertex c;float normal[3];
     int rc=fetch_raw(d,s,index,&v,&c,normal,0);
     if(rc)return rc;
+    memset(out,0,sizeof *out);
     out->x=v.x;out->y=v.y;out->z=v.z;out->u=v.u;out->v=v.v;
     out->r=c.r;out->g=c.g;out->b=c.b;out->a=c.a;
     out->nx=normal[0];out->ny=normal[1];out->nz=normal[2];
@@ -3849,7 +4045,9 @@ static int fetch_skin(D9Device *d,const DrawStream *s,uint64_t index,
         if(f>255.0f)f=255.0f;
         out->index[i]=(uint8_t)(f+0.5f);
     }
-    return D9_OK;
+    int wide_rc=decode_wide_texcoords(d,s,index,out,why,why_cap);
+    if(wide_rc)return wide_rc;
+    return decode_tangent_binormal(d,s,index,out);
 }
 static size_t triangle_index(unsigned type,size_t i){size_t t=i/3,c=i%3;
     if(type==D9_TRIANGLELIST)return i;
@@ -4095,12 +4293,90 @@ static int draw_menu_indexed_text(D9Device *d,
     }
     return D9_OK;
 }
+/* fetch_skin packs exactly POSITION0, TEXCOORD0..4, COLOR0, NORMAL0, TANGENT0,
+ * BINORMAL0, BLENDWEIGHT0 and BLENDINDICES0.  A program whose emitted inputs go
+ * beyond that set cannot be fed from the skinned scratch even when the D3D
+ * declaration carries the element (d9_pica_vs_declare only proves the element
+ * exists, not that this fetch reads it).  Refuse by name: a zero or stale
+ * component would silently reach the shader, and semantic index 0 is never
+ * substituted for another index.  TEXCOORD1..4 are FLOAT2 only; TEXCOORD5+,
+ * COLORn>0, TANGENTn/BINORMALn>0, NORMALn/POSITIONn/BLENDWEIGHTn/BLENDINDICESn
+ * have no source. */
+static int skin_fetch_covers(const D9PicaVsProgram *program,char *why,size_t cap){
+    const char *id=program->id?program->id:"(unnamed)";
+    for(unsigned a=0;a<program->attr_count;++a){
+        const D9PicaVsAttr *attr=&program->attrs[a];
+        unsigned idx=attr->usage_index;
+        switch(attr->attr){
+        case D9_PICA_VS_ATTR_POSITION:
+            if(!idx)break;
+            snprintf(why,cap,"PICA VS skinned draw: program %s reads POSITION%u; "
+                     "the skinned fetch decodes POSITION0 only",id,idx);
+            return -1;
+        case D9_PICA_VS_ATTR_BLENDWEIGHT:
+            if(!idx)break;
+            snprintf(why,cap,"PICA VS skinned draw: program %s reads BLENDWEIGHT%u; "
+                     "the skinned fetch decodes the index-0 blend inputs only",id,idx);
+            return -1;
+        case D9_PICA_VS_ATTR_BLENDINDICES:
+            if(!idx)break;
+            snprintf(why,cap,"PICA VS skinned draw: program %s reads BLENDINDICES%u; "
+                     "the skinned fetch decodes the index-0 blend inputs only",id,idx);
+            return -1;
+        case D9_PICA_VS_ATTR_NORMAL:
+            if(!idx)break;
+            snprintf(why,cap,"PICA VS skinned draw: program %s reads NORMAL%u; "
+                     "the skinned fetch decodes NORMAL0 only",id,idx);
+            return -1;
+        case D9_PICA_VS_ATTR_TEXCOORD:
+            if(!idx)break;
+            if(idx>4u){
+                snprintf(why,cap,"PICA VS skinned draw: program %s reads TEXCOORD%u; "
+                         "the wide fetch carries TEXCOORD0..4 only",id,idx);
+                return -1;
+            }
+            if(attr->decl_type!=D9_DECL_FLOAT2||attr->components!=2u||
+               attr->format!=D9_PICA_VS_FMT_FLOAT){
+                snprintf(why,cap,"PICA VS skinned draw: program %s reads TEXCOORD%u; "
+                         "the wide fetch requires FLOAT2 with 2 FLOAT components "
+                         "(plan type %u, components %u, format %u)",
+                         id,idx,attr->decl_type,attr->components,attr->format);
+                return -1;
+            }
+            break;
+        case D9_PICA_VS_ATTR_COLOR:
+            if(!idx)break;
+            snprintf(why,cap,"PICA VS skinned draw: program %s reads COLOR%u; "
+                     "the skinned fetch decodes COLOR0 only",
+                     id,idx);
+            return -1;
+        case D9_PICA_VS_ATTR_TANGENT:
+            if(!idx)break;
+            snprintf(why,cap,"PICA VS skinned draw: program %s reads TANGENT%u; "
+                     "the skinned fetch carries one tangent (TANGENT0) only",
+                     id,idx);
+            return -1;
+        case D9_PICA_VS_ATTR_BINORMAL:
+            if(!idx)break;
+            snprintf(why,cap,"PICA VS skinned draw: program %s reads BINORMAL%u; "
+                     "the skinned fetch carries one binormal (BINORMAL0) only",
+                     id,idx);
+            return -1;
+        default:
+            snprintf(why,cap,"PICA VS skinned draw: program %s declares attribute "
+                     "%u, which the skinned fetch cannot supply",id,attr->attr);
+            return -1;
+        }
+    }
+    return 0;
+}
 /* Verified PICA VS batch.  The emitted program's own declaration decides the
  * fetch contract: bone_rows != 0 needs BLENDWEIGHT0/BLENDINDICES0 and the
- * 4-bone palette window (fetch_skin), while a non-bone program uses the plain
- * position/texcoord/colour/normal/tangent/binormal decode and its identity
- * uniform bank.  Both decode into the scratch stream and submit exactly one
- * backend call.  The fragment stage is not part of this contract yet: a bound
+ * 4-bone palette window (fetch_skin: position/texcoord0..4/colour0/normal0 plus
+ * TANGENT0/BINORMAL0 and the two blend inputs), while a non-bone program uses
+ * the plain position/texcoord0..4/colour/normal/tangent/binormal decode and its
+ * identity uniform bank.  Both decode into the scratch stream and submit
+ * exactly one backend call.  The fragment stage is not part of this contract yet: a bound
  * texture or pixel shader is a named refusal rather than a draw with stale TEV
  * state. */
 static int draw_pica_vs_batch(D9Device *d,const DrawStream streams[D9_MAX_STREAMS],
@@ -4118,11 +4394,23 @@ static int draw_pica_vs_batch(D9Device *d,const DrawStream streams[D9_MAX_STREAM
         set_diagnosis(d,"PICA VS draw has no active vertex declaration");
         return D9_UNSUPPORTED;
     }
+    if(!d->pica_vs_decl.count){
+        set_diagnosis(d,"PICA VS draw has no recorded loader declaration; the "
+                        "program/declaration contract was never gated");
+        return D9_UNSUPPORTED;
+    }
     if(skinned&&(d->declaration.weight==UINT32_MAX||d->declaration.index==UINT32_MAX)){
         set_diagnosis(d,d->declaration.weight==UINT32_MAX?
             "PICA VS skinned draw: the declaration has no BLENDWEIGHT0 element":
             "PICA VS skinned draw: the declaration has no BLENDINDICES0 element");
         return D9_UNSUPPORTED;
+    }
+    if(skinned){
+        char why[192];
+        if(skin_fetch_covers(&d->pica_vs_program,why,sizeof why)){
+            set_diagnosis(d,why);
+            return D9_UNSUPPORTED;
+        }
     }
     if(d->texture||d->pixel_shader){
         set_diagnosis(d,"PICA VS draw has no fragment-stage contract yet; "
@@ -4153,10 +4441,11 @@ static int draw_pica_vs_batch(D9Device *d,const DrawStream streams[D9_MAX_STREAM
             if(limited&&(raw<min||(uint64_t)raw>=((uint64_t)min+count)))return D9_INVALID;
             index=(int64_t)base+raw;}
         if(index<0||(uint64_t)index>max_index)return D9_INVALID;
-        int rc=skinned?fetch_skin(d,streams,(uint64_t)index,&d->skin_scratch[i]):
-                       fetch_plain(d,streams,(uint64_t)index,&d->skin_scratch[i]);
+        int rc=skinned?fetch_skin(d,streams,(uint64_t)index,&d->skin_scratch[i],why,sizeof why):
+                       fetch_plain(d,streams,(uint64_t)index,&d->skin_scratch[i],why,sizeof why);
         if(rc){
-            set_diagnosis(d,skinned?(rc==D9_UNSUPPORTED?
+            if(rc==D9_UNSUPPORTED&&why[0])set_diagnosis(d,why);
+            else set_diagnosis(d,skinned?(rc==D9_UNSUPPORTED?
                 "PICA VS skinned draw: the declaration lost BLENDWEIGHT0/BLENDINDICES0":
                 "PICA VS skinned vertex decode failed"):
                 "PICA VS non-skinned vertex decode failed");
@@ -4195,39 +4484,228 @@ static int draw_pica_vs_batch(D9Device *d,const DrawStream streams[D9_MAX_STREAM
 static int draw(D9Device *d,unsigned type,int32_t base,unsigned start,
                 unsigned primitives,int indexed,int limited,unsigned min,
                 unsigned count,const UpSource *up);
+static int plan_pass_extended(const D9ShaderPlanPass *p){
+    return p->binding_flags||p->tev.textures>2u;
+}
+static Target *plan_target(D9Device *d,D9Handle h){
+    return h?target(d,h):(d->back_target?target(d,d->back_target):NULL);
+}
+static void plan_target_size(const D9Device *d,D9Handle h,unsigned *w,unsigned *hgt){
+    Target *t=plan_target((D9Device *)d,h);
+    if(t){*w=t->w;*hgt=t->h;}
+    else if(!h&&d->back_valid){*w=d->back_w;*hgt=d->back_h;}
+    else{*w=*hgt=0;}
+}
 int d9_draw_plan_passes(D9Device *d,const struct D9ShaderPlan *plan,const D9PlanDraw *desc){
-    if(!d||!plan||!desc||plan->pass_count<2u)return D9_INVALID;
-    if(plan->pass_count>D9_SHADER_PLAN_MAX_PASSES)return D9_INVALID;
+    if(!d||!plan||!desc){
+        if(d)set_diagnosis(d,"multi-pass dispatch: invalid plan/draw argument");
+        return D9_INVALID;
+    }
+    if(plan->pass_count<2u){
+        char why[192];snprintf(why,sizeof why,
+            "multi-pass plan %s: %u passes outside the named 2..%u dispatch window",
+            plan->id?plan->id:"(unnamed)",(unsigned)plan->pass_count,
+            (unsigned)D9_SHADER_PLAN_MAX_PASSES);
+        set_diagnosis(d,why);return D9_INVALID;
+    }
+    if(plan->pass_count>D9_SHADER_PLAN_MAX_PASSES){
+        char why[192];snprintf(why,sizeof why,
+            "multi-pass plan %s: larger_pass_dispatch %u passes exceeds the "
+            "named %u-pass limit",plan->id?plan->id:"(unnamed)",
+            (unsigned)plan->pass_count,(unsigned)D9_SHADER_PLAN_MAX_PASSES);
+        set_diagnosis(d,why);return D9_UNSUPPORTED;
+    }
     /* Validate every pass before the first submit: a bad descriptor, blend
-     * state or missing texture is a named refusal with no partial batch. */
+     * state, missing source or unavailable extended backend is a named refusal
+     * with no partial batch. */
+    int extended=0,needs_third=0;
+    const unsigned known=D9_SHADER_PLAN_PASS_BIND_TEXTURES|
+                          D9_SHADER_PLAN_PASS_BIND_TARGET;
     for(unsigned i=0;i<plan->pass_count;++i){
         const D9ShaderPlanPass *p=&plan->pass[i];
         if(!p->tev.stages||p->tev.stages>D9TEV_MAX_STAGES||
            p->tev.textures>D9TEV_MAX_TEXTURES||
            p->tev.constants>D9TEV_MAX_CONSTANTS){
-            char why[160];
-            snprintf(why,sizeof why,
-                     "multi-pass plan %s pass %u has an invalid TEV descriptor",
-                     plan->id?plan->id:"(unnamed)",i);
-            set_diagnosis(d,why);
-            return D9_UNSUPPORTED;
+            char why[192];snprintf(why,sizeof why,
+                "multi-pass plan %s pass %u has an invalid TEV descriptor",
+                plan->id?plan->id:"(unnamed)",i);
+            set_diagnosis(d,why);return D9_UNSUPPORTED;
         }
         if(p->blend>1u||p->depth_write>1u||
            (p->blend&&(p->src_blend<1u||p->src_blend>11u||
                        p->dst_blend<1u||p->dst_blend>11u||
                        p->blend_op<1u||p->blend_op>5u))){
-            char why[160];
-            snprintf(why,sizeof why,
-                     "multi-pass plan %s pass %u has an invalid blend/depth state",
-                     plan->id?plan->id:"(unnamed)",i);
-            set_diagnosis(d,why);
-            return D9_UNSUPPORTED;
+            char why[192];snprintf(why,sizeof why,
+                "multi-pass plan %s pass %u has an invalid blend/depth state",
+                plan->id?plan->id:"(unnamed)",i);
+            set_diagnosis(d,why);return D9_UNSUPPORTED;
+        }
+        if((p->binding_flags&~known)||
+           p->texture_count>D9_SHADER_PLAN_MAX_PASS_TEXTURES){
+            char why[192];snprintf(why,sizeof why,
+                "multi-pass plan %s pass %u has malformed binding flags/count",
+                plan->id?plan->id:"(unnamed)",i);
+            set_diagnosis(d,why);return D9_UNSUPPORTED;
+        }
+        if(!(p->binding_flags&D9_SHADER_PLAN_PASS_BIND_TEXTURES)){
+            if(p->texture_count||p->texture[0]||p->texture[1]||p->texture[2]){
+                char why[192];snprintf(why,sizeof why,
+                    "multi-pass plan %s pass %u has texture handles without an "
+                    "explicit binding flag",plan->id?plan->id:"(unnamed)",i);
+                set_diagnosis(d,why);return D9_UNSUPPORTED;
+            }
+            if(p->tev.textures>2u){
+                char why[192];snprintf(why,sizeof why,
+                    "multi-pass plan %s pass %u: third_texture_binding requires "
+                    "an explicit three-unit source table",plan->id?plan->id:"(unnamed)",i);
+                set_diagnosis(d,why);return D9_UNSUPPORTED;
+            }
+        }else{
+            if(p->texture_count!=p->tev.textures){
+                char why[192];snprintf(why,sizeof why,
+                    "multi-pass plan %s pass %u names %u handles for %u TEV "
+                    "texture slots",plan->id?plan->id:"(unnamed)",i,
+                    (unsigned)p->texture_count,(unsigned)p->tev.textures);
+                set_diagnosis(d,why);return D9_UNSUPPORTED;
+            }
+            for(unsigned unit=0;unit<p->texture_count;++unit)if(!p->texture[unit]){
+                char why[192];snprintf(why,sizeof why,
+                    "multi-pass plan %s pass %u: %s unit %u has no source handle",
+                    plan->id?plan->id:"(unnamed)",i,
+                    unit==2u?"third_texture_binding":"per_pass_texture_binding",unit);
+                set_diagnosis(d,why);return D9_UNSUPPORTED;
+            }
+        }
+        if(p->binding_flags){
+            for(unsigned unit=0;unit<p->tev.textures;++unit){
+                if(p->tev.texture[unit].sampler_type!=2u||
+                   p->tev.texture[unit].texcoord_reg!=0u){
+                    char why[192];snprintf(why,sizeof why,
+                        "multi-pass plan %s pass %u: third_texture_binding unit %u "
+                        "needs a 2D sampler on texcoord0",
+                        plan->id?plan->id:"(unnamed)",i,unit);
+                    set_diagnosis(d,why);return D9_UNSUPPORTED;
+                }
+            }
+            for(unsigned constant=0;constant<p->tev.constants;++constant){
+                if(p->tev.constant_reg[constant]>=D9_SHADER_PLAN_CONST_REGS){
+                    char why[192];snprintf(why,sizeof why,
+                        "multi-pass plan %s pass %u: per_pass_constant_binding "
+                        "references c%u outside c0..c%u",
+                        plan->id?plan->id:"(unnamed)",i,
+                        (unsigned)p->tev.constant_reg[constant],
+                        (unsigned)(D9_SHADER_PLAN_CONST_REGS-1u));
+                    set_diagnosis(d,why);return D9_UNSUPPORTED;
+                }
+            }
+        }
+        if(!(p->binding_flags&D9_SHADER_PLAN_PASS_BIND_TARGET)&&p->render_target){
+            char why[192];snprintf(why,sizeof why,
+                "multi-pass plan %s pass %u has a target without an explicit "
+                "binding flag",plan->id?plan->id:"(unnamed)",i);
+            set_diagnosis(d,why);return D9_UNSUPPORTED;
+        }
+        if(plan_pass_extended(p))extended=1;
+        if(p->tev.textures>2u)needs_third=1;
+    }
+    if(extended){
+        const unsigned required=D9_SHADER_PLAN_PASS_BIND_TEXTURES|
+                                  D9_SHADER_PLAN_PASS_BIND_TARGET;
+        for(unsigned i=0;i<plan->pass_count;++i){
+            if((plan->pass[i].binding_flags&required)!=required){
+                char why[192];snprintf(why,sizeof why,
+                    "multi-pass plan %s pass %u: extended dispatch requires "
+                    "explicit texture and render-target bindings on every pass",
+                    plan->id?plan->id:"(unnamed)",i);
+                set_diagnosis(d,why);return D9_UNSUPPORTED;
+            }
+        }
+        if(!d->ops.draw_plan_pass){
+            char why[192];snprintf(why,sizeof why,
+                "multi-pass plan %s: %s backend has no draw_plan_pass callback",
+                plan->id?plan->id:"(unnamed)",
+                needs_third?"third_texture_binding":"per_pass_state_dispatch");
+            set_diagnosis(d,why);return D9_UNSUPPORTED;
+        }
+        if(!d->ops.target_bind){
+            char why[192];snprintf(why,sizeof why,
+                "multi-pass plan %s: per_pass_render_target_binding backend has "
+                "no target_bind callback",plan->id?plan->id:"(unnamed)");
+            set_diagnosis(d,why);return D9_UNSUPPORTED;
+        }
+        if(d->pica_vs_active){
+            char why[192];snprintf(why,sizeof why,
+                "multi-pass plan %s: per_pass_state_dispatch cannot combine an "
+                "extended fragment pass table with draw_pica_vs",
+                plan->id?plan->id:"(unnamed)");
+            set_diagnosis(d,why);return D9_UNSUPPORTED;
+        }
+        if(d->cube_texture||d->cube_texture1||d->volume_texture||d->volume_texture1){
+            char why[192];snprintf(why,sizeof why,
+                "multi-pass plan %s: per_pass_texture_binding cannot combine "
+                "explicit 2D sources with guest cube/volume bindings",
+                plan->id?plan->id:"(unnamed)");
+            set_diagnosis(d,why);return D9_UNSUPPORTED;
+        }
+        unsigned saved_w,saved_h;plan_target_size(d,d->target,&saved_w,&saved_h);
+        for(unsigned i=0;i<plan->pass_count;++i){
+            const D9ShaderPlanPass *p=&plan->pass[i];
+            if(p->render_target&&!target(d,p->render_target)){
+                char why[192];snprintf(why,sizeof why,
+                    "multi-pass plan %s pass %u: per_pass_render_target_binding "
+                    "target handle %u is invalid",plan->id?plan->id:"(unnamed)",
+                    i,(unsigned)p->render_target);
+                set_diagnosis(d,why);return D9_UNSUPPORTED;
+            }
+            Target *pt=plan_target(d,p->render_target);
+            if(pt&&!pt->resident){int ar=target_activate(d,pt);if(ar)return ar;}
+            if(d->state.scissor_test&&saved_w&&saved_h){
+                unsigned w,h;plan_target_size(d,p->render_target,&w,&h);
+                if(w!=saved_w||h!=saved_h){
+                    char why[192];snprintf(why,sizeof why,
+                        "multi-pass plan %s pass %u: per_pass_render_target_binding "
+                        "cannot preserve scissor state across target sizes",
+                        plan->id?plan->id:"(unnamed)",i);
+                    set_diagnosis(d,why);return D9_UNSUPPORTED;
+                }
+            }
+            for(unsigned unit=0;unit<p->texture_count;++unit){
+                Texture *t=texture(d,p->texture[unit]);
+                if(!t||t->cpu_only||t->locked||t->lost||
+                   !t->native||!t->level[0].uploaded){
+                    char why[192];snprintf(why,sizeof why,
+                        "multi-pass plan %s pass %u texture unit %u is not a "
+                        "ready sampled 2D source",plan->id?plan->id:"(unnamed)",i,unit);
+                    set_diagnosis(d,why);return D9_UNSUPPORTED;
+                }
+                if(t->rt_target){
+                    Target *rt=target(d,t->rt_target);
+                    if(rt&&!rt->resident){int ar=target_activate(d,rt);if(ar)return ar;}
+                    D9Handle write_target=p->render_target?
+                        p->render_target:d->back_target;
+                    if(t->rt_target==write_target){
+                        char why[192];snprintf(why,sizeof why,
+                            "multi-pass plan %s pass %u: intermediate_texture_feedback "
+                            "unit %u samples its write target",plan->id?plan->id:"(unnamed)",
+                            i,unit);
+                        set_diagnosis(d,why);return D9_UNSUPPORTED;
+                    }
+                }
+                if(!padded_filter_supported(t,&d->state)){
+                    char why[192];snprintf(why,sizeof why,
+                        "multi-pass plan %s pass %u texture unit %u supports point "
+                        "sampling at level zero only",plan->id?plan->id:"(unnamed)",i,unit);
+                    set_diagnosis(d,why);return D9_UNSUPPORTED;
+                }
+            }
         }
     }
     D9DrawState saved_state=d->state;
     const D9TevProgram *saved_ps=d->pixel_shader;
     float saved_const[D9_TEV_CONSTANT_ROWS][4];
     memcpy(saved_const,d->tev_constants,sizeof saved_const);
+    D9Handle saved_target=d->target;
+    int saved_scissor[4];memcpy(saved_scissor,d->scissor,sizeof saved_scissor);
     UpSource up;
     memset(&up,0,sizeof up);
     up.vertices=desc->vertex_data;
@@ -4247,15 +4725,45 @@ int d9_draw_plan_passes(D9Device *d,const struct D9ShaderPlan *plan,const D9Plan
         }
         d->state.z_write=p->depth_write;
         d->pixel_shader=&p->tev;
+        if(extended){
+            rc=d9_set_render_target(d,p->render_target);
+            if(!rc&&d->state.scissor_test&&saved_scissor[0]>=0&&
+               saved_scissor[1]>=0&&saved_scissor[2]>saved_scissor[0]&&
+               saved_scissor[3]>saved_scissor[1])
+                rc=d9_set_scissor(d,saved_scissor[0],saved_scissor[1],
+                                  saved_scissor[2],saved_scissor[3]);
+            if(rc){
+                if(!d->diagnosis[0])set_diagnosis(d,
+                    "per_pass_render_target_binding failed before plan submit");
+                break;
+            }
+            d->plan_pass=p;d->plan_pass_index=i;
+        }
         rc=draw(d,desc->type,desc->base,desc->start,desc->primitives,
                 desc->indexed,desc->limited,desc->min,desc->count,
                 desc->vertex_data?&up:NULL);
+        d->plan_pass=NULL;d->plan_pass_index=0;
         if(rc)break;
     }
-    /* Intermediate TEV/blend/depth state never leaks into the next draw. */
+    /* Intermediate TEV/blend/depth/texture/target state never leaks. */
+    d->plan_pass=NULL;d->plan_pass_index=0;
     d->state=saved_state;
     d->pixel_shader=saved_ps;
     memcpy(d->tev_constants,saved_const,sizeof saved_const);
+    if(extended){
+        int restore=d9_set_render_target(d,saved_target);
+        memcpy(d->scissor,saved_scissor,sizeof d->scissor);
+        int scissor_rc=push_scissor(d);
+        if(restore||scissor_rc){
+            char why[224];snprintf(why,sizeof why,
+                "per_pass_render_target_binding failed to restore the guest "
+                "target/scissor state (restore=%d scissor=%d)",
+                restore,scissor_rc);
+            set_diagnosis(d,why);
+            if(!rc)rc=restore?restore:scissor_rc;
+        }
+    }
+    if(!rc)set_diagnosis(d,"");
     return rc;
 }
 static int draw(D9Device *d,unsigned type,int32_t base,unsigned start,unsigned primitives,int indexed,int limited,unsigned min,unsigned count,const UpSource *up){
@@ -4416,7 +4924,7 @@ static int draw(D9Device *d,unsigned type,int32_t base,unsigned start,unsigned p
             }
             ixdata=ix->data;ixbytes=ix->bytes;step=ix->kind==2?4:2;}
     }
-    Texture *t=texture(d,d->texture);
+    Texture *t=texture(d,d->plan_pass?d->plan_pass->texture[0]:d->texture);
     if(!padded_filter_supported(t,&d->state)){
         set_diagnosis(d,"Padded textures support point sampling at level zero");return D9_UNSUPPORTED;
     }
@@ -4433,7 +4941,12 @@ static int draw(D9Device *d,unsigned type,int32_t base,unsigned start,unsigned p
     frame_pin_draw_set(d);
     DrawStream streams[D9_MAX_STREAMS]={0};size_t max_index;
     if(prepare_streams(d,streams,&max_index,up)){
-        set_diagnosis(d,"draw rejected: stream zero is unbound or too small for the declared vertex layout");
+        if(d->pica_vs_active&&d->pica_vs_program.bone_rows)
+            set_diagnosis(d,"PICA VS skinned draw: the bound stream is unbound or "
+                            "locked, or its stride is smaller than the declaration's "
+                            "bone/position vertex layout");
+        else
+            set_diagnosis(d,"draw rejected: stream zero is unbound or too small for the declared vertex layout");
         return D9_INVALID;
     }
     if(d->pica_vs_active)
@@ -4618,6 +5131,48 @@ static int draw(D9Device *d,unsigned type,int32_t base,unsigned start,unsigned p
         state.resident_mips=volume_mips?vt->levels:1;
         if(d->ops.draw_volume(d->ctx,d->color_scratch,n,&clip,&view,&state)){
             set_diagnosis(d,"volume draw rejected by the backend");
+            return D9_BACKEND;
+        }
+        set_diagnosis(d,"");
+        return D9_OK;
+    }
+    /* Extended plan passes bypass the legacy one/two-texture backend routes.
+     * The callback receives the complete physical-unit table, including unit 2;
+     * there is no fallback that could silently reuse or drop a texture slot. */
+    if(d->plan_pass){
+        if(!d->ops.draw_plan_pass){
+            set_diagnosis(d,"third_texture_binding: backend has no draw_plan_pass callback");
+            return D9_UNSUPPORTED;
+        }
+        D9PlanPassDraw pass_draw;
+        memset(&pass_draw,0,sizeof pass_draw);
+        pass_draw.pass_index=d->plan_pass_index;
+        pass_draw.vertices=d->color_scratch;
+        pass_draw.count=n;
+        pass_draw.clip=&clip;
+        pass_draw.texture_count=d->plan_pass->texture_count;
+        pass_draw.state=&state;
+        pass_draw.constants=(const float (*)[4])d->tev_constants;
+        for(unsigned unit=0;unit<pass_draw.texture_count;++unit){
+            Texture *pt=texture(d,d->plan_pass->texture[unit]);
+            if(!pt||!pt->native||pt->locked||!pt->level[0].uploaded){
+                char why[192];
+                snprintf(why,sizeof why,"extended plan pass %u texture unit %u "
+                         "is not ready",d->plan_pass_index,unit);
+                set_diagnosis(d,why);
+                return D9_UNSUPPORTED;
+            }
+            pass_draw.textures[unit]=pt->native;
+            pass_draw.resident_mips[unit]=0;
+            while(pass_draw.resident_mips[unit]<pt->gpu_levels&&
+                  pt->level[pass_draw.resident_mips[unit]].uploaded)
+                ++pass_draw.resident_mips[unit];
+        }
+        if(d->ops.draw_plan_pass(d->ctx,&pass_draw)){
+            char why[192];
+            snprintf(why,sizeof why,"extended plan pass %u rejected by the "
+                     "draw_plan_pass backend",d->plan_pass_index);
+            set_diagnosis(d,why);
             return D9_BACKEND;
         }
         set_diagnosis(d,"");
@@ -4857,8 +5412,10 @@ int d9_clear_target(D9Device *d,uint32_t argb){
     if(!d->ops.target_clear)return D9_UNSUPPORTED;
     return d->ops.target_clear(d->ctx,t->native,argb)?D9_BACKEND:D9_OK;
 }
-int d9_clear_depth(D9Device *d,unsigned flags,float z,uint32_t stencil){
-    if(!d||d->teardown||!d->scene||!d->depth||!d->ops.depth_clear)return D9_INVALID;
+static int prepare_depth_clear(D9Device *d,unsigned flags,float z,uint32_t stencil,
+                               int rectangle,uint32_t *packed){
+    if(!d||d->teardown||!d->depth||!packed||
+       (rectangle?!d->ops.depth_clear_rect:!d->ops.depth_clear))return D9_INVALID;
     if(!(flags&6u)||(flags&~7u))return D9_INVALID;
     if(!isfinite(z)||z<0.0f||z>1.0f)return D9_INVALID;
     Depth *s=depth_slot(d,d->depth);
@@ -4889,8 +5446,91 @@ int d9_clear_depth(D9Device *d,unsigned flags,float z,uint32_t stencil){
     }
     uint32_t quant=(uint32_t)(z*16777215.0f+0.5f);
     if(quant>0xffffffu)quant=0xffffffu;
-    uint32_t packed=quant|((stencil&0xffu)<<24);
+    *packed=quant|((stencil&0xffu)<<24);
+    return D9_OK;
+}
+int d9_clear_depth(D9Device *d,unsigned flags,float z,uint32_t stencil){
+    if(!d||d->teardown||!d->scene)return D9_INVALID;
+    uint32_t packed=0;
+    int rc=prepare_depth_clear(d,flags,z,stencil,0,&packed);
+    if(rc)return rc;
     return d->ops.depth_clear(d->ctx,flags,packed)?D9_BACKEND:D9_OK;
+}
+static int clip_clear_rect(const D9Rect *rect,unsigned w,unsigned h,int out[4]){
+    int64_t left=rect->left,top=rect->top,right=rect->right,bottom=rect->bottom;
+    if(left<0)left=0;if(top<0)top=0;
+    if(right>(int64_t)w)right=w;if(bottom>(int64_t)h)bottom=h;
+    if(right<=left||bottom<=top)return 0;
+    out[0]=(int)left;out[1]=(int)top;out[2]=(int)right;out[3]=(int)bottom;
+    return 1;
+}
+int d9_validate_clear_rects(D9Device *d,const D9Rect *rects,unsigned count,
+                            unsigned flags,float z,uint32_t stencil){
+    (void)stencil;
+    if(!d||d->teardown||!count||!rects||!flags||(flags&~7u))return D9_INVALID;
+    if((flags&6u)&&(!isfinite(z)||z<0.0f||z>1.0f))return D9_INVALID;
+    unsigned w=0,h=0;
+    if(logical_dims(d,&w,&h)){
+        set_diagnosis(d,"Clear: no active render target for rectangle validation");
+        return D9_INVALID;
+    }
+    int any=0;
+    for(unsigned i=0;i<count;++i){
+        int clipped[4];
+        if(clip_clear_rect(&rects[i],w,h,clipped)){any=1;break;}
+    }
+    if(any&&(flags&1u)&&!d->ops.target_clear_rect){
+        set_diagnosis(d,"Clear: rectangle clear requires a scissored colour-clear stage this backend does not provide");
+        return D9_UNSUPPORTED;
+    }
+    if(any&&(flags&6u)&&!d->ops.depth_clear_rect){
+        set_diagnosis(d,"Clear: rectangle depth/stencil clear requires a scissored depth-clear stage this backend does not provide");
+        return D9_UNSUPPORTED;
+    }
+    return D9_OK;
+}
+int d9_clear_rects(D9Device *d,const D9Rect *rects,unsigned count,
+                   unsigned flags,uint32_t argb,float z,uint32_t stencil){
+    if(!d||d->teardown||!d->scene)return D9_INVALID;
+    int rc=d9_validate_clear_rects(d,rects,count,flags,z,stencil);
+    if(rc)return rc;
+    unsigned surface_w=0,surface_h=0;
+    if(logical_dims(d,&surface_w,&surface_h))return D9_INVALID;
+    int any=0;
+    for(unsigned i=0;i<count;++i){
+        int clipped[4];
+        if(clip_clear_rect(&rects[i],surface_w,surface_h,clipped)){any=1;break;}
+    }
+    uint32_t packed=0;
+    if(any&&(flags&6u)&&(rc=prepare_depth_clear(d,flags,z,stencil,1,&packed)))return rc;
+    Target *t=d->target?target(d,d->target):
+        (d->back_target?target(d,d->back_target):NULL);
+    void *native=t?t->native:NULL;
+    for(unsigned i=0;i<count;++i){
+        int r[4];
+        if(!clip_clear_rect(&rects[i],surface_w,surface_h,r))continue;
+        if(flags&1u){
+            rc=d->ops.target_clear_rect(d->ctx,native,argb,r[0],r[1],r[2],r[3],
+                                        surface_w,surface_h);
+            if(rc){
+                if(rc==D9_UNSUPPORTED)
+                    set_diagnosis(d,"Clear: backend scissor stage cannot represent the clipped colour rectangle");
+                else if(rc>0)rc=D9_BACKEND;
+                return rc;
+            }
+        }
+        if(flags&6u){
+            rc=d->ops.depth_clear_rect(d->ctx,native,flags,packed,r[0],r[1],r[2],r[3],
+                                       surface_w,surface_h);
+            if(rc){
+                if(rc==D9_UNSUPPORTED)
+                    set_diagnosis(d,"Clear: backend scissor stage cannot represent the clipped depth rectangle");
+                else if(rc>0)rc=D9_BACKEND;
+                return rc;
+            }
+        }
+    }
+    return D9_OK;
 }
 size_t d9_memory_used(const D9Device *d){if(!d)return 0;D9TexCacheStats st;d9_texcache_stats(&d->tex_cache,&st);
     return memory_sum(d->used,memory_sum(st.guest_bytes,memory_sum(st.gpu_bytes,d->target_used)));}

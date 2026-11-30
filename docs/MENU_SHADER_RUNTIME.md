@@ -242,8 +242,8 @@ the StartMenu assets load) were replayed with
 | CPU-safe fixed transform | 5 | selected and drawable |
 | `tangent0`/`binormal0` family, non-fixed position | 46 | selected, draw refused by name |
 | skinning `blendweight0`/`blendindices0` | 37 | named creation refusal |
-| `nrm` opcode | 92 | named creation refusal |
-| `lrp` (0x12) | 10 | named creation refusal |
+| `nrm` opcode | 92 | lowered (`dp3`/`rsq`/`mul`), selected; CPU-safe members drawable |
+| `lrp` (0x12) | 10 | lowered (`add`/`mad`), selected; CPU-safe members drawable |
 | structural (no texcoord0, >96 instructions) | 20 | named creation refusal |
 
 The five CPU-safe hashes are exactly the fixed position/UV/colour members:
@@ -266,11 +266,37 @@ copy of POSITION0).  `vs_cpu_safe()` therefore keeps `backend_cpu_safe = 0`
 and the draw is refused by name as "not the fixed CPU transform".  This is a
 dataflow proof, not a hash allow-list.
 
-`lrp` (0x12) stays a named refusal: `lrp` is a vertex arithmetic instruction,
-the fixed COM path is not a VS interpreter, and there is no PICA VS emitter for
-it.  Each dumped `lrp` member also fails the fixed-position proof, so accepting
-the opcode would not make a single draw possible.  The diagnostic now says
-`opcode 'lrp' (0x12) has no accepted PICA VS equivalent`.
+`nrm` (0x24) and `lrp` (0x12) are now accepted through an exact PICA VS
+lowering, `d9_menu_shader_vs_lower()` in
+`source/d3d9_menu_shader_runtime.c`:
+
+```
+nrm dst, src            dp3 t, src, src        ; swizzle applied first
+                        rsq t, t.x
+                        mul dst, src, t        ; every masked lane, w included
+lrp dst, a, b, c        add t, b, -c           ; b - c
+                        mad dst, t, a, c       ; a*(b - c) + c
+```
+
+`nrm` scales all four components, `w` included, exactly as the Win32 `nrm - vs`
+reference (`dest = src / |src.xyz|`).  `lrp` uses the documented operand roles:
+`src0` is the blend factor and `src1`/`src2` are the end points, so
+`lrp dst, a, b, c` is `a*(b-c) + c = a*b + (1-a)*c`.  Both opcodes honour the
+D3D source modifiers (none/negate/abs/absneg), source swizzles and destination
+write masks.  The pack emitter `source/shader_packs/ui/menu_vs_emit.py` emits
+the same sequences and verifies them numerically against the vs_3_0 reference
+interpreter.
+
+Relative addressing, a non-temp/output destination, a destination modifier and
+unsupported source modifiers keep a *named* creation refusal
+(`opcode 'nrm' (0x24) has no exact PICA VS lowering: ...`).  As before, a
+member is only drawable when its visible position0/texcoord0/color0 path is the
+fixed COM transform; the 92 `nrm` and 10 `lrp` members that build their clip
+position through temporaries are selected but still refused at draw time by
+name.  The 1..96 instruction bound, the skinned inputs and the structural
+requirements are unchanged.  The zero-length `nrm` case (`scale = FLT_MAX` in
+the reference) is not reproduced: the emitted `rsq` lane has the same
+limitation as every other `rsq` lowering in the project.
 
 None of the 46 tangent/binormal, 92 `nrm` or 10 `lrp` members is needed for the
 StartMenu GFx draw: the measured run creates the menu VS objects but submits
@@ -308,6 +334,100 @@ sub-rect `StretchRect`/`GetRenderTargetData`) is in
 above are historical, from `last_run.log`/`slice_b7c`; they are not the current
 code path (`STATUS_2026-11-27.md` records the refusals as gone).  No `DevCaps`
 field is changed by this fix.
+
+### 1.8 Non-certified PICA VS plan catalogue (measured)
+
+The residual inventory in §1.6 was re-measured from the host dump directory.
+The `menu.generic.vs` **structural** refusal was still applied at create time to
+every `vs_3_0` stream outside the static menu family, including shaders that
+belong to ShaderFX preload packages and already own an `emitted-verified` PICA
+VS plan.  A controlled host run measured exactly which hashes those are.
+
+Run (read-only AOT package and IR container, no skip probe):
+
+```text
+TESV_D3D9_SHADER_USAGE=1
+TESV_CLEANUP_PTR_GUARD=1            (diagnostic cleanup guard)
+TESV_D3D9_SHADER_SKIP_PROBE unset   (real HRESULTs, not probe objects)
+N3DS_IRC_PATH=C:\SkyrimN3DS_build\ir_container\tesv.irc
+gen=C:\SkyrimN3DS_build\live_arm_check2\gen_aot328_floatwatch
+args: C:\skyr\TESV.exe C:\SkyrimN3DS_build\harness_skyrim 2000000000 167772160
+```
+
+Result (`docs/menu_vs_rejection_census.json`, tool
+`tools/vs_rejection_census.py`):
+
+| Caller | Objects | Distinct VS | Created | Refused |
+|---|---:|---:|---:|---:|
+| `0x00f8838c` GFx StartMenu VS | 5 | 5 | **5** | 0 |
+| `0x00f883df` GFx PS | 40 | 38 | **40** | 0 |
+| `0x00ccbbc5` Shaders001/002 preload VS | 874 | 309 | 571 | **308** (112 distinct) |
+
+The five GFx StartMenu vertex programs (`0975cc50`, `264c2065`, `4999d543`,
+`6186c545`, `73904d3f`) are created successfully; **no menu/UI draw shader is
+refused**.  The 112 refused hashes are all preload package shaders:
+
+| Class | Distinct hashes | Pack | Meaning |
+|---|---:|---|---|
+| UI / 2D | 6 | `ui` | GFx/SWF 2D transform + varying envelope |
+| 3D scene (non-skinned) | 36 | `lighting` | world/renderer lighting VS |
+| Skinned 3D | 68 | `skinning` | 4-bone POSITION/BLENDWEIGHT/BLENDINDICES |
+| Unclaimed | 2 | — | no pack plan; `missing texcoord0 output declaration` |
+
+110 of the 112 already carry `codegen: emitted-verified` PICA VS plans in the
+pack catalogs, but each is `draw_enabled: 0` (a declared varying-envelope
+approximation, or no runtime material contract), so none is in a drawable
+runtime table.
+
+`source/d3d9_pica_vs_plan_table.inc` (generated by
+`tools/gen_pica_vs_plan_catalog.py`) lists those 110 hashes with the pack's own
+reason.  `CreateVertexShader` consults it after the executable PICA VS catalog
+and before the structural menu matcher, so an exact catalogued hash is
+**created** as a named plan object (`Obj::pica_plan`) instead of being refused
+as a `menu.generic.vs` violation.  `plan_draw_state()` refuses the draw by name:
+
+```text
+PICA VS plan lit.vs.5102e34f (lighting) is created but not drawable:
+approximation: <pack text>
+```
+
+No `.shbin` bytes are embedded for this tier, `d9_pica_vs_count()` stays 38, no
+caps field moves, and no pixel is claimed.  The six UI/2D hashes and their
+status:
+
+| SHA-256 | Pack plan | Reason |
+|---|---|---|
+| `08865907d27f8eaf…` | `ui.vs.08865907` | sincos polynomial approximation |
+| `1ad8dc737349795a…` | `ui.vs.1ad8dc73` | remapped `color1->color`, dropped `texcoord3/4` |
+| `5c07ca86a0953902…` | `ui.vs.5c07ca86` | remapped `color1->color` |
+| `a17a0ba3a8cea251…` | `ui.vs.a17a0ba3` | remapped `color1->color`, dropped `texcoord4` |
+| `d1755075ec60ae08…` | `ui.vs.d1755075` | remapped `color1->color`, dropped `texcoord3` |
+| `e990aea3825b7434…` | `ui.vs.e990aea3` | remapped `color1->color` |
+
+Measured effect of the wiring (same run, same 2e9-block budget): VS objects
+created 571 -> **874**, refused objects 308 -> **5** (only the two unclaimed
+hashes, 2 objects each).  The guest still stalls at `[menu] enter 00401710`
+without a fault or a draw, exactly as before; this note claims no frame and no
+progress beyond the shader creation path.
+
+The later structural widening plus `nrm`/`lrp` lowering was measured on its own
+run and produced **zero** `D3D9 shader rejected` lines; the two runs are
+separate measurements and neither supersedes the other.  With both changes in
+one binary the catalogue tier is what keeps an exact catalogued hash off the
+generic path and gives its draw refusal a name and a pack reason instead of a
+structural message.
+
+Remaining named refusals from the catalogue measurement:
+
+| SHA-256 | Bytes | Reason | Owner |
+|---|---:|---|---|
+| `77791fefebc7dcd2f8186991dacd5ec00df4d13493a082cd18b2fee22043cfe7` | 240 | no pack plan; missing texcoord0 output declaration | pack census |
+| `af90fa2cb7814fe41d3ef1c77cd14d52e43e1a2470353f4dd138d51b79f4b3b1` | 232 | no pack plan; missing texcoord0 output declaration | pack census |
+
+They still return `D3DERR_NOTAVAILABLE` with that structural reason.  The
+`nrm`/`lrp` lowering work owned elsewhere is *not* duplicated here: those
+primitives already produced the `emitted-verified` plans the catalogue points
+at; what was missing was the connection, not the lowering.
 
 ## 4. Tests
 

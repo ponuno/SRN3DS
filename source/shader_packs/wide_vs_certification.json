@@ -4,11 +4,11 @@
    "draw_enabled": 0,
    "envelope": {
     "colors": [
-     0
-    ],
-    "texcoords": [
      0,
      1
+    ],
+    "texcoords": [
+     0
     ],
     "varying_map": [
      {
@@ -60,6 +60,15 @@
    "pack": "lighting",
    "ps_partners": [
     {
+     "color1_approx": {
+      "color1_policy": "drop_frag_primary_stage_to_previous",
+      "max_abs_error": 0.9959526193233812,
+      "parity": false,
+      "plan_id": "ui.ps.15c553db",
+      "quality": "approx",
+      "samples": 4096,
+      "tolerance_abs": 1.0
+     },
      "colors": [
       0,
       1
@@ -95,7 +104,7 @@
      "verdict": "ps_not_runtime"
     }
    ],
-   "reason": "paired PS 15c553db samples COLOR1; PICA TEV has one primary colour and the VS packs/drops it",
+   "reason": "paired PS 15c553db samples COLOR1; explicit quality:approx drop contract exists (4096 samples, max RGBA error 0.995953, parity=0), but this certifier requires a PS that reads no COLOR1",
    "sha256": "2b6fc858a3425079497bd71bb59c4a4b61ee38d1a3ed5bfef44984e08e8ed916",
    "technique_key": 6,
    "verdict": "ps_reads_color1"
@@ -104,12 +113,13 @@
    "draw_enabled": 0,
    "envelope": {
     "colors": [
-     0
+     0,
+     1
     ],
     "texcoords": [
      0,
-     1,
-     2
+     3,
+     5
     ],
     "varying_map": [
      {
@@ -224,8 +234,8 @@
    },
    "id": "lit.vs.5102e34f",
    "numeric": {
-    "max_abs_position": 3.9574462817881795e-08,
-    "max_abs_varying": 1.5241141682054149e-12,
+    "max_abs_position": 1.4126146918869154e-09,
+    "max_abs_varying": 0.0,
     "picasso": "pass",
     "samples": 256,
     "status": "pass"
@@ -233,6 +243,15 @@
    "pack": "lighting",
    "ps_partners": [
     {
+     "color1_approx": {
+      "color1_policy": "drop_frag_primary_stage_to_previous",
+      "max_abs_error": 0.9959526193233812,
+      "parity": false,
+      "plan_id": "ui.ps.15c553db",
+      "quality": "approx",
+      "samples": 4096,
+      "tolerance_abs": 1.0
+     },
      "colors": [
       0,
       1
@@ -284,7 +303,7 @@
      "verdict": "ps_not_runtime"
     }
    ],
-   "reason": "paired PS 15c553db samples COLOR1; PICA TEV has one primary colour and the VS packs/drops it",
+   "reason": "paired PS 15c553db samples COLOR1; explicit quality:approx drop contract exists (4096 samples, max RGBA error 0.995953, parity=0), but this certifier requires a PS that reads no COLOR1",
    "sha256": "5102e34f155b4540a001f1217e0fac29216fdffcc8c3585cf757ae324677cd34",
    "technique_key": 3,
    "verdict": "ps_reads_color1"
@@ -293,12 +312,13 @@
    "draw_enabled": 0,
    "envelope": {
     "colors": [
-     0
+     0,
+     1
     ],
     "texcoords": [
      0,
-     1,
-     2
+     3,
+     5
     ],
     "varying_map": [
      {
@@ -376,12 +396,12 @@
    "draw_enabled": 0,
    "envelope": {
     "colors": [
-     0
+     0,
+     1
     ],
     "texcoords": [
      0,
-     1,
-     2
+     5
     ],
     "varying_map": [
      {
@@ -442,6 +462,15 @@
    "pack": "lighting",
    "ps_partners": [
     {
+     "color1_approx": {
+      "color1_policy": "already_absent_from_simplified_descriptor",
+      "max_abs_error": 0.6121501368006109,
+      "parity": false,
+      "plan_id": "ui.ps.c5d8f0a0",
+      "quality": "approx",
+      "samples": 4096,
+      "tolerance_abs": 1.0
+     },
      "colors": [
       0,
       1
@@ -460,7 +489,7 @@
      "verdict": "ps_reads_color1"
     }
    ],
-   "reason": "paired PS c5d8f0a0 samples COLOR1; PICA TEV has one primary colour and the VS packs/drops it",
+   "reason": "paired PS c5d8f0a0 samples COLOR1; explicit quality:approx drop contract exists (4096 samples, max RGBA error 0.612150, parity=0), but this certifier requires a PS that reads no COLOR1",
    "sha256": "7bf75173b396edd8e825e81584d5f58ad44c6cee54ea013d777e4087881c658c",
    "technique_key": 19351,
    "verdict": "ps_reads_color1"
@@ -469,12 +498,12 @@
    "draw_enabled": 0,
    "envelope": {
     "colors": [
-     0
+     0,
+     1
     ],
     "texcoords": [
      0,
-     1,
-     2
+     5
     ],
     "varying_map": [
      {
@@ -535,6 +564,15 @@
    "pack": "lighting",
    "ps_partners": [
     {
+     "color1_approx": {
+      "color1_policy": "already_absent_from_simplified_descriptor",
+      "max_abs_error": 0.6121501368006109,
+      "parity": false,
+      "plan_id": "ui.ps.c5d8f0a0",
+      "quality": "approx",
+      "samples": 4096,
+      "tolerance_abs": 1.0
+     },
      "colors": [
       0,
       1
@@ -553,7 +591,7 @@
      "verdict": "ps_reads_color1"
     }
    ],
-   "reason": "paired PS c5d8f0a0 samples COLOR1; PICA TEV has one primary colour and the VS packs/drops it",
+   "reason": "paired PS c5d8f0a0 samples COLOR1; explicit quality:approx drop contract exists (4096 samples, max RGBA error 0.612150, parity=0), but this certifier requires a PS that reads no COLOR1",
    "sha256": "810e81556e2870fd7bf9bb3a68b9aa65b485e74127bc4fdaf67b87bb6a64c002",
    "technique_key": 18823,
    "verdict": "ps_reads_color1"
@@ -562,12 +600,12 @@
    "draw_enabled": 0,
    "envelope": {
     "colors": [
-     0
+     0,
+     1
     ],
     "texcoords": [
      0,
-     1,
-     2
+     5
     ],
     "varying_map": [
      {
@@ -620,7 +658,7 @@
    "id": "lit.vs.91edbfd1",
    "numeric": {
     "max_abs_position": 0.0,
-    "max_abs_varying": 2.220446049250313e-16,
+    "max_abs_varying": 1.1102230246251565e-16,
     "picasso": "pass",
     "samples": 256,
     "status": "pass"
@@ -653,12 +691,12 @@
    "draw_enabled": 0,
    "envelope": {
     "colors": [
-     0
+     0,
+     1
     ],
     "texcoords": [
      0,
-     1,
-     2
+     5
     ],
     "varying_map": [
      {
@@ -744,12 +782,13 @@
    "draw_enabled": 0,
    "envelope": {
     "colors": [
-     0
+     0,
+     1
     ],
     "texcoords": [
      0,
-     1,
-     2
+     3,
+     5
     ],
     "varying_map": [
      {
@@ -845,12 +884,12 @@
    "draw_enabled": 0,
    "envelope": {
     "colors": [
-     0
+     0,
+     1
     ],
     "texcoords": [
      0,
-     1,
-     2
+     3
     ],
     "varying_map": [
      {
@@ -911,6 +950,15 @@
    "pack": "lighting",
    "ps_partners": [
     {
+     "color1_approx": {
+      "color1_policy": "drop_frag_primary_stage_to_previous",
+      "max_abs_error": 0.9961013779591993,
+      "parity": false,
+      "plan_id": "ui.ps.b8f4e53c",
+      "quality": "approx",
+      "samples": 4096,
+      "tolerance_abs": 1.0
+     },
      "colors": [
       1
      ],
@@ -944,7 +992,7 @@
      "verdict": "ps_not_runtime"
     }
    ],
-   "reason": "paired PS b8f4e53c samples COLOR1; PICA TEV has one primary colour and the VS packs/drops it",
+   "reason": "paired PS b8f4e53c samples COLOR1; explicit quality:approx drop contract exists (4096 samples, max RGBA error 0.996101, parity=0), but this certifier requires a PS that reads no COLOR1",
    "sha256": "d526784f308405def5459f50b3ff5f1d64cd40a02f4786b4cdd10d712668b26d",
    "technique_key": 8,
    "verdict": "ps_reads_color1"
@@ -953,12 +1001,13 @@
    "draw_enabled": 0,
    "envelope": {
     "colors": [
-     0
+     0,
+     1
     ],
     "texcoords": [
      0,
-     1,
-     2
+     3,
+     5
     ],
     "varying_map": [
      {
@@ -1028,6 +1077,15 @@
    "pack": "lighting",
    "ps_partners": [
     {
+     "color1_approx": {
+      "color1_policy": "already_absent_from_simplified_descriptor",
+      "max_abs_error": 1.0,
+      "parity": false,
+      "plan_id": "ui.ps.fdbc428b",
+      "quality": "approx",
+      "samples": 4096,
+      "tolerance_abs": 1.0
+     },
      "colors": [
       0,
       1
@@ -1047,7 +1105,7 @@
      "verdict": "ps_reads_color1"
     }
    ],
-   "reason": "paired PS fdbc428b samples COLOR1; PICA TEV has one primary colour and the VS packs/drops it",
+   "reason": "paired PS fdbc428b samples COLOR1; explicit quality:approx drop contract exists (4096 samples, max RGBA error 1.000000, parity=0), but this certifier requires a PS that reads no COLOR1",
    "sha256": "ef6207ba463c4f96ef3c2ffaa5dad2afb95f1cb2d666dadb84cd0f05005b59ed",
    "technique_key": 141703,
    "verdict": "ps_reads_color1"
@@ -1055,14 +1113,17 @@
   {
    "draw_enabled": 0,
    "envelope": {
-    "colors": [],
+    "colors": [
+     0,
+     1
+    ],
     "texcoords": [
      0,
      1,
      2,
      3,
-     4,
-     5
+     5,
+     6
     ],
     "varying_map": null
    },
@@ -1076,22 +1137,26 @@
    },
    "pack": "skinning",
    "ps_partners": [],
-   "reason": "reads TANGENT/BINORMAL; D9SkinVertex has no source for those attributes",
+   "reason": "no PS chunk shares the technique key 33555459",
    "sha256": "7800effd008ab353ffe4bee51af11058afc6a87b7918bd3628b0e0c03ad77642",
    "technique_key": 33555459,
-   "verdict": "vs_attr_source_unsupported"
+   "verdict": "no_ps_partner"
   },
   {
    "draw_enabled": 0,
    "envelope": {
-    "colors": [],
+    "colors": [
+     0,
+     1
+    ],
     "texcoords": [
      0,
      1,
      2,
      3,
      4,
-     5
+     5,
+     6
     ],
     "varying_map": null
    },
@@ -1105,22 +1170,26 @@
    },
    "pack": "skinning",
    "ps_partners": [],
-   "reason": "reads TANGENT/BINORMAL; D9SkinVertex has no source for those attributes",
+   "reason": "no PS chunk shares the technique key 33555474",
    "sha256": "80c76b458db77586fbd494f1810316482ac97884ee8c5087f79aa3882642cfa9",
    "technique_key": 33555474,
-   "verdict": "vs_attr_source_unsupported"
+   "verdict": "no_ps_partner"
   },
   {
    "draw_enabled": 0,
    "envelope": {
-    "colors": [],
+    "colors": [
+     0,
+     1
+    ],
     "texcoords": [
      0,
      1,
      2,
      3,
      4,
-     5
+     5,
+     6
     ],
     "varying_map": null
    },
@@ -1134,22 +1203,25 @@
    },
    "pack": "skinning",
    "ps_partners": [],
-   "reason": "reads TANGENT/BINORMAL; D9SkinVertex has no source for those attributes",
+   "reason": "no PS chunk shares the technique key 33555475",
    "sha256": "8be5cabfad43263281ebc5d50d024b5e085926b540f9b9bc54411c0582ca6192",
    "technique_key": 33555475,
-   "verdict": "vs_attr_source_unsupported"
+   "verdict": "no_ps_partner"
   },
   {
    "draw_enabled": 0,
    "envelope": {
-    "colors": [],
+    "colors": [
+     0,
+     1
+    ],
     "texcoords": [
      0,
      1,
      2,
      3,
-     4,
-     5
+     5,
+     6
     ],
     "varying_map": null
    },
@@ -1163,10 +1235,10 @@
    },
    "pack": "skinning",
    "ps_partners": [],
-   "reason": "reads TANGENT/BINORMAL; D9SkinVertex has no source for those attributes",
+   "reason": "no PS chunk shares the technique key 33555458",
    "sha256": "e54c8f756f6f78d5bd4f48a76bc1e9cc409f4d2f161f2f0455ea704131a21946",
    "technique_key": 33555458,
-   "verdict": "vs_attr_source_unsupported"
+   "verdict": "no_ps_partner"
   }
  ],
  "ok": 0,

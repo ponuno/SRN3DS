@@ -9,9 +9,15 @@
  *   - 1..6 TEV stages;
  *   - generic translation: zero or one 2D texture, sampler 0 / texcoord 0,
  *     literal (def c#) constants only, no vertex colour or extra PS input;
+ *   - exact rcp of a def literal only when every selected reciprocal is
+ *     bit-identical to an RGBA8 stage constant; computed/runtime rcp is named
+ *     as unrepresentable rather than approximated;
  *   - menu plans (D9TEV_PLAN_MENU_*): up to two 2D textures, color0 as
  *     GPU_PRIMARY_COLOR, external constants c0..c7, and an explicit
- *     ambient+emissive fold into c8 for the menu-light plan.
+ *     ambient+emissive fold into c8 for the menu-light plan;
+ *   - exact-hash quality=approx plans (D9TEV_PLAN_COLOR1_APPROX): only the
+ *     certified MODULATE/INTERPOLATE COLOR1-to-PREVIOUS drop shapes.  This is
+ *     an explicit approximation, not a second PICA varying and not parity.
  *
  * A NULL descriptor output performs validation only.  On failure the descriptor
  * is reset to an empty program and the convenience path zeroes its translated
@@ -32,6 +38,9 @@
 /* External TEV rows are folded into per-stage literal RGBA8 colours by the
  * citro3d backend, so the only limit is the host float bank (32 rows). */
 #define D9_PICA_TEV_MAX_EXTERNAL_REG 31u
+/* Existing D9TevProgram.backend_flags policy bit.  Only exact-hash pre-baked
+ * plans may set it; generic ps_3_0 translation never does. */
+#define D9TEV_PLAN_COLOR1_APPROX (1u << 3)
 
 typedef enum {
     D9_PICA_TEV_OK = 0,
@@ -56,6 +65,13 @@ typedef enum {
     D9_PICA_TEV_TEV_SCALE,
     D9_PICA_TEV_TEV_CONSTANT,
     D9_PICA_TEV_TRANSLATION,
+    D9_PICA_TEV_COLOR1_APPROX_SHAPE,
+    D9_PICA_TEV_COLOR1_APPROX_CONTRACT,
+    /* Exact rcp constant folding only.  Dynamic/runtime reciprocals have no
+     * PICA TEV operation and remain named refusals. */
+    D9_PICA_TEV_RCP_SOURCE,
+    D9_PICA_TEV_RCP_DOMAIN,
+    D9_PICA_TEV_RCP_PRECISION,
     D9_PICA_TEV_REJECT_COUNT
 } D9PicaTevReject;
 

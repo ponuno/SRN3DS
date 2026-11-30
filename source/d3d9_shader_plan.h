@@ -28,9 +28,12 @@
 #define D9_SHADER_PLAN_MAX_CONST_OPS 8u
 #define D9_SHADER_PLAN_MAX_CONST_SRC 3u
 #define D9_SHADER_PLAN_CONST_REGS 32u
-/* Multi-pass: one draw call re-submits the same geometry through 2..4 TEV
- * programs with per-pass blend/depth state.  Six hardware stages per pass. */
-#define D9_SHADER_PLAN_MAX_PASSES 4u
+/* Multi-pass: one draw call re-submits the same geometry through 2..40 TEV
+ * programs.  The original 2..4-pass, zero-initialised pass layout keeps its
+ * inherited texture/target behaviour.  Extended passes name every texture and
+ * target explicitly and require the core's draw_plan_pass backend contract. */
+#define D9_SHADER_PLAN_MAX_PASSES 40u
+#define D9_SHADER_PLAN_MAX_PASS_TEXTURES D9TEV_MAX_TEXTURES
 
 enum {
     D9_SHADER_PLAN_STAGE_PS = 0,
@@ -65,12 +68,27 @@ typedef struct {
     D9ShaderPlanConstSrc src[D9_SHADER_PLAN_MAX_CONST_SRC];
 } D9ShaderPlanConstOp;
 
+enum {
+    /* Extended passes carry a complete physical-unit -> D9Handle table. */
+    D9_SHADER_PLAN_PASS_BIND_TEXTURES = 1u << 0,
+    /* Select this pass's target without changing the guest's retained state. */
+    D9_SHADER_PLAN_PASS_BIND_TARGET = 1u << 1
+};
+
 typedef struct {
     D9TevProgram tev;                 /* at most six stages and three textures */
     uint8_t blend;                    /* D3DRS_ALPHABLENDENABLE 0/1 */
     uint8_t src_blend, dst_blend;     /* D3DBLEND 1..11 */
     uint8_t blend_op;                 /* D3DBLENDOP 1..5 */
     uint8_t depth_write;              /* D3DRS_ZWRITEENABLE 0/1 */
+    /* Zero preserves the legacy inherited g.tex/g.tex1/current-target path.
+     * Extended plans set both bits on every pass.  texture_count must equal
+     * tev.textures; texture[2] is the explicit third source, never a reused
+     * slot.  Handles are the numeric D9Handle values in effect for this draw. */
+    uint8_t binding_flags;
+    uint8_t texture_count;
+    uint32_t texture[D9_SHADER_PLAN_MAX_PASS_TEXTURES];
+    uint32_t render_target;           /* D9Handle; zero is the default target */
 } D9ShaderPlanPass;
 
 typedef struct D9ShaderPlan {

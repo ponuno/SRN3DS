@@ -1,0 +1,607 @@
+{
+  "note": "Host-only measured approximation contract. No frame, Azahar run, hardware run, capability change or VS promotion is claimed.",
+  "outside_contract_refusals": [
+    {
+      "draw_enabled": 1,
+      "plan_id": "ui.ps.070425d4",
+      "quality": "approx",
+      "refusal": "unmarked FRAG_PRIMARY/COLOR1; not in the exact-hash quality=approx contract",
+      "sha256": "070425d45a6bf65b9adabfcd66fc9f377b23cff8d50a1f5823dea6f5da007472"
+    },
+    {
+      "draw_enabled": 1,
+      "plan_id": "ui.ps.1d719098",
+      "quality": "approx",
+      "refusal": "unmarked FRAG_PRIMARY/COLOR1; not in the exact-hash quality=approx contract",
+      "sha256": "1d719098b0110da451036f296b3887ae22aa0ac9da4e0e76333b04f69a8ef1cd"
+    },
+    {
+      "draw_enabled": 1,
+      "plan_id": "ui.ps.23928da7",
+      "quality": "approx",
+      "refusal": "unmarked FRAG_PRIMARY/COLOR1; not in the exact-hash quality=approx contract",
+      "sha256": "23928da7ad9aa3adb1def72c398ba9f8b368363cf94ae39e31e351b77c8291b3"
+    },
+    {
+      "draw_enabled": 1,
+      "plan_id": "ui.ps.2e704f59",
+      "quality": "approx",
+      "refusal": "unmarked FRAG_PRIMARY/COLOR1; not in the exact-hash quality=approx contract",
+      "sha256": "2e704f5964979415e9aa11363d579c5c12e510c68099e3a0d40743b36d3d40c3"
+    },
+    {
+      "draw_enabled": 1,
+      "plan_id": "ui.ps.32dca637",
+      "quality": "approx",
+      "refusal": "unmarked FRAG_PRIMARY/COLOR1; not in the exact-hash quality=approx contract",
+      "sha256": "32dca637b3a7b0d2fb508d6ed384876ff0d5669c6b52756f6992d47d30dbbe6c"
+    },
+    {
+      "draw_enabled": 1,
+      "plan_id": "ui.ps.5bea4085",
+      "quality": "approx",
+      "refusal": "unmarked FRAG_PRIMARY/COLOR1; not in the exact-hash quality=approx contract",
+      "sha256": "5bea40851a29ac4afeb0f47fee8d3874721a4d8c66b97d46c10a31c42d028490"
+    },
+    {
+      "draw_enabled": 1,
+      "plan_id": "ui.ps.b2fb94a8",
+      "quality": "approx",
+      "refusal": "unmarked FRAG_PRIMARY/COLOR1; not in the exact-hash quality=approx contract",
+      "sha256": "b2fb94a81677e5b303bc63fc9fb28da9b680e4b85b1c347b0a00bba523530a35"
+    },
+    {
+      "draw_enabled": 1,
+      "plan_id": "ui.ps.b81f407f",
+      "quality": "approx",
+      "refusal": "unmarked FRAG_PRIMARY/COLOR1; not in the exact-hash quality=approx contract",
+      "sha256": "b81f407fe16d556391a0548036ad154192d8f10535b21d0e8b72dc4c0c42663d"
+    },
+    {
+      "draw_enabled": 1,
+      "plan_id": "ui.ps.bd4747ad",
+      "quality": "approx",
+      "refusal": "unmarked FRAG_PRIMARY/COLOR1; not in the exact-hash quality=approx contract",
+      "sha256": "bd4747ad32be235280550d6f92b70a1bf96f991690b1c5cfa81eed5b720e6906"
+    },
+    {
+      "draw_enabled": 1,
+      "plan_id": "ui.ps.c8de320c",
+      "quality": "approx",
+      "refusal": "unmarked FRAG_PRIMARY/COLOR1; not in the exact-hash quality=approx contract",
+      "sha256": "c8de320c5c2fe1bb24e92b7896649cbb009bb92947aae4a7d15dfa5e57cd50da"
+    },
+    {
+      "draw_enabled": 1,
+      "plan_id": "ui.ps.d4535487",
+      "quality": "approx",
+      "refusal": "unmarked FRAG_PRIMARY/COLOR1; not in the exact-hash quality=approx contract",
+      "sha256": "d4535487e70c217b2b42acd1922f14ce9903560f05f16e8acf439b1944dec6ba"
+    },
+    {
+      "draw_enabled": 1,
+      "plan_id": "ui.ps.da4531b0",
+      "quality": "approx",
+      "refusal": "unmarked FRAG_PRIMARY/COLOR1; not in the exact-hash quality=approx contract",
+      "sha256": "da4531b09bb3619a38e073084567dbc2c1bad210cb8318e6575a96d9f79bd66b"
+    }
+  ],
+  "paired_vs_plans": [
+    {
+      "draw_enabled": 0,
+      "ps_plan_id": "ui.ps.15c553db",
+      "ps_sha256": "15c553db30f52b7691c21e433c28bdf5e1365e47242c3e599f050291a250cca2",
+      "quality": "approx",
+      "refusal": "named COLOR1 approximation exists for the paired PS, but this exact VS hash is not in the runtime PICA VS catalog",
+      "vs_plan_id": "lit.vs.2b6fc858",
+      "vs_sha256": "2b6fc858a3425079497bd71bb59c4a4b61ee38d1a3ed5bfef44984e08e8ed916"
+    },
+    {
+      "draw_enabled": 0,
+      "ps_plan_id": "ui.ps.15c553db",
+      "ps_sha256": "15c553db30f52b7691c21e433c28bdf5e1365e47242c3e599f050291a250cca2",
+      "quality": "approx",
+      "refusal": "named COLOR1 approximation exists for the paired PS, but this exact VS hash is not in the runtime PICA VS catalog",
+      "vs_plan_id": "lit.vs.5102e34f",
+      "vs_sha256": "5102e34f155b4540a001f1217e0fac29216fdffcc8c3585cf757ae324677cd34"
+    },
+    {
+      "draw_enabled": 0,
+      "ps_plan_id": "ui.ps.c5d8f0a0",
+      "ps_sha256": "c5d8f0a0e9e9b29018cee2eb1e48bf5090e78873a276f0b18d40d8fdc915a81b",
+      "quality": "approx",
+      "refusal": "named COLOR1 approximation exists for the paired PS, but this exact VS hash is not in the runtime PICA VS catalog",
+      "vs_plan_id": "lit.vs.7bf75173",
+      "vs_sha256": "7bf75173b396edd8e825e81584d5f58ad44c6cee54ea013d777e4087881c658c"
+    },
+    {
+      "draw_enabled": 0,
+      "ps_plan_id": "ui.ps.c5d8f0a0",
+      "ps_sha256": "c5d8f0a0e9e9b29018cee2eb1e48bf5090e78873a276f0b18d40d8fdc915a81b",
+      "quality": "approx",
+      "refusal": "named COLOR1 approximation exists for the paired PS, but this exact VS hash is not in the runtime PICA VS catalog",
+      "vs_plan_id": "lit.vs.810e8155",
+      "vs_sha256": "810e81556e2870fd7bf9bb3a68b9aa65b485e74127bc4fdaf67b87bb6a64c002"
+    },
+    {
+      "draw_enabled": 0,
+      "ps_plan_id": "ui.ps.b8f4e53c",
+      "ps_sha256": "b8f4e53c003ea6587a0bb200adc2934f57749822904ff21a06874626f79124f0",
+      "quality": "approx",
+      "refusal": "named COLOR1 approximation exists for the paired PS, but this exact VS hash is not in the runtime PICA VS catalog",
+      "vs_plan_id": "lit.vs.d526784f",
+      "vs_sha256": "d526784f308405def5459f50b3ff5f1d64cd40a02f4786b4cdd10d712668b26d"
+    },
+    {
+      "draw_enabled": 0,
+      "ps_plan_id": "ui.ps.fdbc428b",
+      "ps_sha256": "fdbc428b889c72e2a0d50d5dc6eb9ad58f90409b4cf655683dcd1c747398c15c",
+      "quality": "approx",
+      "refusal": "named COLOR1 approximation exists for the paired PS, but this exact VS hash is not in the runtime PICA VS catalog",
+      "vs_plan_id": "lit.vs.ef6207ba",
+      "vs_sha256": "ef6207ba463c4f96ef3c2ffaa5dad2afb95f1cb2d666dadb84cd0f05005b59ed"
+    }
+  ],
+  "parity": false,
+  "ps_plans": [
+    {
+      "approx_error": {
+        "candidate": "committed TEV emulation after the explicit COLOR1 drop",
+        "domain": "4096 deterministic samples; RGBA texel/COLOR0/COLOR1/texcoord and material constants in [0,1]; point positions in [-2,2]; directions in [-1,1]; final RGBA clamped to [0,1]",
+        "max_abs_error": 0.9959526193233812,
+        "mean_abs_error": 0.3255639900594649,
+        "ok": true,
+        "parity": false,
+        "reference": "retail ps_3_0 IR via tools/shaders/tev_sched.py:eval_ir",
+        "samples": 4096,
+        "seed": 12587009,
+        "tolerance_abs": 1.0
+      },
+      "color1_policy": "drop_frag_primary_stage_to_previous",
+      "lowered_constants": [],
+      "lowered_stage_data": [
+        {
+          "const_is_literal": 0,
+          "const_reg": 255,
+          "const_rgba8": 0,
+          "func_a": 0,
+          "func_rgb": 0,
+          "instruction": "texld",
+          "op_a": [
+            0,
+            0,
+            0
+          ],
+          "op_rgb": [
+            0,
+            0,
+            0
+          ],
+          "scale_a": 0,
+          "scale_rgb": 0,
+          "src_a": [
+            3,
+            15,
+            15
+          ],
+          "src_rgb": [
+            3,
+            15,
+            15
+          ],
+          "word": 192
+        },
+        {
+          "const_is_literal": 0,
+          "const_reg": 255,
+          "const_rgba8": 0,
+          "func_a": 0,
+          "func_rgb": 0,
+          "instruction": "tint",
+          "op_a": [
+            0,
+            0,
+            0
+          ],
+          "op_rgb": [
+            0,
+            0,
+            0
+          ],
+          "scale_a": 0,
+          "scale_rgb": 0,
+          "src_a": [
+            15,
+            15,
+            15
+          ],
+          "src_rgb": [
+            15,
+            15,
+            15
+          ],
+          "word": -1
+        }
+      ],
+      "plan_id": "ui.ps.15c553db",
+      "pruned_unused_constants": [],
+      "quality": "approx",
+      "rewritten_stages": [
+        1
+      ],
+      "sha256": "15c553db30f52b7691c21e433c28bdf5e1365e47242c3e599f050291a250cca2",
+      "source_key": "0x00000000",
+      "source_package": "shadersfx\\shaders001.fxp"
+    },
+    {
+      "approx_error": {
+        "candidate": "committed TEV emulation after the explicit COLOR1 drop",
+        "domain": "4096 deterministic samples; RGBA texel/COLOR0/COLOR1/texcoord and material constants in [0,1]; point positions in [-2,2]; directions in [-1,1]; final RGBA clamped to [0,1]",
+        "max_abs_error": 0.9961013779591993,
+        "mean_abs_error": 0.2509667310124506,
+        "ok": true,
+        "parity": false,
+        "reference": "retail ps_3_0 IR via tools/shaders/tev_sched.py:eval_ir",
+        "samples": 4096,
+        "seed": 12587010,
+        "tolerance_abs": 1.0
+      },
+      "color1_policy": "drop_frag_primary_stage_to_previous",
+      "lowered_constants": [
+        0
+      ],
+      "lowered_stage_data": [
+        {
+          "const_is_literal": 0,
+          "const_reg": 255,
+          "const_rgba8": 0,
+          "func_a": 0,
+          "func_rgb": 0,
+          "instruction": "texld",
+          "op_a": [
+            0,
+            0,
+            0
+          ],
+          "op_rgb": [
+            0,
+            0,
+            0
+          ],
+          "scale_a": 0,
+          "scale_rgb": 0,
+          "src_a": [
+            3,
+            15,
+            15
+          ],
+          "src_rgb": [
+            3,
+            15,
+            15
+          ],
+          "word": 192
+        },
+        {
+          "const_is_literal": 0,
+          "const_reg": 255,
+          "const_rgba8": 0,
+          "func_a": 0,
+          "func_rgb": 0,
+          "instruction": "mul",
+          "op_a": [
+            0,
+            0,
+            0
+          ],
+          "op_rgb": [
+            0,
+            0,
+            0
+          ],
+          "scale_a": 0,
+          "scale_rgb": 0,
+          "src_a": [
+            15,
+            15,
+            15
+          ],
+          "src_rgb": [
+            15,
+            15,
+            15
+          ],
+          "word": 208
+        },
+        {
+          "const_is_literal": 0,
+          "const_reg": 0,
+          "const_rgba8": 0,
+          "func_a": 0,
+          "func_rgb": 1,
+          "instruction": "mul",
+          "op_a": [
+            0,
+            0,
+            0
+          ],
+          "op_rgb": [
+            4,
+            0,
+            0
+          ],
+          "scale_a": 0,
+          "scale_rgb": 0,
+          "src_a": [
+            15,
+            14,
+            15
+          ],
+          "src_rgb": [
+            14,
+            14,
+            15
+          ],
+          "word": 236
+        }
+      ],
+      "plan_id": "ui.ps.b8f4e53c",
+      "pruned_unused_constants": [
+        1
+      ],
+      "quality": "approx",
+      "rewritten_stages": [
+        1
+      ],
+      "sha256": "b8f4e53c003ea6587a0bb200adc2934f57749822904ff21a06874626f79124f0",
+      "source_key": "0x00000007",
+      "source_package": "shadersfx\\shaders001.fxp"
+    },
+    {
+      "approx_error": {
+        "candidate": "committed TEV emulation after the explicit COLOR1 drop",
+        "domain": "4096 deterministic samples; RGBA texel/COLOR0/COLOR1/texcoord and material constants in [0,1]; point positions in [-2,2]; directions in [-1,1]; final RGBA clamped to [0,1]",
+        "max_abs_error": 0.6121501368006109,
+        "mean_abs_error": 0.027831427750985332,
+        "ok": true,
+        "parity": false,
+        "reference": "retail ps_3_0 IR via tools/shaders/tev_sched.py:eval_ir",
+        "samples": 4096,
+        "seed": 12587011,
+        "tolerance_abs": 1.0
+      },
+      "color1_policy": "already_absent_from_simplified_descriptor",
+      "lowered_constants": [
+        0,
+        1,
+        2
+      ],
+      "lowered_stage_data": [
+        {
+          "const_is_literal": 0,
+          "const_reg": 255,
+          "const_rgba8": 0,
+          "func_a": 0,
+          "func_rgb": 0,
+          "instruction": "texld",
+          "op_a": [
+            0,
+            0,
+            0
+          ],
+          "op_rgb": [
+            0,
+            0,
+            0
+          ],
+          "scale_a": 0,
+          "scale_rgb": 0,
+          "src_a": [
+            3,
+            15,
+            15
+          ],
+          "src_rgb": [
+            3,
+            15,
+            15
+          ],
+          "word": 364
+        },
+        {
+          "const_is_literal": 0,
+          "const_reg": 1,
+          "const_rgba8": 0,
+          "func_a": 1,
+          "func_rgb": 1,
+          "instruction": "tint_const",
+          "op_a": [
+            0,
+            0,
+            0
+          ],
+          "op_rgb": [
+            0,
+            0,
+            0
+          ],
+          "scale_a": 0,
+          "scale_rgb": 0,
+          "src_a": [
+            15,
+            14,
+            15
+          ],
+          "src_rgb": [
+            15,
+            14,
+            15
+          ],
+          "word": -1
+        },
+        {
+          "const_is_literal": 0,
+          "const_reg": 0,
+          "const_rgba8": 0,
+          "func_a": 1,
+          "func_rgb": 1,
+          "instruction": "tint_const",
+          "op_a": [
+            0,
+            0,
+            0
+          ],
+          "op_rgb": [
+            0,
+            0,
+            0
+          ],
+          "scale_a": 0,
+          "scale_rgb": 0,
+          "src_a": [
+            15,
+            14,
+            15
+          ],
+          "src_rgb": [
+            15,
+            14,
+            15
+          ],
+          "word": -1
+        },
+        {
+          "const_is_literal": 0,
+          "const_reg": 2,
+          "const_rgba8": 0,
+          "func_a": 1,
+          "func_rgb": 1,
+          "instruction": "tint_const",
+          "op_a": [
+            0,
+            0,
+            0
+          ],
+          "op_rgb": [
+            0,
+            0,
+            0
+          ],
+          "scale_a": 0,
+          "scale_rgb": 0,
+          "src_a": [
+            15,
+            14,
+            15
+          ],
+          "src_rgb": [
+            15,
+            14,
+            15
+          ],
+          "word": -1
+        },
+        {
+          "const_is_literal": 0,
+          "const_reg": 255,
+          "const_rgba8": 0,
+          "func_a": 1,
+          "func_rgb": 1,
+          "instruction": "tint",
+          "op_a": [
+            0,
+            0,
+            0
+          ],
+          "op_rgb": [
+            0,
+            0,
+            0
+          ],
+          "scale_a": 0,
+          "scale_rgb": 0,
+          "src_a": [
+            15,
+            0,
+            15
+          ],
+          "src_rgb": [
+            15,
+            0,
+            15
+          ],
+          "word": -1
+        }
+      ],
+      "plan_id": "ui.ps.c5d8f0a0",
+      "pruned_unused_constants": [],
+      "quality": "approx",
+      "rewritten_stages": [],
+      "sha256": "c5d8f0a0e9e9b29018cee2eb1e48bf5090e78873a276f0b18d40d8fdc915a81b",
+      "source_key": "0x00000883",
+      "source_package": "shadersfx\\shaders001.fxp"
+    },
+    {
+      "approx_error": {
+        "candidate": "committed TEV emulation after the explicit COLOR1 drop",
+        "domain": "4096 deterministic samples; RGBA texel/COLOR0/COLOR1/texcoord and material constants in [0,1]; point positions in [-2,2]; directions in [-1,1]; final RGBA clamped to [0,1]",
+        "max_abs_error": 1.0,
+        "mean_abs_error": 0.6194963960098994,
+        "ok": true,
+        "parity": false,
+        "reference": "retail ps_3_0 IR via tools/shaders/tev_sched.py:eval_ir",
+        "samples": 4096,
+        "seed": 12587012,
+        "tolerance_abs": 1.0
+      },
+      "color1_policy": "already_absent_from_simplified_descriptor",
+      "lowered_constants": [
+        0
+      ],
+      "lowered_stage_data": [
+        {
+          "const_is_literal": 0,
+          "const_reg": 0,
+          "const_rgba8": 0,
+          "func_a": 0,
+          "func_rgb": 6,
+          "instruction": "dot3_row",
+          "op_a": [
+            0,
+            0,
+            0
+          ],
+          "op_rgb": [
+            0,
+            0,
+            0
+          ],
+          "scale_a": 0,
+          "scale_rgb": 0,
+          "src_a": [
+            3,
+            15,
+            15
+          ],
+          "src_rgb": [
+            3,
+            14,
+            15
+          ],
+          "word": 964
+        }
+      ],
+      "plan_id": "ui.ps.fdbc428b",
+      "pruned_unused_constants": [],
+      "quality": "approx",
+      "rewritten_stages": [],
+      "sha256": "fdbc428b889c72e2a0d50d5dc6eb9ad58f90409b4cf655683dcd1c747398c15c",
+      "source_key": "0x00020883",
+      "source_package": "shadersfx\\shaders001.fxp"
+    }
+  ],
+  "quality": "approx",
+  "samples_per_ps": 4096,
+  "schema": "lighting-color1-approx/1",
+  "tolerance_abs": 1.0
+}

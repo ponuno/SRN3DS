@@ -9,14 +9,28 @@
 param(
     [string]$OutDir = "build_arm",
     [int]$Jobs = 16,
-    [string]$Gcc = "C:\devkitPro\devkitARM\bin\arm-none-eabi-gcc.exe",
-    [string]$Size = "C:\devkitPro\devkitARM\bin\arm-none-eabi-size.exe"
+    [string]$Gcc = "",
+    [string]$Size = ""
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-if (-not (Test-Path $Gcc)) { throw "arm-none-eabi-gcc not found: $Gcc" }
+if (-not $Gcc) {
+    $Gcc = @("C:\devkitPro\devkitARM\bin\arm-none-eabi-gcc.exe",
+             "C:\msys64\opt\devkitpro\devkitARM\bin\arm-none-eabi-gcc.exe") |
+        Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+}
+if (-not $Size) {
+    $Size = @("C:\devkitPro\devkitARM\bin\arm-none-eabi-size.exe",
+              "C:\msys64\opt\devkitpro\devkitARM\bin\arm-none-eabi-size.exe") |
+        Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+}
+if (-not $Gcc -or -not (Test-Path $Gcc)) { throw "arm-none-eabi-gcc not found: $Gcc" }
+if (-not $Size -or -not (Test-Path $Size)) { throw "arm-none-eabi-size not found: $Size" }
+$ctruInclude = if (Test-Path "C:\devkitPro\libctru\include") {
+    "C:\devkitPro\libctru\include"
+} else { "C:\msys64\opt\devkitpro\libctru\include" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
 $files = @(
@@ -47,7 +61,7 @@ $cf = @("-O2", "-g", "-std=gnu11", "-march=armv6k", "-mtune=mpcore",
         "-mfloat-abi=hard", "-mtp=soft", "-D__3DS__", "-fwrapv",
         "-fno-strict-aliasing", "-Wall", "-Wextra",
         "-Wno-misleading-indentation", "-Wno-unused-parameter",
-        "-Isource", "-Ithird_party/lz4", "-Istaged", "-IC:/devkitPro/libctru/include")
+        "-Isource", "-Ithird_party/lz4", "-Istaged", "-I$ctruInclude")
 
 $started = Get-Date
 $jobsList = @()

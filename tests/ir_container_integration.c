@@ -27,6 +27,12 @@
 extern const FnEntry g_fn_table_ira[];
 extern const unsigned g_fn_count_ira;
 
+/* The production runtime treats these generated-slice tables as optional weak
+ * symbols. MinGW's PE linker still asks for undefined weak objects, so this
+ * standalone fixture supplies the same empty table explicitly. */
+const IrFnEntry g_ir_table[] = {{0u, 0u}};
+const unsigned g_ir_count = 0u;
+
 #define IN_ADDR   0x60000000u
 #define OUT_ADDR  0x60001000u
 #define SCR_ADDR  0x60002000u

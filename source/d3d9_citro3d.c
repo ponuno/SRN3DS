@@ -83,12 +83,19 @@ void d9_citro_vram_stats(size_t *live,size_t *peak,size_t *limit,unsigned *refus
 }
 
 #define FRAME_INDICES 262144u
-/* Verified PICA VS batches are bounded by the core's 4,096-vertex scratch and
- * packed in loader order (at most five attributes, all submitted as floats:
- * 5 * 4 components * 4 B = 80 B). */
-#define FRAME_SKIN_VERTICES 4096u
-#define FRAME_SKIN_STRIDE 80u
-#define FRAME_SKIN_BYTES (FRAME_SKIN_VERTICES*FRAME_SKIN_STRIDE)
+/* Verified PICA VS batches are packed in loader order.  The decoded wide
+ * vertex now carries TEXCOORD0..4 and is 124 B; reserve that width when
+ * deriving the per-frame vertex cap.  The actual packed stride remains the
+ * per-program sum (at most 7 * 4 * 4 = 112 B).  Keep the original 327,680-byte
+ * arena allocation unchanged: floor(327680 / 124) = 2,642 decoded vertices,
+ * with 72 bytes left unused. */
+#define FRAME_SKIN_BYTES 327680u
+#define FRAME_SKIN_STRIDE ((unsigned)sizeof(D9SkinVertex))
+#define FRAME_SKIN_VERTICES (FRAME_SKIN_BYTES/FRAME_SKIN_STRIDE)
+#define FRAME_SKIN_PACKED_STRIDE (D9_PICA_VS_MAX_VARYINGS*16u)
+_Static_assert(sizeof(D9SkinVertex)==124u,"wide decoded PICA vertex stride");
+_Static_assert(FRAME_SKIN_BYTES==327680u,"PICA VS frame arena byte budget");
+_Static_assert(FRAME_SKIN_VERTICES==2642u,"wide PICA VS frame vertex cap");
 /* Indexed menu batches may use the full 16-bit vertex range.  Keep the older
  * 16k arena policy for ordinary/cube colour draws, but give the compact menu
  * path its own 65,536-entry allocation instead of rejecting the real 57,484
@@ -1116,8 +1123,14 @@ static int draw_pica_vs(void *ctx,const D9SkinVertex *vertices,size_t count,
                         const D9PicaVsDraw *draw){
     D9Citro *c=ctx;
     if(!c||!c->scene||!vertices||!draw||!draw->program||!draw->decl||
-       !draw->bank||!draw->rows||!draw->row_mask||!count||count%3||
-       count>FRAME_SKIN_VERTICES||count>65535u)return -1;
+       !draw->bank||!draw->rows||!draw->row_mask||!count||count%3)return -1;
+    if(count>FRAME_SKIN_VERTICES){
+        fprintf(stderr,"[d3d9-citro] draw_pica_vs: frame skin vertex budget exhausted: "
+                       "%u vertices exceed the %u-vertex cap for the %u-byte arena\n",
+                (unsigned)count,FRAME_SKIN_VERTICES,FRAME_SKIN_BYTES);
+        return -1;
+    }
+    if(count>65535u)return -1;
     if(c->sr_redirect)++c->sr_draws;
     const D9PicaVsProgram *program=draw->program;
     if(c->pica_vs_program!=program){
@@ -1131,13 +1144,47 @@ static int draw_pica_vs(void *ctx,const D9SkinVertex *vertices,size_t count,
         c->pica_vs_program=program;
     }
     unsigned stride=d9_pica_vs_vertex_stride(draw->decl);
-    if(!stride||stride>FRAME_SKIN_STRIDE)return -1;
+    if(!stride||stride>FRAME_SKIN_PACKED_STRIDE){
+        fprintf(stderr,"[d3d9-citro] draw_pica_vs: packed stride %u is outside the "
+                       "1..%u-byte packed skin slot (decoded slot %u bytes)\n",
+                stride,FRAME_SKIN_PACKED_STRIDE,FRAME_SKIN_STRIDE);
+        return -1;
+    }
+    {
+        int unsourced=d9_pica_vs_unsourced(draw->decl);
+        if(unsourced>=0){
+            const D9PicaVsLoader *l=&draw->decl->loader[unsourced];
+            fprintf(stderr,"[d3d9-citro] draw_pica_vs: loader %u has no supported "
+                           "wide-fetch source (usage index %u, type %u, components %u, format %u)\n",
+                    unsourced,l->usage_index,l->decl_type,l->components,l->format);
+            return -1;
+        }
+    }
     size_t bytes=count*stride;
-    if(bytes>FRAME_SKIN_BYTES-c->cursor_skin)return -1;
-    if(count>FRAME_INDICES-c->cursor_index)return -1;
+    size_t skin_remaining=c->cursor_skin<=FRAME_SKIN_BYTES?
+                          FRAME_SKIN_BYTES-c->cursor_skin:0u;
+    if(bytes>skin_remaining){
+        fprintf(stderr,"[d3d9-citro] draw_pica_vs: frame skin arena exhausted: "
+                       "%u x %u packed bytes need %zu bytes, only %zu of %u remain\n",
+                (unsigned)count,stride,bytes,skin_remaining,FRAME_SKIN_BYTES);
+        return -1;
+    }
+    size_t index_remaining=c->cursor_index<=FRAME_INDICES?
+                           FRAME_INDICES-c->cursor_index:0u;
+    if(count>index_remaining){
+        fprintf(stderr,"[d3d9-citro] draw_pica_vs: frame index arena exhausted: "
+                       "%u vertices need %zu indices, only %zu of %u remain\n",
+                (unsigned)count,count*sizeof(uint16_t),index_remaining,FRAME_INDICES);
+        return -1;
+    }
     uint8_t *dst=c->arena_skin+c->cursor_skin;
-    for(size_t i=0;i<count;++i)
-        if(d9_pica_vs_pack_vertex(draw->decl,&vertices[i],dst+i*stride))return -1;
+    for(size_t i=0;i<count;++i){
+        if(d9_pica_vs_pack_vertex(draw->decl,&vertices[i],dst+i*stride)){
+            fprintf(stderr,"[d3d9-citro] draw_pica_vs: decoded vertex %zu does not fit "
+                           "the TEXCOORD0..4 FLOAT2 packed declaration\n",i);
+            return -1;
+        }
+    }
     GSPGPU_FlushDataCache(dst,bytes);
     uint16_t *indices=c->arena_index+c->cursor_index;
     for(size_t i=0;i<count;++i)indices[i]=(uint16_t)i;
@@ -1326,6 +1373,60 @@ static int target_bind(void *ctx,void *native){
 static int target_clear(void *ctx,void *native,uint32_t argb){
     D9Citro *c=ctx;NativeTargetHead *t=native;if(!c||!c->scene||!t)return -1;
     C3D_RenderTargetClear(t->target,C3D_CLEAR_COLOR,(argb<<8)|(argb>>24),0);return 0;
+}
+/* C3D_RenderTargetClear is a whole-framebuffer GX memory fill and does not
+ * honour PICA scissor.  A rectangle Clear therefore draws one constant-colour
+ * quad through the existing colour shader under a temporary scissor.  The quad
+ * fills the current viewport in window clip space; set_scissor has already
+ * mapped the logical D3D rectangle into that window (including screen rotation,
+ * retained-target padding, bounded-target scaling and PICA-SR). */
+static int target_clear_rect(void *ctx,void *native,uint32_t argb,
+                             int left,int top,int right,int bottom,
+                             unsigned surface_w,unsigned surface_h){
+    D9Citro *c=ctx;
+    if(!c||!c->scene||!c->program_color_ready||!surface_w||!surface_h||
+       left<0||top<0||right<=left||bottom<=top||
+       (unsigned)right>surface_w||(unsigned)bottom>surface_h)return D9_INVALID;
+    if(native?c->active_target!=native:!screen_rt(c))return D9_BACKEND;
+    if(c->cursor_color+6>FRAME_MENU_VERTICES)return D9_BACKEND;
+    int saved_scissor=c->scissor_set;
+    unsigned saved_rect[4];memcpy(saved_rect,c->sc_rect,sizeof saved_rect);
+    if(set_scissor(ctx,1,left,top,right,bottom,surface_w,surface_h)){
+        c->scissor_set=saved_scissor;memcpy(c->sc_rect,saved_rect,sizeof c->sc_rect);
+        return D9_UNSUPPORTED;
+    }
+    float a=(float)((argb>>24)&255u)/255.0f;
+    float r=(float)((argb>>16)&255u)/255.0f;
+    float g=(float)((argb>>8)&255u)/255.0f;
+    float b=(float)(argb&255u)/255.0f;
+    D9ColorVertex *v=c->arena_color+c->cursor_color;
+    v[0]=(D9ColorVertex){-1.0f,-1.0f,0.0f,0.0f,0.0f,r,g,b,a,0.0f};
+    v[1]=(D9ColorVertex){ 1.0f,-1.0f,0.0f,0.0f,0.0f,r,g,b,a,0.0f};
+    v[2]=(D9ColorVertex){ 1.0f, 1.0f,0.0f,0.0f,0.0f,r,g,b,a,0.0f};
+    v[3]=v[0];v[4]=v[2];
+    v[5]=(D9ColorVertex){-1.0f, 1.0f,0.0f,0.0f,0.0f,r,g,b,a,0.0f};
+    GSPGPU_FlushDataCache(v,6*sizeof *v);
+    prepare_draw_color(c);
+    C3D_Mtx m;
+    m.r[0]=FVec4_New(1.0f,0.0f,0.0f,0.0f);
+    m.r[1]=FVec4_New(0.0f,1.0f,0.0f,0.0f);
+    m.r[2]=FVec4_New(0.0f,0.0f,1.0f,0.0f);
+    m.r[3]=FVec4_New(0.0f,0.0f,0.0f,1.0f);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,c->uniform_color,&m);
+    C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
+    C3D_CullFace(GPU_CULL_NONE);
+    C3D_AlphaTest(false,GPU_ALWAYS,0);
+    C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE,GPU_ZERO,GPU_ONE,GPU_ZERO);
+    apply_scissor(c);
+    d9_pica_citro3d_restore_tev(); /* stage 0 = PRIMARY_COLOR, no texture */
+    C3D_DrawArrays(GPU_TRIANGLES,(int)c->cursor_color,6);
+    c->cursor_color+=6;
+    if(c->sr_redirect)++c->sr_draws;
+    c->scissor_set=saved_scissor;memcpy(c->sc_rect,saved_rect,sizeof c->sc_rect);
+    apply_scissor(c);
+    d9_pica_citro3d_restore_tev();
+    prepare_draw(c);
+    return D9_OK;
 }
 static int target_read(void *ctx,void *native,void *dst,size_t pitch,
                        unsigned x,unsigned y,unsigned w,unsigned h){
@@ -1640,4 +1741,5 @@ const D9Backend *d9_citro_backend(void){static const D9Backend ops={tex_create,t
      * sampling is refused by name and the PICA backend also has no
      * texture_create_volume callback. */
     NULL,NULL,target_has_depth,target_depth_attach,draw_pica_vs,frame_sync,set_scissor,
-    target_create_linear,target_suspend,target_resume};return &ops;}
+    target_create_linear,target_suspend,target_resume,
+    /* allows_upload_in_frame */ 0,target_clear_rect,NULL};return &ops;}

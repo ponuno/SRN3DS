@@ -35,7 +35,7 @@
 
 #define D9_MENU_SHADER_ID_MAX 32u
 #define D9_MENU_SHADER_REASON_MAX 224u
-#define D9_MENU_SHADER_MAX_INPUTS 8u
+#define D9_MENU_SHADER_MAX_INPUTS 16u
 #define D9_MENU_FXP_KEY_ANY UINT32_C(0xffffffff)
 
 typedef enum {
@@ -69,6 +69,50 @@ enum {
     D9_MENU_SHADER_PRE_VERTEX_COLOR = 1u << 8
 };
 
+/* Exact PICA VS lowerings for the two measured vs_3_0 arithmetic opcodes that
+ * are outside the static menu instruction set.  The sequences use only PICA VS
+ * instructions the project already emits (dp3/rsq/mul/add/mad/max/mov) and
+ * keep the D3D operand decoding (swizzle, negate/abs modifier, write mask):
+ *
+ *   nrm dst, src  (0x24)
+ *     dp3 t, src, src        ; t = dot(src.xyz, src.xyz), after swizzle
+ *     rsq t, t.xxxx          ; t = 1 / |src.xyz|
+ *     mul dst, src, t        ; every lane of the D3D write mask, w included
+ *
+ *   lrp dst, src0, src1, src2  (0x12)
+ *     add t, src1, -src2         ; t = src1 - src2
+ *     mad dst, t, src0, src2     ; dst = src0 * (src1 - src2) + src2
+ *
+ * `nrm` is the Win32 asm reference: `dest = src * (1/sqrt(x^2+y^2+z^2))` for
+ * x, y, z **and w**.  (The documented zero-length special case, scale =
+ * FLT_MAX, is not reproduced; the emitted `rsq` lane has the same limitation
+ * as every other `rsq` lowering in the project.)
+ *
+ * `lrp` is `dest = src0 * (src1 - src2) + src2`: src0 is the blend factor and
+ * src1/src2 are the two end points, i.e. `src0*src1 + (1-src0)*src2`.
+ *
+ * A source with the ABS/ABSNEG modifier has no PICA source modifier, so the
+ * emitter materialises it with `max t, x, -x` before the sequence; a constant
+ * source that the PICA slot rules cannot take is staged with `mov t, c`.
+ * `temporaries` is an upper bound for the emitter's free-register check.
+ */
+enum {
+    D9_MENU_VS_LOWER_NONE = 0,
+    D9_MENU_VS_LOWER_NRM = 1,
+    D9_MENU_VS_LOWER_LRP = 2
+};
+
+typedef struct {
+    unsigned kind;          /* D9_MENU_VS_LOWER_* */
+    unsigned opcode;        /* D3DSIO nrm (0x24) / lrp (0x12) */
+    unsigned dst_mask;      /* D3D write mask of the destination token */
+    unsigned writes_w;      /* nrm: informational, the mask writes dst.w */
+    unsigned abs_sources;   /* sources carrying ABS/ABSNEG */
+    unsigned stages_operand;/* a constant source needs a mov staging step */
+    unsigned pica_steps;    /* arithmetic PICA VS instructions in the lowering */
+    unsigned temporaries;   /* additional free temporaries required */
+} D9MenuVsLowering;
+
 typedef struct {
     int kind;                             /* D9MenuShaderKind */
     int entry;                            /* D9_MENU_ENTRY_* */
@@ -93,7 +137,27 @@ typedef struct {
      * read with the zyxw swizzle (red/blue swap). */
     uint32_t backend_uvgen;
     uint32_t backend_color_swap;
+    /* Count of `nrm`/`lrp` instructions in the member that were accepted
+     * through d9_menu_shader_vs_lower().  Zero means the member does not use
+     * them; a nonzero count means the member was checked against the exact
+     * PICA VS lowering above rather than silently ignored. */
+    uint32_t lowered_nrm;
+    uint32_t lowered_lrp;
 } D9MenuShaderMatch;
+
+/* Decode one nrm (0x24) or lrp (0x12) instruction and return its exact PICA VS
+ * lowering.  `operands` points at the instruction's operand words (the token
+ * itself is not included) and `operand_count` is the token's operand count.
+ *
+ * Returns 0 and fills `*out` (kind D9_MENU_VS_LOWER_NRM/LRP) when the whole
+ * D3D operand form is supported, or -1 with a named reason when it is not:
+ * relative addressing, a non-temp/output destination, a destination modifier,
+ * an empty write mask, a source register type outside temp/input/constant, or
+ * a source modifier other than none/negate/abs/absneg.  The caller must treat
+ * -1 as a named shader refusal, never as "skip the instruction". */
+int d9_menu_shader_vs_lower(unsigned opcode, const uint32_t *operands,
+                            size_t operand_count, D9MenuVsLowering *out,
+                            char *why, size_t why_size);
 
 /* Match a ps_3_0 stream against the two certified bytecode menu entries.
  * Returns 1 and fills `out` for menu.logo.ps / menu.composite.ps, 0 when the
@@ -118,7 +182,8 @@ int d9_menu_shader_match_fixed(int kind, uint32_t preconditions,
  * several declaration-compatible programs selected by the engine's vertex
  * declaration.  The runtime contract is:
  *   - vs_3_0, no texture sample and no branch/loop opcode;
- *   - opcodes restricted to the measured static menu set;
+ *   - opcodes restricted to the measured static menu set, plus `nrm`/`lrp`
+ *     when d9_menu_shader_vs_lower() accepts their exact operand form;
  *   - input semantics only position0, texcoord0..4 and color0;
  *   - output declarations for position0, texcoord0, color0 and color1;
  *   - 1..96 instructions.

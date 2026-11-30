@@ -162,7 +162,7 @@ export INCLUDE += -I$(PILOT_GEN)
 export OFILES := pilot_main.o n3ds_pilot.o guest.o guest_swap.o lz4.o guest_heap.o pe_image.o pe_imports.o guest_process.o $(patsubst %.c,%.o,$(notdir $(wildcard $(PILOT_GEN)/pilot_*.c)))
 endif
 ifneq ($(strip $(GRAPHICS)),)
-export OFILES := graphics_main.o d3d9_core.o mem_stats.o d3d9_texcache.o d3d9_texture_data.o d3d9_bc.o d3d9_vertex.o d3d9_adapter.o d3d9_null.o d3d9_citro3d.o d3d9_color_tev.o d3d9_demo_scene.o d3d9_tev.o d3d9_pica_tev.o d3d9_pica_citro3d.o d3d9_cube_coords.o d3d9_menu_light.o n3ds_sr.o fsr3ds.o d9shader.shbin.o d9shader_color.shbin.o d9shader_cube.shbin.o d9shader_sr.shbin.o
+export OFILES := graphics_main.o d3d9_core.o mem_stats.o d3d9_texcache.o d3d9_texture_data.o d3d9_bc.o d3d9_vertex.o d3d9_adapter.o d3d9_null.o d3d9_citro3d.o d3d9_color_tev.o d3d9_demo_scene.o d3d9_tev.o d3d9_pica_tev.o d3d9_pica_vs.o d3d9_pica_citro3d.o d3d9_cube_coords.o d3d9_menu_light.o n3ds_sr.o fsr3ds.o d9shader.shbin.o d9shader_color.shbin.o d9shader_cube.shbin.o d9shader_sr.shbin.o
 export INCLUDE += -I$(CURDIR)/$(BUILD)
 endif
 ifneq ($(strip $(GRAPHICS_COM)),)
@@ -184,7 +184,7 @@ ifneq ($(strip $(LIFT_STAGE)),)
 override export LIFT_STAGE := $(abspath $(LIFT_STAGE))
 export VPATH += $(abspath $(LIFT_STAGE)) $(CURDIR)/tests
 export INCLUDE += -I$(abspath $(LIFT_STAGE))
-export OFILES += n3ds_lift_runtime.o rep_movs.o ir_core.o ir_decode.o ir_exec.o ir_container.o rt_prof.o fpu.o win32_shims.o bink_decode.o win32_sync.o win32_user.o win32_locale.o win32_shell.o win32_audio.o win32_thread.o win32_hostctx.o win32_input.o win32_steam.o win32_registry.o win32_xaudio2.o setjmp.o
+export OFILES += n3ds_lift_runtime.o rep_movs.o ir_core.o ir_decode.o ir_exec.o ir_container.o rt_prof.o fpu.o win32_shims.o bink_decode.o win32_sync.o win32_user.o win32_locale.o win32_shell.o win32_audio.o win32_thread.o win32_hostctx.o win32_input.o win32_steam.o win32_registry.o win32_xaudio2.o setjmp.o bsa_reader.o menu_bsa_runtime.o
 ifeq ($(strip $(GRAPHICS_COM)$(MENU_FRAME)$(PILOT_GEN)$(TESV_SLICE)),)
 ifneq ($(strip $(BOOT_SMOKE)),)
 export OFILES += n3ds_boot.o boot_smoke.o
@@ -205,7 +205,7 @@ ifneq ($(strip $(TESV_SLICE)),)
 override export TESV_GEN := $(abspath $(TESV_GEN))
 export VPATH += $(TESV_GEN)
 export INCLUDE += -I$(TESV_GEN)
-export OFILES := n3ds_boot.o mem_guard.o tesv_slice_main.o n3ds_env_cfg.o mem_stats.o tesv_sm3_probe.o tesv_cube_probe.o tesv_cube_probe_slice.o tesv_cecdc0_probe.o tesv_cecdc0_source.o n3ds_pilot.o guest.o guest_swap.o lz4.o guest_heap.o pe_image.o pe_imports.o guest_process.o n3ds_lift_runtime.o rep_movs.o ir_core.o ir_decode.o ir_exec.o ir_container.o rt_prof.o fpu.o win32_shims.o win32_sync.o win32_user.o win32_locale.o win32_shell.o win32_audio.o win32_audio_3ds.o win32_thread.o win32_hostctx.o win32_input.o win32_steam.o win32_registry.o win32_xaudio2.o setjmp.o bink_decode.o d3d9_core.o d3d9_texcache.o d3d9_texture_data.o d3d9_bc.o d3d9_vertex.o d3d9_adapter.o d3d9_shader.o d3d9_tev.o d3d9_menu_closure.o d3d9_menu_shader_runtime.o d3d9_shader_plan.o d3d9_pica_tev.o d3d9_pica_vs.o d3d9_pica_citro3d.o d3d9_cube_coords.o d3d9_menu_light.o d3d9_com.o d3d9_null.o d3d9_citro3d.o d3d9_color_tev.o d3d9_capture.o d3dx_texture_shims.o d3dx_surface_shims.o n3ds_sr.o fsr3ds.o d9shader.shbin.o d9shader_color.shbin.o d9shader_cube.shbin.o d9shader_sr.shbin.o bsa_reader.o asset_stream.o stream_cell.o menu_bsa_runtime.o menu_swf.o $(patsubst %.c,%.o,$(notdir $(wildcard $(TESV_GEN)/tesv_*.c)))
+export OFILES := n3ds_boot.o mem_guard.o tesv_slice_main.o n3ds_env_cfg.o mem_stats.o tesv_sm3_probe.o tesv_cube_probe.o tesv_cube_probe_slice.o tesv_cecdc0_probe.o tesv_cecdc0_source.o tesv_cleanup_probe.o n3ds_pilot.o guest.o guest_swap.o lz4.o guest_heap.o pe_image.o pe_imports.o guest_process.o n3ds_lift_runtime.o rep_movs.o ir_core.o ir_decode.o ir_exec.o ir_container.o rt_prof.o fpu.o win32_shims.o win32_sync.o win32_user.o win32_locale.o win32_shell.o win32_audio.o win32_audio_3ds.o win32_thread.o win32_hostctx.o win32_input.o win32_steam.o win32_registry.o win32_xaudio2.o setjmp.o bink_decode.o d3d9_core.o d3d9_texcache.o d3d9_texture_data.o d3d9_bc.o d3d9_vertex.o d3d9_adapter.o d3d9_shader.o d3d9_tev.o d3d9_menu_closure.o d3d9_menu_shader_runtime.o d3d9_shader_plan.o d3d9_pica_tev.o d3d9_pica_vs.o d3d9_pica_citro3d.o d3d9_cube_coords.o d3d9_menu_light.o d3d9_com.o d3d9_null.o d3d9_citro3d.o d3d9_color_tev.o d3d9_capture.o d3dx_texture_shims.o d3dx_surface_shims.o n3ds_sr.o fsr3ds.o d9shader.shbin.o d9shader_color.shbin.o d9shader_cube.shbin.o d9shader_sr.shbin.o bsa_reader.o asset_stream.o stream_cell.o menu_bsa_runtime.o menu_swf.o $(patsubst %.c,%.o,$(notdir $(wildcard $(TESV_GEN)/tesv_*.c)))
 export INCLUDE += -I$(CURDIR)/$(BUILD)
 # The import linker resolves a validated MSVC hotpatch export to its real
 # body, so the lifted D3DX bodies must be dispatchable on the device too.
@@ -218,6 +218,10 @@ export INCLUDE += -I$(D3DX_PILOT_GEN)
 export OFILES += $(patsubst %.c,%.o,$(notdir $(wildcard $(D3DX_PILOT_GEN)/pilot_*.c)))
 endif
 endif
+# Shared objects (bsa_reader.o, menu_bsa_runtime.o) appear both in a mode's
+# explicit list and in the LIFT_STAGE append; dedupe so the linker never sees a
+# duplicate definition.  Object order does not affect linking or codegen.
+export OFILES := $(sort $(OFILES))
 .PHONY: all clean
 all: $(BUILD)
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile

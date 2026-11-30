@@ -32,7 +32,8 @@ static void clear_env(void) {
         "N3DS_TEX_GPU_LIMIT", "N3DS_TEX_GUEST_LIMIT", "N3DS_STREAM",
         "N3DS_STREAM_INDEX", "N3DS_STREAM_DATA", "N3DS_IRC_PATH",
         "N3DS_IRC_ENABLE", "N3DS_IRC_REQUIRED", "N3DS_IRC_CACHE_BYTES",
-        "N3DS_IRC_CACHE_RECORDS", "N3DS_MEM_EVERY", "N3DS_TEXT_WINDOW_MB",
+        "N3DS_IRC_CACHE_RECORDS", "N3DS_IRC_TRACE", "N3DS_IRC_TRACE_LIMIT",
+        "N3DS_MEM_EVERY", "N3DS_TEXT_WINDOW_MB",
         "TESV_MEMPROBE",
         "TESV_D3D9_CAPS_PROBE", "UNKNOWN_DEVICE_CFG_KEY"
     };
@@ -65,11 +66,13 @@ int main(void) {
         "N3DS_TARGET_VRAM_LIMIT=4352K\n"
         "N3DS_TEX_GPU_LIMIT = 6M ; duplicate: last wins\n"
         "N3DS_IRC_PATH = \"sdmc:/Skyrim/ir/custom file.irc\" # trailing comment\n"
+        "N3DS_IRC_TRACE=0x6982c0,0x69ddf9\n"
+        "N3DS_IRC_TRACE_LIMIT=64\n"
         "N3DS_MEM_EVERY=\n"
         "UNKNOWN_DEVICE_CFG_KEY=ignored\n"
         "TESV_D3D9_CAPS_PROBE=1\n"
         "malformed line\n";
-    assert(n3ds_env_cfg_parse(text, &cfg, &ignored) == 7);
+    assert(n3ds_env_cfg_parse(text, &cfg, &ignored) == 9);
     assert(ignored == 3);
     assert(!strcmp(n3ds_env_cfg_get(&cfg, "N3DS_TEX_GPU_LIMIT"), "6M"));
     assert(!strcmp(n3ds_env_cfg_get(&cfg, "N3DS_TEX_GUEST_LIMIT"), "12M"));
@@ -78,6 +81,9 @@ int main(void) {
     assert(!strcmp(n3ds_env_cfg_get(&cfg, "N3DS_TARGET_VRAM_LIMIT"), "4352K"));
     assert(!strcmp(n3ds_env_cfg_get(&cfg, "N3DS_IRC_PATH"),
                    "sdmc:/Skyrim/ir/custom file.irc"));
+    assert(!strcmp(n3ds_env_cfg_get(&cfg, "N3DS_IRC_TRACE"),
+                   "0x6982c0,0x69ddf9"));
+    assert(!strcmp(n3ds_env_cfg_get(&cfg, "N3DS_IRC_TRACE_LIMIT"), "64"));
     assert(!strcmp(n3ds_env_cfg_get(&cfg, "N3DS_MEM_EVERY"), ""));
     assert(!n3ds_env_cfg_get(&cfg, "UNKNOWN_DEVICE_CFG_KEY"));
     assert(!n3ds_env_cfg_get(&cfg, "TESV_D3D9_CAPS_PROBE"));
@@ -87,6 +93,8 @@ int main(void) {
                "N3DS_TEX_GPU_LIMIT=4M\r\n"
                "N3DS_TEX_GPU_LIMIT = \"5M\"\r\n"
                "N3DS_TEX_GUEST_LIMIT=12M\r\n"
+               "N3DS_IRC_TRACE=0x6982c0,0x69ddf9\r\n"
+               "N3DS_IRC_TRACE_LIMIT=64\r\n"
                "TESV_D3D9_CAPS_PROBE=1\r\n");
     FILE *log = fopen("device_cfg_test.log", "w");
     assert(log);
@@ -94,6 +102,8 @@ int main(void) {
     assert(fclose(log) == 0);
     expect_env("N3DS_TEX_GPU_LIMIT", "5M");
     expect_env("N3DS_TEX_GUEST_LIMIT", "12M");
+    expect_env("N3DS_IRC_TRACE", "0x6982c0,0x69ddf9");
+    expect_env("N3DS_IRC_TRACE_LIMIT", "64");
     expect_env("N3DS_STREAM", "0");
     assert(!getenv("TESV_D3D9_CAPS_PROBE"));
     log = fopen("device_cfg_test.log", "rb");

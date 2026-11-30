@@ -1,0 +1,120 @@
+{
+  "exact_subset": {
+    "candidate": "synthetic RGBA8 constant + REPLACE, matching d9_pica_tev_validate_pixel exact rcp lowering",
+    "compiled_literal_cases": 36,
+    "domain": "4096 deterministic compiled-literal cases; direct def values in {1,1.5,3,5,15,17,51,85,255}, swizzles xyzw/wzyx/xxxx/yyyy/zzzz/wwww, source negate on/off; unrelated texels/varyings in [0,1]; no runtime-varying denominator is in the accepted domain",
+    "exact_subset": true,
+    "max_abs_error_per_channel": [
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "mean_abs_error_per_channel": [
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "ok": true,
+    "parity": false,
+    "quality": "exact",
+    "reference": "retail ps_3_0 IR via tools/shaders/tev_sched.py:eval_ir",
+    "samples": 4096,
+    "seed": 6033390,
+    "tolerance_abs": 0.0
+  },
+  "existing_plan_fingerprint": {
+    "fnv1a64": "5f4bce90d4313b64",
+    "plans": 114,
+    "scope": "all canonical non-rcp TEV descriptors and validation results"
+  },
+  "measured_ps_refusals": [
+    {
+      "detail": "the denominator is computed from a texture sample and material constants; PICA TEV has no per-pixel reciprocal",
+      "draw_enabled": 0,
+      "instruction_context": [
+        "add r0.x r2.xxxx (neg) c5.xxxx",
+        "mad r0.x r0.xxxx c4.zzzz c4.yyyy",
+        "rcp r0.x r0.xxxx",
+        "mad r0.x (dstmod1) c4.wwww r0.xxxx v0.wwww (neg)",
+        "mul r0.x r0.xxxx r0.wwww"
+      ],
+      "offline_planner_reason": "unsupported_opcode: rcp",
+      "reason": "rcp-source-not-representable",
+      "retail_instruction": "rcp r0.x r0.xxxx",
+      "runtime_promoted": false,
+      "sha256": "bda33984324b6334124c619564ee1c17cfb26aa760f47c8cf212270419f18098",
+      "source_kind": "computed_temp",
+      "source_producer": "mad r0.x r0.xxxx c4.zzzz c4.yyyy",
+      "verdict": "refused"
+    },
+    {
+      "detail": "the denominator is computed from a texture sample and material constants; PICA TEV has no per-pixel reciprocal",
+      "draw_enabled": 0,
+      "instruction_context": [
+        "add r0.x r2.xxxx (neg) c13.xxxx",
+        "mad r0.x r0.xxxx c12.zzzz c12.yyyy",
+        "rcp r0.x r0.xxxx",
+        "mad r0.x (dstmod1) c12.wwww r0.xxxx v0.wwww (neg)",
+        "mul r0.x r0.xxxx r0.wwww"
+      ],
+      "offline_planner_reason": "unsupported_opcode: rcp",
+      "reason": "rcp-source-not-representable",
+      "retail_instruction": "rcp r0.x r0.xxxx",
+      "runtime_promoted": false,
+      "sha256": "8fce433cfb984ed49ebad060bd8212b4f01d0f7605d07cf5c218ad726793eba8",
+      "source_kind": "computed_temp",
+      "source_producer": "mad r0.x r0.xxxx c12.zzzz c12.yyyy",
+      "verdict": "refused"
+    }
+  ],
+  "note": "Host-only exact-subset evidence. The measured bda33984 and 8fce433c programs remain draw-disabled; no frame, Azahar run, hardware run, capability change, full-PS parity or VS promotion is claimed.",
+  "parity": false,
+  "production_effect": "computed rcp now fails in PICA preflight with a named rcp-source diagnostic before VPOS/COLOR or the generic unsupported-opcode message; the exact literal subset is available through the backend validate-pixel path; no runtime plan was promoted",
+  "quality": "exact",
+  "schema": "lighting-rcp-lowering/1",
+  "still_refused_shapes": [
+    {
+      "reason": "rcp-source-not-representable",
+      "shape": "computed/aliased temporary r#"
+    },
+    {
+      "reason": "rcp-source-not-representable",
+      "shape": "texture/input varying"
+    },
+    {
+      "reason": "rcp-runtime-constant",
+      "shape": "runtime external c#"
+    },
+    {
+      "reason": "rcp-zero",
+      "shape": "zero denominator"
+    },
+    {
+      "reason": "rcp-denormal",
+      "shape": "denormal denominator"
+    },
+    {
+      "reason": "rcp-nonfinite",
+      "shape": "non-finite denominator"
+    },
+    {
+      "reason": "rcp-result-out-of-range",
+      "shape": "reciprocal outside [0,1]"
+    },
+    {
+      "reason": "rcp-not-rgba8-exact",
+      "shape": "reciprocal not exactly RGBA8"
+    },
+    {
+      "reason": "rcp-source-not-representable",
+      "shape": "relative/unsupported source modifier"
+    },
+    {
+      "reason": "rcp-constant-budget",
+      "shape": "ninth literal/no free c0..c31"
+    }
+  ],
+  "tolerance_abs": 0.0
+}

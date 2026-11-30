@@ -19,6 +19,8 @@ static D9NullStats *stats(void *ctx){return ctx?(D9NullStats *)ctx:&g;}
 static int pow2(unsigned n){return n&&n<=1024&&!(n&(n-1));}
 static unsigned level_dim(unsigned n,unsigned level){n>>=level;return n?n:1;}
 static void null_log(const char *op,const char *why){fprintf(stderr,"[d3d9-null] %s: %s\n",op,why);}
+static int null_set_scissor(void *ctx,int enable,int left,int top,int right,int bottom,
+                            unsigned surface_w,unsigned surface_h);
 /* A D3DCOLOR 0xAARRGGBB has the little-endian byte order B,G,R,A, which is
  * exactly the top-first BGRA layout target_read returns. */
 
@@ -377,6 +379,77 @@ static int null_target_clear(void *ctx,void *native,uint32_t argb){
     if(t->kind==1)++s->cube_face_clears;
     return 0;
 }
+typedef struct {
+    unsigned enable,rect[4],surface[2];
+} NullScissorSave;
+static void null_save_scissor(const D9NullStats *s,NullScissorSave *save){
+    save->enable=s->scissor_enable;
+    memcpy(save->rect,s->scissor_rect,sizeof save->rect);
+    memcpy(save->surface,s->scissor_surface,sizeof save->surface);
+}
+static void null_restore_scissor(D9NullStats *s,const NullScissorSave *save){
+    s->scissor_enable=save->enable;
+    memcpy(s->scissor_rect,save->rect,sizeof s->scissor_rect);
+    memcpy(s->scissor_surface,save->surface,sizeof s->scissor_surface);
+}
+/* Rectangle Clear ignores the guest's SCISSORTESTENABLE and uses a temporary
+ * scissor of its own.  The null backend has no GPU, so target_clear_rect applies
+ * the same half-open rectangle directly to its BGRA pixels.  viewport_w/h map
+ * logical surface pixels to native storage: a retained 400x240 target in
+ * 512x256 storage keeps its top-left corner, while a bounded target scales. */
+static int null_target_clear_rect(void *ctx,void *native,uint32_t argb,
+                                  int left,int top,int right,int bottom,
+                                  unsigned surface_w,unsigned surface_h){
+    D9NullStats *s=stats(ctx);
+    if(!s->scene||!surface_w||!surface_h||left<0||top<0||
+       right<=left||bottom<=top||(unsigned)right>surface_w||(unsigned)bottom>surface_h)
+        return D9_INVALID;
+    NullTarget implicit={0};
+    NullTarget *t=native;
+    if(!t){
+        if(surface_w>NULL_PRESENT_W||surface_h>NULL_PRESENT_H)return D9_UNSUPPORTED;
+        implicit.w=surface_w;implicit.h=surface_h;implicit.pixels=g_present;t=&implicit;
+    }
+    if(!t->pixels||!t->w||!t->h)return D9_UNSUPPORTED;
+    NullScissorSave saved;
+    null_save_scissor(s,&saved);
+    if(null_set_scissor(ctx,1,left,top,right,bottom,surface_w,surface_h)){
+        null_restore_scissor(s,&saved);return D9_UNSUPPORTED;
+    }
+    unsigned vw=s->viewport_w?s->viewport_w:t->w;
+    unsigned vh=s->viewport_h?s->viewport_h:t->h;
+    if(vw>t->w)vw=t->w;if(vh>t->h)vh=t->h;
+    uint64_t x0=(uint64_t)(unsigned)left*vw/surface_w;
+    uint64_t y0=(uint64_t)(unsigned)top*vh/surface_h;
+    uint64_t x1=((uint64_t)(unsigned)right*vw+surface_w-1)/surface_w;
+    uint64_t y1=((uint64_t)(unsigned)bottom*vh+surface_h-1)/surface_h;
+    if(x0>=x1||y0>=y1){null_restore_scissor(s,&saved);return D9_UNSUPPORTED;}
+    for(uint64_t y=y0;y<y1;++y){
+        uint32_t *row=(uint32_t *)t->pixels+((size_t)y*t->w+(size_t)x0);
+        for(uint64_t x=x0;x<x1;++x)row[(size_t)(x-x0)]=argb;
+    }
+    s->last_clear_argb=argb;++s->target_clears;
+    if(t->kind==1)++s->cube_face_clears;
+    null_restore_scissor(s,&saved);
+    return D9_OK;
+}
+static int null_depth_clear_rect(void *ctx,void *native,unsigned flags,
+                                 uint32_t depth_stencil,int left,int top,
+                                 int right,int bottom,unsigned surface_w,
+                                 unsigned surface_h){
+    D9NullStats *s=stats(ctx);(void)native;
+    if(!s->scene||!(flags&6u)||(flags&~7u)||!surface_w||!surface_h||
+       left<0||top<0||right<=left||bottom<=top||
+       (unsigned)right>surface_w||(unsigned)bottom>surface_h)return D9_INVALID;
+    NullScissorSave saved;
+    null_save_scissor(s,&saved);
+    if(null_set_scissor(ctx,1,left,top,right,bottom,surface_w,surface_h)){
+        null_restore_scissor(s,&saved);return D9_UNSUPPORTED;
+    }
+    ++s->depth_clears;s->last_depth_flags=flags;s->last_depth_clear=depth_stencil;
+    null_restore_scissor(s,&saved);
+    return D9_OK;
+}
 static int null_target_read(void *ctx,void *native,void *dst,size_t pitch,
                             unsigned x,unsigned y,unsigned w,unsigned h){
     D9NullStats *s=stats(ctx);NullTarget *t=native;
@@ -619,6 +692,32 @@ static int null_draw_pica_vs(void *ctx,const D9SkinVertex *vertices,size_t count
         null_log("draw_pica_vs","incomplete verified PICA VS draw contract");
         return -1;
     }
+    if(draw->program->attr_count!=draw->decl->count){
+        null_log("draw_pica_vs","program and packed declaration slot counts differ");
+        return -1;
+    }
+    int unsourced=d9_pica_vs_unsourced(draw->decl);
+    if(unsourced>=0){
+        char why[192];
+        const D9PicaVsLoader *l=&draw->decl->loader[unsourced];
+        snprintf(why,sizeof why,"packed fetch loader %u has no supported source "
+                 "(usage index %u, declaration type %u, components %u, format %u)",
+                 unsourced,l->usage_index,l->decl_type,l->components,l->format);
+        null_log("draw_pica_vs",why);
+        return -1;
+    }
+    unsigned stride=d9_pica_vs_vertex_stride(draw->decl);
+    if(!stride){
+        null_log("draw_pica_vs","packed declaration has an invalid stride or exceeds the 7-slot limit");
+        return -1;
+    }
+    uint8_t packed[D9_PICA_VS_MAX_VARYINGS*4u*sizeof(float)];
+    for(size_t i=0;i<count;++i){
+        if(d9_pica_vs_pack_vertex(draw->decl,&vertices[i],packed)){
+            null_log("draw_pica_vs","wide decoded vertex does not fit the packed declaration");
+            return -1;
+        }
+    }
     /* The host backend has no PICA200 shader program, vertex loader or uniform
      * bank.  It can still record that COM passed the full verified contract
      * (exact bytecode hash, declaration, bank) instead of dropping the batch
@@ -638,7 +737,11 @@ static const D9Backend backend={null_texture_create,null_texture_upload,null_tex
     null_volume_create,null_volume_upload,null_draw_cube,null_cube_delete,
     null_cube_face_create,null_cube_face_delete,
     null_texture_create_format,null_texture_upload_format,null_draw_menu_indexed,
-    null_draw_volume,NULL,NULL,NULL,null_draw_pica_vs,NULL,null_set_scissor};
+    null_draw_volume,NULL,NULL,NULL,null_draw_pica_vs,NULL,null_set_scissor,
+    /* target_create_linear, target_suspend, target_resume */ NULL,NULL,NULL,
+    /* allows_upload_in_frame: the null backend's uploads are bookkeeping, so a
+     * texture may be published while BeginScene is open. */ 1,
+    null_target_clear_rect,null_depth_clear_rect};
 const D9Backend *d9_null_backend(void){return &backend;}
 void *d9_null_context(void){return &g;}
 const D9NullStats *d9_null_stats(void){return &g;}
