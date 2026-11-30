@@ -139,6 +139,13 @@ Guest fault at 00000000: unmapped guest memory
   `iNumHWThreads=1` (read back as 1) still reach the gate at ~64.6 s and then
   die in the same thread-9 `0x0` stream fault.  It is therefore not the
   background file loader, optimized texture loading or the HW thread count.
+* AOT test: forcing `0xcd7120` into the AOT tier (`ir_select --force-aot`,
+  hybrid with 0x9a4af0/0xa90d10/0xcd7120) still faults at `0x0` with the same
+  stream chain, and the AOT PC ring shows the full request loop
+  (`0xcd7120 … 0xcd73df → 0xcd7424 …`).  So the caller's IR decode is not the
+  cause.  The callee `0xce45d0` is not in `functions.json` (a discovery gap),
+  so `--force-aot` rejects it; testing it in AOT needs a slice rebuilt with
+  `--extra-root 0xce45d0`.
 * IP-watch on the stream call block (`N3DS_IP_WATCH=0xcd73df`, the block that
   pushes the 10 args to `0xce45d0`) with a 20-word stack dump per hit: 12 hits,
   all thread 9.  The request entries read
