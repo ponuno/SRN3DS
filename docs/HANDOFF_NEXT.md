@@ -1182,7 +1182,7 @@ between them, so every element cost two window fills.
 | file | bytes | SHA-256 |
 |---|---|---|
 | `sdmc:/cias/Skyrim_N3DS_tesv_dev29ai.cia` | 1 440 704 | `35c50745…2687` |
-| `sdmc:/cias/Skyrim_N3DS_tesv_dev29aj.cia` | pending build: covers D3D9 in the host-call watchdog | |
+| `sdmc:/cias/Skyrim_N3DS_tesv_dev29aj.cia` | 1 440 704 | `da490286…8a32` (built + copied, not yet run: covers the D3D9 window in the host-call watchdog) |
 
 `dev29ai` is the last measured one: overlay resolve 23 s, freeze at
 `surface_unlock`.
