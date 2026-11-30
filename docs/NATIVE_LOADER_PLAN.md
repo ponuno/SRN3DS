@@ -113,6 +113,26 @@ they are proven, no loader code is written.
 placed there is ignored (the first attempt read three empty strings at
 `0x6982c0`).  The key now lives in the correct file.
 
+### M0.5: trimmed master (measured 2026-11-30)
+
+`tools/esm_trim.py` reduced `Skyrim.esm` from 249,371,467 to **2,791,484 bytes**
+(TES4 header + GMST/GLOB/RACE/CLAS/WRLD + the cell, its refs, bases and the
+door destination; FormIDs unchanged).  The same `sStartingCell` test:
+
+| master | gate `0x6982c0` | cell load `0x4352d0` | result |
+|---|---:|---:|---|
+| full | 470 s | 784 s | null fault, thread 11 |
+| trimmed | **226 s** | **378 s** (2.07x) | same null fault, thread 11 |
+
+The fault reproduces without the full master, so it is not a missing record.
+Adding `Skyrim - Meshes.bsa` and `Skyrim - Animations.bsa` to `[Archive]`
+removes that null fault and exposes the next blocker earlier (t=191 s):
+`Guest fault at 00a90d10: unknown function/import`.  `0xa90d10` is a real
+function prologue (TLS, `0xa48d60` call) that `functions.json` does not list:
+its range for `0xa90c80` ends at `0xa90d01`, so the address falls in a gap.
+The next step is the fault-driven slice growth loop
+(`tools/grow_hybrid_slice.py`): lift `0xa90d10` as a root and re-run.
+
 ## 4. The hard boundary (the actual work)
 
 The native loader cannot "just draw" the refs: the engine's teleport, script and
