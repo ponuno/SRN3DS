@@ -61,6 +61,10 @@ static const char *const supported_keys[] = {
      * engine's INI reads decide the back-buffer size, and the device has no
      * console to ask. */
     "TESV_INI_TRACE",
+    /* [menu] enter probes (n3ds_lift_runtime.c): which menu/load state the
+     * engine reached.  Without this key the probes are silent and their
+     * absence proves nothing. */
+    "TESV_MENU_TRACE",
     /* Measurement-only bundle: enables the host runner's D3D9 diagnostic
      * probes from the device cfg while the individual switch names stay
      * outside this allowlist. */

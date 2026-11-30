@@ -4552,6 +4552,13 @@ static void s_BinkOpen(CPU *c){
         size_t hl=strlen(host);
         int empty_name = hl==0 || host[hl-1]=='\\' || host[hl-1]=='/';
         int video_absent = (rc==BINK_DECODE_NO_DECODER);
+#if defined(__3DS__)
+        /* The device has no usable Bink decoder at all, so a decode failure
+         * here is the same situation as "no decoder": the clip must still
+         * end.  Returning NULL left the intro state waiting forever and
+         * StartMenu was never created (measured: 31k empty presents). */
+        video_absent = 1;
+#endif
 #if defined(_WIN32) && !defined(__3DS__)
         if(!video_absent && rc==BINK_DECODE_FAILED){
             DWORD attr=GetFileAttributesA(host);
