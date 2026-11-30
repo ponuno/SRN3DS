@@ -20,12 +20,18 @@ faster".  The plan is:
 
 ## 2. Measured facts that shape the design
 
-1. **The current host slice has no `Skyrim.esm` at all.**  `harness_skyrim`
-   contains no `.esm`; the `[io] path` table of the 293 s run lists only BSAs and
-   `INTERFACE/*` files.  The engine still reaches `StartMenu` from the BSAs.
-   Therefore the 293 s is **not** an ESM parse; it is the menu/GFx/BSA/string
-   layer.  Native cell loading is a prerequisite for *gameplay*, not a fix for
-   the cold-start time.
+1. **The ESMs are present and the engine opens them.**  `harness_skyrim\DATA`
+   contains `Skyrim.esm` (249,371,467 B), `Update.esm`, `Dawnguard.esm`,
+   `Dragonborn.esm` and `HearthFires.esm`.  The log shows the engine opening
+   them (it first tries `DATA\DATA\<name>`, fails, then opens `DATA\<name>`).
+   They do not show in the `[io] path` table because the engine memory-maps them
+   and that table counts `ReadFile` only.  **Correction:** an earlier version of
+   this section said "no ESM at all" after a failed recursive search; the files
+   are there and the claim was wrong.  Consequence: the 293 s **does** include
+   the ESM pass, and its work is spread over the container/string layer
+   (0xa3-0xa5, 55% of profiled blocks), not the record handlers alone
+   (0x9a-0x9f, 0.9%).  That is consistent with the native-loader goal: the cost
+   is in materialising the data, not in a single parser function.
 2. The real data is available for the PC side:
    `D:\Skyrim\Data\Skyrim.esm` (249,371,467 B) and `Update.esm` (1,518,686 B).
 3. The engine's own cell change is `0x43a120(cell, &pos)`; the "start in this
