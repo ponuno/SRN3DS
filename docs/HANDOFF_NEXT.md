@@ -474,6 +474,11 @@ Two older expectations encoded the refusal and were updated
 - `docs/DEBUGGING.md` section 10 documents the runner, the quiet mode, and the
   corrected host description (Intel i5-10300H, 4 cores / 8 logical CPUs,
   16 GiB; earlier 16-thread/31 GiB measurements are from the previous host).
+- **Host correction (2026-11-30):** that i5-10300H note describes a different
+  machine. The active host is again the **Ryzen 7 7700 (8 cores / 16 logical
+  CPUs, 31.1 GiB DDR5-6000, Radeon RX 7900 XTX, MSI B650M, Windows 11 26200)**;
+  use `HOST_CLANG_JOBS=8`. `AGENTS.md` and `docs/DEBUGGING.md` carry the updated
+  text. The 16-thread numbers above therefore still apply to this box.
 
 ### Negative results (measured, do not repeat)
 

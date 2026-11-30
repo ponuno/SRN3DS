@@ -101,6 +101,13 @@ The section below describes 2026-11-27 and is kept for history. This one is curr
 - **World**: stream index schema 2 covers exteriors; compressed BSA ranges
   work; Havok gravity runs in a host harness (world/body/context/queue/
   integrate). World shader runtime paths are 18/691 — the honest backlog.
+- **Host (measured 2026-11-30).** AMD Ryzen 7 7700 (8 C / 16 T, 3.8 GHz base),
+  31.1 GiB DDR5-6000 (2x16 GB), AMD Radeon RX 7900 XTX + iGPU, MSI B650M
+  GAMING PLUS WIFI (MS-7E24, BIOS 1.93), Windows 11 build 26200. Disks: `C:`
+  893 GB (18 GB free), `D:` 447 GB (348 GB free), `E:` 953 GB (47 GB free); no
+  `F:` drive, Azahar's SD is `%APPDATA%\Azahar\sdmc`. Use `HOST_CLANG_JOBS=8`;
+  the earlier i5-10300H / 8-thread description in `docs/DEBUGGING.md` and
+  `docs/HANDOFF_NEXT.md` was a different host and is superseded here.
 
 ## Older state (2026-11-27, `main`)
 
