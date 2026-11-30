@@ -163,6 +163,45 @@ typedef struct {
 } GuestPcThread;
 static GuestPcThread g_pc_threads[GUEST_PC_RING_SLOTS];
 static int g_pc_thread_on = -1;
+/* ---- IP watch (N3DS_IP_WATCH=0x4353ca,0x4355a6) -------------------------
+ * Diagnostic breakpoints on guest block starts.  Bounded output so a hot
+ * address cannot flood the log; the point is to see whether an address ran at
+ * all, in which thread, and with what registers. */
+#define IPW_MAX 8u
+static uint32_t g_ipw[IPW_MAX];
+static unsigned g_ipw_n_hits[IPW_MAX];
+static unsigned g_ipw_count;
+static int g_ipw_loaded;
+static void ip_watch_load(void) {
+    if (g_ipw_loaded) return;
+    g_ipw_loaded = 1;
+    const char *e = getenv("N3DS_IP_WATCH");
+    if (!e || !*e) return;
+    char buf[256];
+    snprintf(buf, sizeof buf, "%s", e);
+    char *q = buf;
+    while (q && *q && g_ipw_count < IPW_MAX) {
+        char *comma = strchr(q, ',');
+        if (comma) *comma = 0;
+        g_ipw[g_ipw_count++] = (uint32_t)strtoul(q, NULL, 0);
+        if (!comma) break;
+        q = comma + 1;
+    }
+}
+static void ip_watch_note(uint32_t pc, unsigned thread, uint32_t esp,
+                          uint32_t ecx, uint32_t eax) {
+    if (g_ipw_loaded && !g_ipw_count) return;
+    ip_watch_load();
+    for (unsigned i = 0; i < g_ipw_count; ++i) {
+        if (g_ipw[i] != pc) continue;
+        if (g_ipw_n_hits[i] >= 4u) return;
+        ++g_ipw_n_hits[i];
+        fprintf(stderr, "[ipwatch] %08x thread=%u esp=%08x ecx=%08x eax=%08x\n",
+                (unsigned)pc, thread, (unsigned)esp, (unsigned)ecx, (unsigned)eax);
+        fflush(stderr);
+        return;
+    }
+}
 static int guest_pc_ring_enabled(void) {
     if (g_pc_thread_on < 0)
         g_pc_thread_on = getenv("N3DS_PC_RING") && *getenv("N3DS_PC_RING") ? 1 : 0;
@@ -172,6 +211,7 @@ void guest_pc_ring_note(uint32_t pc, unsigned thread, uint32_t esp,
                         uint32_t ecx, uint32_t eax) {
     guest_watch.last_pc = pc;
     guest_watch.last_thread = thread;
+    ip_watch_note(pc, thread, esp, ecx, eax);
     if (!guest_pc_ring_enabled()) return;
     unsigned slot = thread < GUEST_PC_RING_SLOTS ? thread
                                                  : GUEST_PC_RING_SLOTS - 1u;
