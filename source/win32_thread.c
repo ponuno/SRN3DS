@@ -39,6 +39,7 @@ extern unsigned long long n3ds_lift_tier_container;
 #elif defined(__3DS__)
 #include <3ds.h>
 #include <unistd.h>
+#include <fcntl.h>
 #endif
 
 #define MAX_THREADS ((unsigned)WIN32_THREAD_HANDLE_COUNT)
@@ -541,12 +542,25 @@ void win32_device_watchdog_beat(void) {
     if (d9_com_frame_stats) d9_com_frame_stats(&frames, &draws, &refused);
     if (win32_host_call_stats) win32_host_call_stats(&hc);
     if (n3ds_lift_container_stats) irc_ok = n3ds_lift_container_stats(&irc) == 0;
+    /* Own file: the main thread writes the SD log through stdio, and mixing
+     * a raw write(2) into the same stream interleaves half lines (measured:
+     * garbage between beats).  A separate append-only file keeps both
+     * readable.  N3DS_WD_LOG overrides the path. */
+    static int wd_fd = -2;
+    static uint64_t wd_start;
+    if (wd_fd == -2) {
+        const char *path = getenv("N3DS_WD_LOG");
+        if (!path || !*path) path = "sdmc:/Skyrim_N3DS_wd.log";
+        wd_fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+        wd_start = now;
+    }
     char line[384];
     int n = snprintf(line, sizeof line,
-                     "[beat] wd blocks=%llu stall=%llus io=%.1fMiB host=%llums "
+                     "[beat] wd t=%llus blocks=%llu stall=%llus io=%.1fMiB host=%llums "
                      "frames=%u draws=%u refused=%u ip=%08lx last_call=%08x "
                      "tiers=%llu/%llu/%llu irc=%llu/%llu/%llu inside=%s@%08x\n",
-                     blocks, (unsigned long)((now - prev_change_ms) / 1000),
+                     (unsigned long long)((now - wd_start) / 1000), blocks,
+                     (unsigned long)((now - prev_change_ms) / 1000),
                      (double)n3ds_io_bytes_total() / (1024.0 * 1024.0),
                      (unsigned long long)hc.total_ms, frames, draws, refused,
                      (unsigned long)n3ds_lift_current_ip(),
@@ -558,9 +572,9 @@ void win32_device_watchdog_beat(void) {
                      irc_ok ? (unsigned long long)irc.evictions : 0ull,
                      hc.current_addr ? hc.current_name : "-",
                      (unsigned)hc.current_addr);
-    if (n > 0) {
+    if (n > 0 && wd_fd >= 0) {
         size_t len = (size_t)n < sizeof line ? (size_t)n : sizeof line - 1;
-        ssize_t wrote = write(2, line, len);
+        ssize_t wrote = write(wd_fd, line, len);
         (void)wrote;
     }
     /* A real stall (no IR block for 30 s) is invisible unless the thread table
