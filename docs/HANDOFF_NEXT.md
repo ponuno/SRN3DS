@@ -146,6 +146,14 @@ Guest fault at 00000000: unmapped guest memory
   cause.  The callee `0xce45d0` is not in `functions.json` (a discovery gap),
   so `--force-aot` rejects it; testing it in AOT needs a slice rebuilt with
   `--extra-root 0xce45d0`.
+* Follow-up AOT test: the callee `0xce45d0` is a discovery gap, so the slice
+  was rebuilt with `slice_pe --extra-root 0x9a4af0 --extra-root 0xa90d10
+  --extra-root 0xcd7120 --extra-root 0xce45d0` and the hybrid forced all four
+  into AOT.  The run still faults at `0x0`; the AOT PC ring walks
+  `0xce4610 … 0xce46f8` (the deref after the accessor).  Both tiers therefore
+  reproduce it exactly: this is **not** an IR/AOT decode bug, it is the stream
+  request/accessor semantics (5th argument / block table) that must be
+  understood next.
 * IP-watch on the stream call block (`N3DS_IP_WATCH=0xcd73df`, the block that
   pushes the 10 args to `0xce45d0`) with a 20-word stack dump per hit: 12 hits,
   all thread 9.  The request entries read
