@@ -1267,3 +1267,94 @@ First run with `gfxInitDefault()` restored:
   (`traps[t]` text, or `win32_unresolved_trap_text(274 - NDEFS)`) instead of
   guessing.  A trap call should fault with a diagnostic, so either the index
   arithmetic in the beat label is off or the call never reaches `trap_fn`.
+
+## 2026-11-30 (later): renderer gate passed, engine reaches its present loop
+
+### Where the device actually is now
+
+A 43-minute device run (dev29an) reached the engine main loop and presented
+**31 117 frames at ~17 fps with `draws=0`**:
+
+```
+[beat] wd t=2579s blocks=177799969 io=26.1MiB frames=31117 draws=0
+[d3d9] Present: frame=31100 draws=0 refused=0 rc=0x0
+```
+
+No `BeginScene` is ever called, so nothing is rendered: the engine sits in its
+window-message loop (`0x00cda6b8`: PeekMessage, vtable tick, `cmp [edi+0x68c],0`)
+and presents an empty frame.  It is not a crash and not a deadlock.
+
+### Fixes that moved it there (all committed)
+
+| fix | evidence |
+|---|---|
+| `gfxInitDefault()` restored before `d9_citro_open()` (lost while the `[init]` markers were added) | `[init] gfx ready`, first `C3D_FrameSync()` now returns (`[pica] upload … sync begin/done`) |
+| D3DX9_42 math shims (`d3dx_math_shims.c`: 9 exports) | the trap `unresolved import d3dx9_42.dll!D3DXMatrixMultiply` stopped; guest advanced 26.2M -> 40.9M blocks and started reading assets (`io=17.7MiB`) |
+| BSA index parse: folder records batched, second page window for folder names | `resolve 'NullStream'` 170 770 -> 108 620 -> **23 041 ms**; worst archive 76 954 -> 7 894 ms |
+| profile INI readable late in boot (descriptor I/O + `win32_ini_cache_preload`) | `[ini] cached "…SkyrimPrefs.ini" 3240 bytes`, `iSize W -> 400`, window 400x240, CreateDevice passes |
+| cfg reader: 48-entry table, static assert, explicit capacity message | `TESV_INI_TRACE` stopped being dropped silently |
+| log/console: unbuffered stderr, interpreter-driven beat, OS-thread watchdog with its own `sdmc:/Skyrim_N3DS_wd.log` and `t=` | on-screen `[t=…] blocks=… draws=…` on the bottom screen |
+| one stdout writer, no `hang_dump()` from the watchdog | a timed dump + watchdog dump running together crashed the device (ARM11 dump 79) |
+| intro: `sIntroSequence=`/`bPreloadIntroSequence=0` in `SkyrimPrefs.ini`; on 3DS a failed Bink decode yields an empty clip, not NULL | `[ini] Get "General" "sIntroSequence" -> ""`, no `[bink]` line at all |
+
+### Instrumentation added for the next step
+
+* `TESV_MENU_TRACE` is now allowlisted and enabled: the existing `[menu] enter`
+  probes were silent before, so "no menu lines" proved nothing.  They print
+  `mode/prog/inload/lstate/phase/singleton/flag94` for `0x00876f60` (StartMenu),
+  `0x00876fc0`, `0x00876b90` and the other menu gates.
+* `[trap] unresolved #N = DLL!name` right after `n3ds_boot_prepare()`, and
+  `[trap] enter index=N name=…` as the first line of `trap_fn()`.
+* `[pica] upload lvl=N WxH sync begin/done` around `C3D_FrameSync()`.
+
+### Azahar (desktop) setup, current
+
+`%APPDATA%\Azahar\sdmc` is the virtual card; `sdmc:/Skyrim` is a junction to
+`C:\SkyrimN3DS_build\harness_skyrim`.  Kept in sync with the device:
+
+* `cias/Skyrim_N3DS_tesv_dev29ao.cia` copied for a manual install;
+* `Skyrim_N3DS.cfg` = the device cfg (`TESV_MENU_TRACE=1`, `N3DS_CONSOLE=bottom`,
+  `TESV_INI_TRACE=0`, `N3DS_IR_CACHE_MB=8`);
+* harness profile prefs got `[General] sIntroSequence=` / `bPreloadIntroSequence=0`
+  and a trimmed `[Archive]` list (Interface, Textures, Misc, Shaders) with an
+  empty `sResourceArchiveList2`;
+* harness `LocalAppData/Skyrim/Plugins.txt` = Skyrim.esm + Update.esm (no DLC).
+
+Azahar result so far: console on the bottom screen works, no faults, but at
+`t=568s`, 111M blocks, `frames=0` there was **no `[d3d9] CreateDevice` at all** -
+the run was still mounting every BSA and scanning plugins.  With the movie
+skipped the engine takes the long load path and creates the device later.
+
+### Measured speed (why iteration is slow)
+
+| platform | interpreter rate | notes |
+|---|---|---|
+| New 3DS device | 100-130k blocks/s while loading, 45k in the frame loop | 70% of frame-loop wall time is inside host calls, `Present` dominant (~41 ms/frame average, bursts 0.7-1.5 s) |
+| Azahar | ~195k blocks/s | only ~1.6x faster: the bottleneck is our interpreter, not I/O |
+
+So Azahar is useful for behaviour and logs, not for speed claims.
+
+### Next steps, in order
+
+1. Rerun in Azahar with the trimmed archive list and read `[menu] enter`
+   lines: they say whether StartMenu is reached and what the load state is.
+2. Find why the engine presents without drawing.  Candidates: the UI never
+   builds (fonts/config), or the menu state machine waits on a worker thread
+   that our cooperative scheduler never runs (the dump already shows six
+   suspended workers and one blocked on semaphore 504).
+3. Cut the load phase: the engine parses BSA indexes in guest code, which is
+   interpreter-bound.  Fewer archives (done), then AOT promotion of the hot
+   addresses seen in the beats.
+4. Present cost: split `FrameBegin` / blit / `FrameEnd` timing before changing
+   `C3D_FRAME_SYNCDRAW` to a non-blocking frame.
+5. Still open from before: 2 GiB `lseek` risk (Cooked meshes 2887 MiB, Cooked
+   textures 2242 MiB) and the 4-byte host stack misalignment (`sp8=4`) that
+   garbles 64-bit varargs.
+
+### Artifacts
+
+| file | bytes | sha256 |
+|---|---:|---|
+| `sdmc:/cias/Skyrim_N3DS_tesv_dev29ao.cia` | 1 447 360 | `f6022f61...dbd1c92` |
+
+Host suite at this commit: 235 passed, 0 diagnostic, 0 failed.
