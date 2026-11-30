@@ -12,6 +12,7 @@
 #include "d3d9_null.h"
 #include "d3dx_texture_shims.h"
 #include "d3dx_surface_shims.h"
+#include "d3dx_math_shims.h"
 #include "tesv_sm3_probe.h"
 #include "tesv_cube_probe.h"
 #include "tesv_cecdc0_probe.h"
@@ -387,6 +388,12 @@ static int run(const char *exe, const char *root, uint64_t steps, size_t budget,
     } else {
         printf("d3dx: surface/shader shims unavailable (D3D9 session missing)\n");
     }
+    if (d3dx_math_init(&b.memory) == 0) {
+        tables[table_count++] = d3dx_math_module();
+        printf("d3dx: matrix/vector math shims registered\n");
+    } else {
+        printf("d3dx: matrix/vector math shims unavailable\n");
+    }
     /* The import linker resolves a validated MSVC hotpatch export to its real
      * body, so that body must be dispatchable.  Link the generated D3DX table
      * when the build provides it; otherwise dispatch fails explicitly. */
@@ -440,6 +447,17 @@ static int run(const char *exe, const char *root, uint64_t steps, size_t budget,
     if (force_menu_patch(&b.memory)) {
         printf("force-menu patch: refused; guest run not started\n");
         goto out;
+    }
+    /* Name the unresolved-import traps while the binding order is still
+     * known: a trap address alone cannot be mapped back to a DLL!name. */
+    {
+        unsigned tn = win32_unresolved_trap_count();
+        unsigned lim = tn < 8u ? tn : 8u;
+        fprintf(stderr, "[trap] %u unresolved import(s) bound to fault traps\n", tn);
+        for (unsigned i = 0; i < lim; ++i)
+            fprintf(stderr, "[trap] unresolved #%u = %s\n", i,
+                    win32_unresolved_trap_text(i));
+        fflush(stderr);
     }
     /* Profile INIs: the engine reads them at the end of boot, when the device fs
      * layer is already deep in handles it never closes (measured: the same files
@@ -552,6 +570,7 @@ out:
     g_exit_snapshot_done = 1;
     win32_memory_report(stderr);
     d3dx_surface_shutdown();
+    d3dx_math_shutdown();
     d3dx_texture_shims_uninstall();
     d9_com_shutdown();
     n3ds_boot_destroy(&b);

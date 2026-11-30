@@ -239,6 +239,12 @@ static int trap_enabled;
 static int trap_index;
 static FnEntry trap_entries[MAX_TRAPS];
 static void trap_fn(CPU *c){
+    /* First line of the handler: proves entry before rt_unimpl gathers memory
+     * statistics, and names the import while the trap index is still known. */
+    fprintf(stderr, "[trap] enter index=%d name=%s\n", trap_index,
+            (trap_index >= 0 && (unsigned)trap_index < trap_count)
+                ? traps[trap_index].text : "(out of range)");
+    fflush(stderr);
     if(trap_index<0 || (unsigned)trap_index>=trap_count)rt_unimpl(c,0,"unresolved import");
     rt_unimpl(c,0,traps[trap_index].text);
 }
