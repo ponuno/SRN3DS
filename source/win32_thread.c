@@ -499,13 +499,8 @@ static void device_progress_tick(void) {
         prev_blocks = blocks;
         prev_io = io;
         fflush(stderr);
-        /* Console line: stdout is the 3DS console, stderr is the SD log. */
-        printf("[t=%lus] blocks=%llu thr=%u frames=%u draws=%u refused=%u "
-               "call=%08x\n",
-               (unsigned long)((now - started) / 1000),
-               (unsigned long long)n3ds_ir_blocks_run, win32_thread_live_count(),
-               frames, draws, refused, (unsigned)n3ds_lift_last_call());
-        fflush(stdout);
+        /* The console line comes from the watchdog thread only: two stdout
+         * writers race on the same FILE and the device crashed that way. */
     }
     if (dump_ms && !dumped && now - started >= (uint64_t)dump_ms) {
         dumped = 1;
@@ -577,14 +572,19 @@ void win32_device_watchdog_beat(void) {
         ssize_t wrote = write(wd_fd, line, len);
         (void)wrote;
     }
-    /* A real stall (no IR block for 30 s) is invisible unless the thread table
-     * is dumped, and the main-thread dump path is exactly what is stuck.  The
-     * watchdog owns it now: up to three dumps, 30 s apart. */
-    if (now - prev_change_ms >= 30000u && dumps < 3u) {
-        ++dumps;
-        hang_dump((unsigned)(now - prev_change_ms),
-                  "watchdog: no IR block progress", 0);
-    }
+    /* On-screen heartbeat: the console lives on the bottom screen (see
+     * tesv_slice_main.c) and stdout is that console.  Short line so it fits
+     * the visible rows without scrolling away the header. */
+    printf("[t=%llus] blocks=%llu io=%.1fMiB draws=%u ip=%08lx\n",
+           (unsigned long long)((now - wd_start) / 1000), blocks,
+           (double)n3ds_io_bytes_total() / (1024.0 * 1024.0), draws,
+           (unsigned long)n3ds_lift_current_ip());
+    fflush(stdout);
+    /* No hang_dump() from this thread.  It prints dozens of lines through the
+     * same stdio streams the main thread uses, and the device crashed while a
+     * timed dump and a watchdog dump ran together.  A stall is visible from
+     * the stall= field; the timed dump stays on the main-thread path. */
+    (void)dumps;
 #endif
 }
 #ifdef _WIN32

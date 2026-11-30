@@ -662,26 +662,37 @@ int main(int argc, char **argv) {
      * the [init] step markers were added. */
     gfxInitDefault();
     fprintf(stderr, "[init] gfx ready\n");
-    fprintf(stderr, "[init] citro open begin\n");
-    D9Citro *gpu=d9_citro_open();
-    fprintf(stderr, "[init] citro open done gpu=%p\n", (void *)gpu);
-    mem_stats_snapshot("arenas", NULL);
-    fprintf(stderr, "[init] arenas snapshot done\n");
     {
-        /* consoleInit(GFX_TOP) crashes on this device, so the text console is
-         * opt-in: the SD log carries the same progress through [beat] and the
-         * [d3d9] lines. */
+        /* On-screen progress.  consoleInit(GFX_TOP) crashed when it ran after
+         * the PICA backend opened, so the console is initialised before
+         * d9_citro_open() and defaults to the bottom screen, which the renderer
+         * never touches.  N3DS_CONSOLE=0 disables it, =top keeps the old
+         * screen for comparison. */
         const char *ce = getenv("N3DS_CONSOLE");
-        int want_console = ce && *ce && strcmp(ce, "0");
+        gfxScreen_t screen = GFX_BOTTOM;
+        int want_console = 1;
+        if (ce && *ce) {
+            if (!strcmp(ce, "0")) want_console = 0;
+            else if (!strcmp(ce, "top")) screen = GFX_TOP;
+        }
         if (want_console) {
-            fprintf(stderr, "[init] console init begin\n");
-            PrintConsole *con = consoleInit(GFX_TOP, NULL);
+            fprintf(stderr, "[init] console init begin (%s)\n",
+                    screen == GFX_TOP ? "top" : "bottom");
+            PrintConsole *con = consoleInit(screen, NULL);
+            consoleSelect(con);
+            printf("Skyrim N3DS - TESV slice\nnot a playable build\n\n");
             fprintf(stderr, "[init] console init done %p\n", (void *)con);
         } else {
             fprintf(stderr, "[init] console disabled (N3DS_CONSOLE=0); "
                             "logs go to the SD card\n");
         }
     }
+    fprintf(stderr, "[init] citro open begin\n");
+    D9Citro *gpu=d9_citro_open();
+    fprintf(stderr, "[init] citro open done gpu=%p\n", (void *)gpu);
+    mem_stats_snapshot("arenas", NULL);
+    fprintf(stderr, "[init] arenas snapshot done\n");
+
     {
         /* osSetSpeedupEnable talks to a system service; on a non-standard
          * firmware it can raise an exception, so it is switchable from the cfg
