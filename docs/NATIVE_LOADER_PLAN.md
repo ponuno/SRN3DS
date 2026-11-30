@@ -1,0 +1,117 @@
+# Native ARM data path: PC-prepared cells for the console engine
+
+Status: **plan + first measured facts. No loader implemented, no device run.**
+Written 2026-11-30, after the host slice reached `StartMenu` (`docs/HANDOFF_NEXT.md`).
+
+## 1. Why this path
+
+The console cannot afford the PC's data pipeline: the current host slice needs
+~293 s of guest work to reach `StartMenu` even with 881 AOT functions, and the
+same phase on the device is hours.  The plan is not "run the PC pipeline
+faster".  The plan is:
+
+* the **PC** reads the plugins once (ESM/ESP in load order), resolves
+  overrides and emits a compact, engine-independent **cell package**;
+* the **console** opens that package with native ARM code, loads only the
+  resources of the requested cell, and materialises game objects on demand;
+* the **existing lifted engine** keeps the logic that defines the game (quests,
+  scripts, inventory, world state, saves) and looks objects up by FormID as it
+  always did.
+
+## 2. Measured facts that shape the design
+
+1. **The current host slice has no `Skyrim.esm` at all.**  `harness_skyrim`
+   contains no `.esm`; the `[io] path` table of the 293 s run lists only BSAs and
+   `INTERFACE/*` files.  The engine still reaches `StartMenu` from the BSAs.
+   Therefore the 293 s is **not** an ESM parse; it is the menu/GFx/BSA/string
+   layer.  Native cell loading is a prerequisite for *gameplay*, not a fix for
+   the cold-start time.
+2. The real data is available for the PC side:
+   `D:\Skyrim\Data\Skyrim.esm` (249,371,467 B) and `Update.esm` (1,518,686 B).
+3. The engine's own cell change is `0x43a120(cell, &pos)`; the "start in this
+   cell" gate is `0x6982c0`, which returns 0 when `sStartingCell` resolves and
+   then skips the whole `0x876f60` StartMenu block (`docs/WORLD_ENTRY.md`).
+   Form lookup by editor ID is `0x451b60`; the player/world holder is
+   `[0x1b2e864]`, and the current cell is `[[0x1b2e864]+0x6c]`
+   (`docs/CELL_TRACE.md`).
+4. The engine's form database is the boundary that decides whether this is a
+   port or a viewer: a door must be the *same* FormID for the teleport code, the
+   scripts and the save file.
+
+## 3. Cell package (v0)
+
+One JSON (later a packed binary) per cell, produced on the PC:
+
+```json
+{
+  "cell": { "formid": "0x000162f3", "editor": "RiverwoodTrader",
+            "interior": true, "name": "Riverwood Trader" },
+  "bases": [ { "formid": "0x0001306c", "type": "DOOR",
+               "model": "Clutter\\Doors\\WoodDoor01.nif",
+               "name": "Door" } ],
+  "refs": [ { "formid": "0x0002b3d4", "base": "0x0001306c",
+              "pos": [0.0, 0.0, 0.0], "rot": [0.0, 0.0, 0.0],
+              "scale": 1.0,
+              "teleport": { "dest_ref": "0x0002b3d5" } } ],
+  "resources": ["meshes\\clutter\\doors\\wooddoor01.nif"]
+}
+```
+
+Rules:
+
+* `formid` is the load-order FormID (Skyrim.esm records stay `0x00xxxxxx`), so
+  editor IDs, scripts and saves agree with the PC.
+* `teleport.dest_ref` is the destination door's FormID; both cells must ship in
+  the same package set for a working transition.
+* The packer resolves the last override in load order, but the package records
+  which plugin won, for the manifest.
+* Resources are listed, not embedded; the loader maps them to BSA members.
+
+## 4. The hard boundary (the actual work)
+
+The native loader cannot "just draw" the refs: the engine's teleport, script and
+save code must find a `TESForm` with that FormID.  The bridge has one job:
+
+> for every FormID in the package, create the engine object of the right class
+> with the right FormID and register it in the engine's own form table, then let
+> the existing code run.
+
+Unknowns that must be proven before any loader code is worth writing:
+
+1. Where the engine's form table lives and how `0x451b60` walks it.
+2. Whether a `TESObjectREFR` can be constructed by the engine's own constructor
+   with a caller-chosen FormID, and what fields the cell/teleport code reads
+   (`+0x6c` cell, `+0x84` worldspace, `XTEL` data).
+3. Whether a save written with these objects loads back with the same FormIDs,
+   or whether the save system expects a change form for every modified ref.
+
+## 5. First experiment: one interior, one working door
+
+Acceptance (short version):
+
+```
+cold start -> player controllable in cell A
+           -> open door -> cell B loaded
+           -> save in B -> load -> still in B, door state preserved
+```
+
+Milestones, smallest first:
+
+| # | deliverable | proof |
+|---|---|---|
+| M0 | `tools/cell_pack.py` reads `D:\Skyrim\Data\Skyrim.esm`, emits the package for one small interior and its neighbour | JSON with refs, bases and the door pair; counts match the CK/xEdit |
+| M1 | native reader + engine bridge inserts the cell and refs; `sStartingCell` resolves | engine loads cell A without StartMenu; `[menu]` shows `0x6982c0` returning 0 |
+| M2 | door teleports to cell B | the engine's own `0x43a120` path is used; FormID lookup succeeds |
+| M3 | save/load in place | save in B, cold load, same cell and door state |
+
+M0 is pure host work and can start immediately.  M1 is the risky one; nothing
+after it should be promised before the form-table probe in §4 is answered.
+
+## 6. What is explicitly not claimed
+
+* No cell has been loaded on the host or the device; the harness has no ESM.
+* The 293 s figure is host wall clock to `StartMenu`, not device time.
+* The plan does not yet remove any part of the existing start; the measured
+  split (menu/GFx/BSA vs data) must be re-taken with the ESM present before
+  claiming a saving.
+* The next AOT batch is on hold until M1/M2 answer the boundary question.
