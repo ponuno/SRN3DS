@@ -67,6 +67,37 @@ Rules:
   which plugin won, for the manifest.
 * Resources are listed, not embedded; the loader maps them to BSA members.
 
+## 3b. M0 result (2026-11-30)
+
+`tools/cell_pack.py` produced the package for the chosen test cell:
+
+```
+cell A  RiverwoodSleepingGiantInn  0x000133c6  interior  484 refs, 181 bases
+        door 0x00013419 (base 0x00029cb0 DOOR) -> dest ref 0x00013424
+cell B  0x00000d74  exterior, grid [0,0] (Riverwood worldspace)
+        door 0x00013424 -> 0x00013419   (two-way pair)
+```
+
+Following the door without a radius would ship the whole town (15,196 refs);
+`--radius 4096` keeps 112 of them around the destination door, 201 bases and
+175 resources in total.  The full package is
+`C:\SkyrimN3DS_build\cellpkgs\riverwood_sleeping_giant.json`.
+
+### Form table (static, first pass)
+
+`0x451b60(editorID)`:
+
+```
+cmp [0x12e59d8],0        ; form database pointer; NULL -> return 0
+lock 0x12e59ec           ; critical section (0xa4aee0 / 0xa4b0f0)
+0x43ba00                 ; build BSFixedString from the name
+0x451ab0(table, ...)     ; lookup; inside it 0x458550(map at table+4, ...)
+```
+
+So the editor-ID map lives at `[0x12e59d8]+4` and `0x458550` is the lookup.
+The insert sibling and the FormID-keyed map are the next static targets; until
+they are proven, no loader code is written.
+
 ## 4. The hard boundary (the actual work)
 
 The native loader cannot "just draw" the refs: the engine's teleport, script and

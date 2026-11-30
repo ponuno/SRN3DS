@@ -127,6 +127,57 @@ class Plugin:
             out.append(rec)
         return out
 
+    def cell_by_id(self, fid):
+        for sig, cfid, flags, body, stack in self.records():
+            if sig != b"CELL" or cfid != fid:
+                continue
+            edid, name, interior, grid, world = None, None, 0, None, None
+            for ssig, s in subrecords(body):
+                if ssig == b"EDID":
+                    edid = zstr(s)
+                elif ssig == b"FULL":
+                    name = ("str:%08x" % struct.unpack_from("<I", s, 0)[0]) \
+                        if (self.localized and len(s) >= 4) else zstr(s)
+                elif ssig == b"DATA" and len(s) >= 2:
+                    interior = struct.unpack_from("<H", s, 0)[0] & 1
+                elif ssig == b"XCLC" and len(s) >= 8:
+                    grid = list(struct.unpack_from("<2i", s, 0))
+                elif ssig == b"XLCN" and len(s) >= 4:
+                    world = "0x%08x" % struct.unpack_from("<I", s, 0)[0]
+            out = {"formid": "0x%08x" % fid, "editor": edid, "name": name,
+                   "interior": bool(interior)}
+            if grid:
+                out["grid"] = grid
+            if world:
+                out["worldspace"] = world
+            return out
+        return None
+
+    def ref_by_formid(self, fid):
+        """Return (owning_cell_formid, ref_dict) for one placed reference."""
+        cur = None
+        for sig, rfid, flags, body, stack in self.records():
+            if sig == b"CELL":
+                cur = rfid
+                continue
+            if sig not in REF_SIGS or rfid != fid:
+                continue
+            rec = {"formid": "0x%08x" % rfid}
+            for ssig, s in subrecords(body):
+                if ssig == b"NAME" and len(s) >= 4:
+                    rec["base"] = "0x%08x" % struct.unpack_from("<I", s, 0)[0]
+                elif ssig == b"DATA" and len(s) >= 24:
+                    rec["pos"] = list(struct.unpack_from("<3f", s, 0))
+                    rec["rot"] = list(struct.unpack_from("<3f", s, 12))
+                elif ssig == b"XSCL" and len(s) >= 4:
+                    rec["scale"] = struct.unpack_from("<f", s, 0)[0]
+                elif ssig == b"XTEL" and len(s) >= 4:
+                    rec["teleport"] = {"dest_ref": "0x%08x" % struct.unpack_from("<I", s, 0)[0]}
+                elif ssig == b"EDID":
+                    rec["editor"] = zstr(s)
+            return cur, rec
+        return None, None
+
     def find_cells(self, want=None):
         cells = []
         for sig, fid, flags, body, stack in self.records():
@@ -178,6 +229,9 @@ def main():
     ap.add_argument("--cell", metavar="EDID")
     ap.add_argument("--out")
     ap.add_argument("--interior-door-pairs", action="store_true")
+    ap.add_argument("--radius", type=float, default=4096.0,
+                    help="for a door destination cell, keep refs within this many units "
+                         "of the destination door (0 = keep every ref)")
     args = ap.parse_args()
 
     pl = Plugin(args.plugin)
@@ -228,20 +282,60 @@ def main():
               file=sys.stderr)
     cell = cells[0]
     cid = int(cell["formid"], 16)
+    cells_out = []
+    all_refs = []
+
+    def add_cell(info, refs, via):
+        cells_out.append({"cell": info, "refs": refs, "via": via})
+        all_refs.extend(refs)
+
     refs = pl.cell_refs(cid)
-    bases = pl.base_objects({int(r["base"], 16) for r in refs if "base" in r})
+    add_cell(cell, refs, "start")
+    seen = {cid}
+    for r in refs:
+        tel = r.get("teleport")
+        if not tel:
+            continue
+        dfid = int(tel["dest_ref"], 16)
+        dcell_id, dref = pl.ref_by_formid(dfid)
+        if dcell_id is None:
+            tel["dest_cell"] = None
+            continue
+        dcell = pl.cell_by_id(dcell_id)
+        tel["dest_cell"] = dcell["formid"] if dcell else "0x%08x" % dcell_id
+        if dcell is not None and dcell_id not in seen:
+            seen.add(dcell_id)
+            drefs = pl.cell_refs(dcell_id)
+            kept = drefs
+            if args.radius > 0 and dref is not None and "pos" in dref:
+                p0 = dref["pos"]
+                r2 = args.radius * args.radius
+
+                def near(x):
+                    q = x.get("pos")
+                    if not q:
+                        return False
+                    return ((q[0] - p0[0]) ** 2 + (q[1] - p0[1]) ** 2 +
+                            (q[2] - p0[2]) ** 2) <= r2
+
+                kept = [x for x in drefs
+                        if x["formid"] == dref["formid"] or near(x)]
+            add_cell(dcell, kept,
+                     "door %s -> %s (kept %d of %d refs)" %
+                     (r["formid"], tel["dest_ref"], len(kept), len(drefs)))
+
+    bases = pl.base_objects({int(x["base"], 16) for x in all_refs if "base" in x})
     pkg = {
         "plugin": args.plugin,
-        "cell": cell,
+        "cells": cells_out,
         "bases": sorted(bases.values(), key=lambda r: r["formid"]),
-        "refs": refs,
         "resources": sorted({b["model"] for b in bases.values() if "model" in b}),
     }
     text = json.dumps(pkg, indent=2)
     if args.out:
         open(args.out, "w", encoding="utf-8").write(text + "\n")
-        print("wrote %s: %d refs, %d bases, %d resources" %
-              (args.out, len(refs), len(bases), len(pkg["resources"])),
+        print("wrote %s: %d cell(s), %d refs, %d bases, %d resources" %
+              (args.out, len(cells_out), len(all_refs), len(bases), len(pkg["resources"])),
               file=sys.stderr)
     else:
         print(text)
