@@ -122,6 +122,15 @@ Guest fault at 00000000: unmapped guest memory
   are coherent in this run (the earlier "garbled" lines were not reproduced),
   but only ~42k guest blocks/s and no gate yet.  No device frame or world is
   claimed; the run is left going overnight.
+* **Device result: the full master does not fit.**  The run ended at
+  `t=8929 s` / 157,294,520 blocks with
+  `Guest fault at 64050040: guest memory backing failed: out of memory`
+  (swap enabled, target 12 MiB resident, 48 MiB guest target).  The last
+  coherent beat was `frames=0 draws=0 ld=5685KiB`.  The 249 MB form database
+  cannot be materialised inside the 96 MiB heap / 48 MiB target, so the device
+  path must use a trimmed master.  Relaunched Azahar at ~20:50 with
+  `harness_trim2` (the 7,324,750 B QUST/MESG trim) + valid loose data +
+  `azcell400b`; that path reaches `gate s0` at t=72.7 s on the host.
 * Async file I/O: `ReadFile` now honours `lpOverlapped` offsets and
   `CreateFileA` still **rejects** `FILE_FLAG_OVERLAPPED`.  Accepting the flag
   makes the engine take an async completion path that has no shim and faults
