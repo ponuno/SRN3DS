@@ -108,6 +108,14 @@ Guest fault at 00000000: unmapped guest memory
   (`TESV_STREAM_INDEX_FALLBACK=1`, measurement only) never fired; the accessor
   is reached through a dispatch path outside that hook, so it is not a working
   instrument.  The `0x0` fault therefore still stands after the gate.
+* Fast trimmed path with UI forms: `esm_trim.py --keep-form 0x7
+  --keep-sig GMST,GLOB,RACE,CLAS,WRLD,QUST,MESG` gives a 7,324,750 B master;
+  with valid loose data it reaches `gate s0` at **t=72.7 s** (host) and then
+  hits the **same `0x0` stream fault** on thread 9 — not the old `0xa0`.  So
+  once the HUD's quest/message records exist, the stream bug is the common
+  blocker for both the trimmed and full masters.  This trim is the best device
+  artifact candidate (roughly 2–3 h to the gate at the measured device block
+  rate, versus ~8–9 h for the 249 MB master), but it does not pass `0x0`.
 * Night device run (started 19:44, `azcell400b`, full master + valid loose
   data, top-400 AOT): `[beat] t=261 s blocks=10,184,174 host=233,412 ms
   threads=7 ip=00a3c8e9 frames=0 draws=0`, `sp8=4`.  The 64-bit beat fields
