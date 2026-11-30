@@ -117,7 +117,10 @@ static const FnEntry cube_probe_table[] = {
 };
 static const FnEntry cleanup_probe_table[] = {
     {0x30000020u, tesv_cleanup_probe_stub},
-    {0x30000030u, tesv_native_reg_stub}
+    {0x30000030u, tesv_native_reg_stub},
+    {0x30000040u, tesv_inload_set_stub},
+    {0x30000050u, tesv_inload_clear_a_stub},
+    {0x30000060u, tesv_inload_clear_b_stub}
 };
 
 /* Measurement hooks called by n3ds_lift_runtime.c: a guest sample every 1024
@@ -440,6 +443,7 @@ static int run(const char *exe, const char *root, uint64_t steps, size_t budget,
         printf("cleanup probe: refused; guest run not started\n");
         goto out;
     }
+    (void)tesv_inload_trace_install(&b.memory);
     if (tesv_native_reg_guard_install(&b.memory)) {
         printf("native-reg guard: refused; guest run not started\n");
         goto out;

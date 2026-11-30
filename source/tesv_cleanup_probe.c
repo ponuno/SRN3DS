@@ -1,5 +1,6 @@
 #include "tesv_cleanup_probe.h"
 #include "n3ds_lift_runtime.h"
+#include "win32_thread.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -171,4 +172,100 @@ void tesv_native_reg_stub(CPU *c) {
     }
     ++skipped;
     c->r[4] += 8u;   /* drop the return address and the stdcall argument */
+}
+
+/* ---- inload trace (measurement only) ------------------------------------
+ * 0x12e3561 is Skyrim's "loading" byte: 0x004353ca sets it, 0x004355a6 and
+ * 0x004355f9 clear it, and between them the engine loads the main menu.
+ * Measured on the host: the byte stays 1 for at least 2000 presented frames
+ * while StartMenu (0x00876f60) is never entered.  Both existing probes are
+ * blind here ([menu] logs function entries, the PC hook logs block starts),
+ * so the stores themselves are redirected to these stubs: each one logs the
+ * thread and registers, performs the original store, and returns to the next
+ * instruction (the return address is left on the guest stack, which is what
+ * makes the runtime resume there).
+ */
+#define INLOAD_ADDR 0x012e3561u
+#define INLOAD_SET_ADDR 0x004353cau
+#define INLOAD_CLR_A_ADDR 0x004355a6u
+#define INLOAD_CLR_B_ADDR 0x004355f9u
+#define INLOAD_SET_STUB 0x30000040u
+#define INLOAD_CLR_A_STUB 0x30000050u
+#define INLOAD_CLR_B_STUB 0x30000060u
+static GuestMemory *inload_mem;
+static unsigned inload_set_hits, inload_clear_hits;
+
+static void inload_note(const char *what, CPU *c) {
+    fprintf(stderr,
+            "[inload] %s thread=%u esp=%08x ecx=%08x edx=%08x ebx=%08x esi=%08x edi=%08x eax=%08x\n",
+            what, (unsigned)win32_thread_current_id(), (unsigned)c->r[4],
+            (unsigned)c->r[1], (unsigned)c->r[2], (unsigned)c->r[3],
+            (unsigned)c->r[6], (unsigned)c->r[7], (unsigned)c->r[0]);
+    fflush(stderr);
+}
+static void inload_store(uint8_t value) {
+    if (inload_mem) (void)guest_write(inload_mem, INLOAD_ADDR, &value, 1);
+}
+void tesv_inload_set_stub(CPU *c) {
+    if (!c) return;
+    if (inload_set_hits < 8u) { ++inload_set_hits; inload_note("set 1", c); }
+    inload_store(1);
+}
+void tesv_inload_clear_a_stub(CPU *c) {
+    if (!c) return;
+    if (inload_clear_hits < 16u) { ++inload_clear_hits; inload_note("clear 0 (0x4355a6)", c); }
+    inload_store(0);
+}
+void tesv_inload_clear_b_stub(CPU *c) {
+    if (!c) return;
+    if (inload_clear_hits < 16u) { ++inload_clear_hits; inload_note("clear 0 (0x4355f9)", c); }
+    inload_store(0);
+}
+static int inload_patch(GuestMemory *m, uint32_t addr, uint32_t stub,
+                        const uint8_t expected[7]) {
+    uint8_t got[7];
+    int ok = guest_read(m, addr, got, sizeof got) == 0;
+    if (!ok || memcmp(got, expected, sizeof got)) {
+        fprintf(stderr, "[inload] REFUSED: 0x%08lx expected ", (unsigned long)addr);
+        dump_bytes(expected, sizeof got);
+        fprintf(stderr, " got ");
+        dump_bytes(ok ? got : NULL, sizeof got);
+        fputc('\n', stderr);
+        return -1;
+    }
+    uint32_t rel = stub - (addr + 5u);
+    uint8_t patch[7] = {0xe8, (uint8_t)rel, (uint8_t)(rel >> 8),
+                        (uint8_t)(rel >> 16), (uint8_t)(rel >> 24), 0x90, 0x90};
+    if (guest_write(m, addr, patch, sizeof patch)) {
+        fprintf(stderr, "[inload] REFUSED: patch write at 0x%08lx failed\n",
+                (unsigned long)addr);
+        return -1;
+    }
+    return 0;
+}
+int tesv_inload_trace_install(GuestMemory *m) {
+    const char *enabled = getenv("TESV_INLOAD_TRACE");
+    inload_mem = m;
+    inload_set_hits = inload_clear_hits = 0;
+    /* Opt-in again: measured on the host, the stub returns into a broken
+     * continuation (fault at 0x4ac right after inload=1), so this tracing
+     * patch must not be active in a normal run.  The set/clear stores still
+     * need their continuation fixed (see docs/HANDOFF_NEXT.md). */
+    if (!enabled || strcmp(enabled, "1")) return 0;
+    if (!m) {
+        fprintf(stderr, "[inload] REFUSED: null GuestMemory; no patch\n");
+        return -1;
+    }
+    static const uint8_t set_bytes[7] = {0xc6, 0x05, 0x61, 0x35, 0x2e, 0x01, 0x01};
+    static const uint8_t clr_bytes[7] = {0xc6, 0x05, 0x61, 0x35, 0x2e, 0x01, 0x00};
+    if (inload_patch(m, INLOAD_SET_ADDR, INLOAD_SET_STUB, set_bytes)) return -1;
+    if (inload_patch(m, INLOAD_CLR_A_ADDR, INLOAD_CLR_A_STUB, clr_bytes)) return -1;
+    if (inload_patch(m, INLOAD_CLR_B_ADDR, INLOAD_CLR_B_STUB, clr_bytes)) return -1;
+    fprintf(stderr,
+            "[inload] MEASUREMENT ONLY: 0x%08lx/0x%08lx/0x%08lx stores -> host "
+            "tracing stubs 0x%08lx..0x%08lx\n",
+            (unsigned long)INLOAD_SET_ADDR, (unsigned long)INLOAD_CLR_A_ADDR,
+            (unsigned long)INLOAD_CLR_B_ADDR, (unsigned long)INLOAD_SET_STUB,
+            (unsigned long)INLOAD_CLR_B_STUB);
+    return 0;
 }
