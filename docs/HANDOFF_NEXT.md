@@ -1355,6 +1355,6 @@ So Azahar is useful for behaviour and logs, not for speed claims.
 
 | file | bytes | sha256 |
 |---|---:|---|
-| `sdmc:/cias/Skyrim_N3DS_tesv_dev29ao.cia` | 1 447 360 | `f6022f61...dbd1c92` |
+| `sdmc:/cias/Skyrim_N3DS_tesv_dev29ao.cia` | 1 447 360 | `f6022f61...6dbd1c92` |
 
 Host suite at this commit: 235 passed, 0 diagnostic, 0 failed.
