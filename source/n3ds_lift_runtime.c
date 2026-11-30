@@ -180,7 +180,10 @@ static void menu_trace(CPU *c,uint32_t addr){
         0x006f3fe8u,0x0069df7eu,0x0069dfe7u,0x0069e015u,
         /* inload writers: 0x4353ca sets it, 0x4355a6/0x4355f9 clear it.  If the
          * clears never appear the load function is still on the stack. */
-        0x004353cau,0x004355a6u,0x004355f9u};
+        0x004353cau,0x004355a6u,0x004355f9u,
+        /* The load steps called from the load function 0x4352d0 right after
+         * inload=1 (0x4353d1) and just before it returns (0x4353e0). */
+        0x00c7be60u,0x00688040u,0x0069db0au};
     unsigned i,n=sizeof va/sizeof va[0];
     for(i=0;i<n&&va[i]!=addr;++i);
     if(i==n)return;
