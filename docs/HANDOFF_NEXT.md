@@ -139,6 +139,15 @@ Guest fault at 00000000: unmapped guest memory
   `iNumHWThreads=1` (read back as 1) still reach the gate at ~64.6 s and then
   die in the same thread-9 `0x0` stream fault.  It is therefore not the
   background file loader, optimized texture loading or the HW thread count.
+* IP-watch on the stream call block (`N3DS_IP_WATCH=0xcd73df`, the block that
+  pushes the 10 args to `0xce45d0`) with a 20-word stack dump per hit: 12 hits,
+  all thread 9.  The request entries read
+  `{name, offset=0, buffer, flags=1}` (e.g. `name=0x55322300`,
+  `buffer=0x550049b8`), and the last hit before the fault still has offset 0.
+  So the bad block index is not the request's offset field in that instance;
+  it is loaded from the callee's frame and is most consistent with a stack
+  slot shift/mismatch inside `0xce45d0`, not with a corrupt request entry.
+  The dump is behind `N3DS_IP_WATCH` only (bounded to 64 hits/address).
 * Async file I/O: `ReadFile` now honours `lpOverlapped` offsets and
   `CreateFileA` still **rejects** `FILE_FLAG_OVERLAPPED`.  Accepting the flag
   makes the engine take an async completion path that has no shim and faults

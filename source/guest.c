@@ -194,10 +194,22 @@ static void ip_watch_note(uint32_t pc, unsigned thread, uint32_t esp,
     ip_watch_load();
     for (unsigned i = 0; i < g_ipw_count; ++i) {
         if (g_ipw[i] != pc) continue;
-        if (g_ipw_n_hits[i] >= 4u) return;
+        if (g_ipw_n_hits[i] >= 64u) return;
         ++g_ipw_n_hits[i];
         fprintf(stderr, "[ipwatch] %08x thread=%u esp=%08x ecx=%08x eax=%08x\n",
                 (unsigned)pc, thread, (unsigned)esp, (unsigned)ecx, (unsigned)eax);
+        {
+            /* Measurement-only: the first 20 stack words at a matched block
+             * start, so the arguments a call site is about to push are
+             * visible without a guest debugger. */
+            GuestMemory *memory = guest_watch.memory;
+            for (unsigned k = 0; k < 20u; ++k) {
+                uint32_t v = 0;
+                if (memory) (void)guest_read32(memory, esp + 4u * k, &v);
+                fprintf(stderr, " %08x", (unsigned)v);
+            }
+            fprintf(stderr, "\n");
+        }
         fflush(stderr);
         return;
     }
