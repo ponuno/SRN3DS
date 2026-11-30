@@ -18,6 +18,10 @@ extern int tesv_cecdc0_source_decide(GuestMemory *m, uint32_t frame,
                                       uint32_t index, uint32_t ebx,
                                       uint32_t *new_base, uint32_t *new_desc)
     __attribute__((weak));
+/* Wall clock for the [menu] timeline (win32_thread.c on the host/device, absent
+ * from standalone tool binaries).  A phase that takes minutes must be visible
+ * as a delta between probe lines, not inferred from log positions. */
+extern uint64_t host_now_ms(void) __attribute__((weak));
 /* Entry hook that some measurement-generated slices call from the BSA reader.
  * A weak no-op keeps such a table linkable without changing guest semantics;
  * a strong definition in the measurement build overrides it. */
@@ -202,7 +206,11 @@ static void menu_trace(CPU *c,uint32_t addr){
     uint32_t mode20=menu_rd32(0x1b39120u),mode24=menu_rd32(0x1b39124u);
     uint32_t prog=menu_rd32(0x1b39128u),inload=menu_rd32(0x12e3561u);
     uint32_t lstate=menu_rd32(0x12e3562u),phase=menu_rd32(0x1ba75f8u);
-    fprintf(stderr,"[menu] enter %08x from=%08x mode=%u/%u prog=%u inload=%u lstate=%u phase=%u singleton=%08x flag94=%u a0=%08x a1=%08x ecx=%08x\n",
+    static uint64_t menu_t0;
+    uint64_t menu_now = host_now_ms ? host_now_ms() : 0;
+    if (!menu_t0) menu_t0 = menu_now;
+    fprintf(stderr,"[menu] t=%llums enter %08x from=%08x mode=%u/%u prog=%u inload=%u lstate=%u phase=%u singleton=%08x flag94=%u a0=%08x a1=%08x ecx=%08x\n",
+            (unsigned long long)(menu_now ? menu_now - menu_t0 : 0ull),
             (unsigned)addr,(unsigned)from,(unsigned)mode20,(unsigned)mode24,(unsigned)prog,
             (unsigned)(inload&0xffu),(unsigned)(lstate&0xffu),(unsigned)phase,
             (unsigned)sing,(unsigned)(flag94&0xffu),

@@ -3,6 +3,65 @@
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
+## Continuation 2026-11-30 (later): data path moves to the PC - first cell reached, trimmed master, next fault
+
+Direction changed: instead of more AOT, the PC prepares the data and the
+console loads it.  Full plan: `docs/NATIVE_LOADER_PLAN.md`.
+
+### What was measured
+
+* AOT plateau (earlier section): 18/100/400/881 functions -> 573/408/326/293 s
+  to `StartMenu`; the next AOT batch is on hold.
+* `tools/cell_pack.py` (M0): package for `RiverwoodSleepingGiantInn`
+  (`0x000133c6`, 484 refs, 181 bases, 159 resources).  Its door `0x00013419`
+  (base `0x00029cb0`) leads to ref `0x00013424` in exterior cell `0x00000d74`
+  (grid [0,0]); that door leads back.  The exterior cell holds 15,196 refs;
+  `--radius 4096` keeps 112 around the destination.
+* `sStartingCell` works, but only from
+  `Documents\My Games\Skyrim\Skyrim.INI` (the engine reads that file;
+  `LocalAppData\Skyrim\Skyrim.ini` only supplies `Plugins.txt`).  With the key,
+  `0x6982c0` returns 0, `0x876f60` is never entered, and the engine calls the
+  cell load `0x4352d0(1,...)` from `0x74716e`.
+* `tools/esm_trim.py`: 249,371,467 -> 2,791,484 bytes (TES4 + GMST/GLOB/RACE/
+  CLAS/WRLD + the cell, refs, bases, door destination).  Same test: gate
+  470 -> 226 s, cell load 784 -> 378 s (2.07x), same null fault in thread 11.
+  The fault therefore is not missing master records.
+* Adding `Skyrim - Meshes.bsa` and `Skyrim - Animations.bsa` to `[Archive]`
+  removes that null fault and exposes an earlier one at t=191 s:
+  `Guest fault at 00a90d10: unknown function/import` (thread 9).  `0xa90d10`
+  is a real function (TLS prologue, calls `0xa48d60`, `ret` at `0xa90d95`; a
+  `jmp 0xa90d10` thunk sits at `0xa90da0`) that `functions.json` does not list:
+  its range for `0xa90c80` ends at `0xa90d01`.  That is the fault-driven slice
+  growth case.
+* `menu_trace()` now prints `t=<ms>` (weak `host_now_ms`), which produced the
+  phase timeline: 37-146 s inside `0x649820`, 146-179 s waiting in
+  `0x690f90`, 179-302 s pumping messages in `0x691410` (both wait on
+  `[[0x1b2e868]+0x2c]`).
+
+### Harness state at this commit
+
+* `harness_skyrim\DATA\Skyrim.esm` is the **trimmed 2.8 MB** copy; the original
+  is `Skyrim.esm.full` (249 MB).  Copy it back to restore.
+* `Documents\My Games\Skyrim\Skyrim.INI` has
+  `sStartingCell=RiverwoodSleepingGiantInn` and an `[Archive]` list that now
+  includes `Meshes.bsa` and `Animations.bsa`.
+* Cell packages: `C:\SkyrimN3DS_build\cellpkgs\riverwood_sleeping_giant.json`
+  and `Skyrim_trim.esm`.
+
+### Next
+
+1. Lift `0xa90d10` as a root (fault-driven growth), rebuild, rerun `cellmesh`.
+2. Repeat until the cell renders; then the door (`0x4352d0`/`0x43a120`) and
+   save/load in the neighbouring cell.
+3. The native loader proper (native reader + engine form-table bridge) only
+   after the cell path is proven with the trimmed master.
+
+### Honest limits
+
+No cell has been rendered yet (the 70k draws seen earlier were the loading
+screen).  Every timing above is host wall clock.  No device run of this path
+exists.  The trimmed master is a build input, not a shipping artifact.
+
 ## Continuation 2026-11-30: the host slice reaches StartMenu; the remaining cost is interpreter work
 
 ### Measured (host slice, `gen_aot328_floatwatch`, `run_tesv_slice.ps1`)
