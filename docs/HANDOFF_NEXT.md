@@ -1215,3 +1215,29 @@ Device cfg (`sdmc:/Skyrim_N3DS.cfg`) as measured: `N3DS_CONSOLE=0`,
 ### Repo state
 
 Full host suite green at this commit: `234 passed, 0 diagnostic, 0 failed`.
+
+### Update: gfxInitDefault() was missing (found by review, fixed)
+
+`d3d9_citro3d.h` requires `gfxInitDefault()` before `d9_citro_open()`.  The
+call was present in the upstream snapshot (line 488) and disappeared while
+the `[init]` step markers were added, so the device ran the PICA backend
+without gfx: libctru never starts the GSP event thread, and any
+`C3D_FrameSync()` on the texture-upload/present path waits for VBlank
+counters that are never updated.  That matches the freeze right after
+`CreateTexture` (last dispatch `surface_unlock`).  Restored, with an
+`[init] gfx ready` marker; `[pica] upload lvl=N WxH sync begin/done` now
+brackets the wait for the first six uploads.
+
+Two process notes for the next session:
+
+1. The same commit that carried the device work also carried five files
+   written as UTF-16LE by PowerShell redirection during a rebase conflict
+   resolution.  GCC cannot compile those; they are repaired in `3f615d2`.
+   Never resolve conflicts with `git show ... > file` in PowerShell - use
+   python or `git checkout <commit> -- <path>`.
+2. `n3ds_lift_runtime.c` keeps `last_call` set after the call returns, so a
+   `last_call=fe00027c` in a dump does not prove the thread is still inside
+   `surface_unlock`; only the `[slow]` line and the new sync markers do.
+
+Artifact for the next run: `sdmc:/cias/Skyrim_N3DS_tesv_dev29ak.cia`
+(1 443 264 B, `289cc9e9...27a5`).
