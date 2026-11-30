@@ -116,21 +116,23 @@ Guest fault at 00000000: unmapped guest memory
   blocker for both the trimmed and full masters.  This trim is the best device
   artifact candidate (roughly 2–3 h to the gate at the measured device block
   rate, versus ~8–9 h for the 249 MB master), but it does not pass `0x0`.
-* Night device run (started 19:44, `azcell400b`, full master + valid loose
-  data, top-400 AOT): `[beat] t=261 s blocks=10,184,174 host=233,412 ms
-  threads=7 ip=00a3c8e9 frames=0 draws=0`, `sp8=4`.  The 64-bit beat fields
-  are coherent in this run (the earlier "garbled" lines were not reproduced),
-  but only ~42k guest blocks/s and no gate yet.  No device frame or world is
-  claimed; the run is left going overnight.
-* **Device result: the full master does not fit.**  The run ended at
-  `t=8929 s` / 157,294,520 blocks with
-  `Guest fault at 64050040: guest memory backing failed: out of memory`
-  (swap enabled, target 12 MiB resident, 48 MiB guest target).  The last
-  coherent beat was `frames=0 draws=0 ld=5685KiB`.  The 249 MB form database
-  cannot be materialised inside the 96 MiB heap / 48 MiB target, so the device
-  path must use a trimmed master.  Relaunched Azahar at ~20:50 with
-  `harness_trim2` (the 7,324,750 B QUST/MESG trim) + valid loose data +
-  `azcell400b`; that path reaches `gate s0` at t=72.7 s on the host.
+* Night device runs (`azcell400b`, full/trimmed masters, valid loose data,
+  top-400 AOT).  The device `t=`/`host=` fields are **system uptime**, not run
+  duration, so they cannot be used as wall clocks.
+  - Full master: the guest ended with
+    `Guest fault at 64050040: guest memory backing failed: out of memory`
+    (`ld=5685KiB`); the watchdog also kept writing
+    `blocks=157,542,021` frozen with `inside=kernel32.dll!ReadFile@ff0000f0`
+    (a long/blocked file read) after the guest fault.  The 249 MB form
+    database plus loose loading does not fit the 96 MiB heap / 48 MiB target.
+  - Trim-ui (7,324,750 B) + loose: reached `blocks≈132,501,992`,
+    `ld=2613KiB`, **no `gate s0`**, then stopped producing beats; stopped
+    manually.  No device gate timing exists.
+  - Logs are appended across Azahar runs and an old run's watchdog can keep
+    writing after its guest faulted; for the next device experiment remove
+    `Skyrim_N3DS_*.log` first and keep exactly one emulator instance.
+  - No device frame or world is claimed.  The device must use a trimmed
+    master; the host trim-ui path (gate at 72.7 s) still dies at `0x0`.
 * Async file I/O: `ReadFile` now honours `lpOverlapped` offsets and
   `CreateFileA` still **rejects** `FILE_FLAG_OVERLAPPED`.  Accepting the flag
   makes the engine take an async completion path that has no shim and faults
