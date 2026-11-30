@@ -45,6 +45,54 @@ and the menu's visual correctness is not checked yet.
 * The long run is therefore interpreter throughput, not a hang.  At the
   device's 45-130k blocks/s the same work is roughly **9-20 hours**.
 
+### AOT coverage measured (2026-11-30, host wall clock to the `0x876f60` line)
+
+| generated dir | AOT funcs | projected AOT | time to StartMenu |
+|---|---:|---:|---:|
+| `gen_aot328_floatwatch` (18-entry table) | 18 | 0.03 MiB | 573 s |
+| `gen_top` (top-100 from the histogram) | 100 | 0.14 MiB | 408 s |
+| `gen_top2` (top-400) | 400 | 0.96 MiB | 326 s |
+| `gen_top3` (top-881, the whole profiled set) | 881 | 4.55 MiB | 293 s |
+
+So the phase is now ~2.0x faster than the 18-function table.  The gain is
+already flattening (400 -> 881 gave 1.11x), i.e. the remaining time is the
+interpreted tail, not the first hot functions.  The host can reach the menu in
+~5 minutes; every number is host wall clock under varying load, not device time.
+
+A 60 s dump on `gen_top2` measured the split:
+
+```
+[hang] host calls: total=11537ms slow=0 max=67ms@ff000124(kernel32.dll!GetFileAttributesExA)
+[hang] dispatch tiers: aot=22721969 slice_ir=5328939 container=14572276
+```
+
+Host calls are ~19% of wall time, so this phase is guest execution.  A 1 Hz
+`cur=` sample over 57 s showed the CPU shared by **main (35%), thread 9 (42%)
+and thread 11 (19%)**; the loading presenter (thread 10) held only ~4%.  AOT
+selection must therefore cover the worker threads, which the process-wide
+histogram already does.
+
+Pipeline that produced them (deterministic, byte-identical on re-run):
+
+```
+python tools/ir_select.py PROFILE.csv analysis/slice_aot328/slice_functions.json \
+    --out SEL --limit N --aot-bytes 32M --force-aot <previous SEL>/aot.txt \
+    --exe C:/skyr/TESV.exe --emit-ir-table SEL/ir_table.c --validate
+python tools/ir_make_hybrid.py --functions analysis/slice_aot328/slice_functions.json \
+    --selection SEL --exe C:/skyr/TESV.exe --out GEN
+```
+
+`PROFILE.csv` is produced from the `[hist]` lines (512-byte buckets, top 48 per
+minute, `N3DS_PC_HIST=1`) by `tools/hist_map.py`: each bucket is attributed to
+the functions that overlap it, proportional to bytes.  Every run reported
+`lifted N rejected 0` and `partition: OK`.
+
+Device estimate with the AOT set: the guest block count is down ~2x and the
+remaining cost is the interpreted tail.  At the measured device block rate this
+is **roughly 2-4 hours, estimated, not measured**; the CIA built from
+`gen_top3` is the artifact to test that on hardware.
+
+
 ### Instrumentation that made this visible
 
 * `TESV_DUMP_AFTER_MS` starts the host watchdog and dumps every thread once,

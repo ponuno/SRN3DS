@@ -393,6 +393,16 @@ static void hang_dump(unsigned elapsed, const char *why, int is_hang) {
         if (threads[i].state != ST_FREE) dump_thread("thread", &threads[i]);
     n3ds_lift_dump_recent_calls(stderr);
     n3ds_lift_dump_stream(stderr);
+    if (win32_host_call_stats) {
+        Win32HostCallStats hc;
+        memset(&hc, 0, sizeof hc);
+        win32_host_call_stats(&hc);
+        fprintf(stderr, "[hang] host calls: total=%llums slow=%u max=%ums@%08x(%s) "
+                        "current=%s(%ums)\n",
+                (unsigned long long)hc.total_ms, hc.slow, hc.max_ms,
+                (unsigned)hc.max_addr, hc.max_name,
+                hc.current_addr ? hc.current_name : "-", hc.current_ms);
+    }
     n3ds_io_dump(stderr);
     win32_sync_dump(stderr);
     win32_cs_dump(stderr);
@@ -637,8 +647,11 @@ static DWORD WINAPI watchdog_proc(LPVOID unused) {
             fflush(stderr);
         }
         if (now - last_hist >= 60000) {
+            static unsigned hist_win;
+            char htag[16];
             last_hist = now;
-            guest_pc_hist_dump_and_reset(stderr, "win60");
+            snprintf(htag, sizeof htag, "w%u", ++hist_win);
+            guest_pc_hist_dump_and_reset(stderr, htag);
         }
         if (g_dump_after_ms && now - start > g_dump_after_ms) {
             fprintf(stderr, "[hang] timed diagnostic dump after %llu ms "

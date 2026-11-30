@@ -267,9 +267,10 @@ uint32_t guest_pc_ring_last_esp(unsigned thread) {
     return t->r[(t->n - 1u) % GUEST_PC_RING_DEPTH].esp;
 }
 
+#define PC_HIST_TOP 48
 void guest_pc_hist_dump_and_reset(FILE *f, const char *tag) {
     if (!f || !pc_hist_enabled()) return;
-    for (int r = 0; r < 10; ++r) {
+    for (int r = 0; r < PC_HIST_TOP; ++r) {
         unsigned best = 0;
         uint32_t bestn = 0;
         for (unsigned i = 0; i < PC_HIST_BUCKETS; ++i)
