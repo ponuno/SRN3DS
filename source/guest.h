@@ -101,6 +101,11 @@ void guest_pc_ring_dump(FILE *f);
 void guest_pc_ring_note(uint32_t pc, unsigned thread, uint32_t esp,
                         uint32_t ecx, uint32_t eax);
 void guest_pc_ring_dump_thread(FILE *f, unsigned thread);
+/* Newest block-entry ESP for a thread (0 when the ring is empty/off). */
+uint32_t guest_pc_ring_last_esp(unsigned thread);
+/* Exact per-4KiB block histogram (N3DS_PC_HIST=1).  Prints the top buckets of
+ * the current window and resets it; used by the host watchdog. */
+void guest_pc_hist_dump_and_reset(FILE *f, const char *tag);
 void guest_watch_check(GuestMemory *m, const char *source);
 void guest_watch_check_active(const char *source);
 void guest_watch_check_host(const void *p, size_t n, const char *source);

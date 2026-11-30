@@ -183,12 +183,17 @@ static void menu_trace(CPU *c,uint32_t addr){
         0x004353cau,0x004355a6u,0x004355f9u,
         /* The load steps called from the load function 0x4352d0 right after
          * inload=1 (0x4353d1) and just before it returns (0x4353e0). */
-        0x00c7be60u,0x00688040u,0x0069db0au};
+        0x00c7be60u,0x00688040u,0x0069db0au,
+        /* BSResource stream open (0x9d6980 -> 0x9d8df0).  The first stack
+         * argument is the resource name; printing it names the file whose
+         * inflation keeps main busy after the load call returns. */
+        0x009d6980u,0x009d8df0u};
     unsigned i,n=sizeof va/sizeof va[0];
     for(i=0;i<n&&va[i]!=addr;++i);
     if(i==n)return;
     static unsigned seen[sizeof va/sizeof va[0]];
-    unsigned cap=(addr==0x008779d0u)?24u:(addr==0x00401710u?400u:(addr==0x0069df7eu?64u:8u));
+    unsigned cap=(addr==0x008779d0u)?24u:(addr==0x00401710u?400u:(addr==0x0069df7eu?64u:
+                 ((addr==0x009d6980u||addr==0x009d8df0u)?200u:8u)));
     if(seen[i]>=cap)return;
     ++seen[i];
     uint32_t from=menu_rd32(c->r[4]);
@@ -203,6 +208,17 @@ static void menu_trace(CPU *c,uint32_t addr){
             (unsigned)sing,(unsigned)(flag94&0xffu),
             (unsigned)a0,(unsigned)a1,(unsigned)c->r[1]);
     if(addr==0x006982c0u)menu_gate_trace();
+    if(addr==0x009d6980u||addr==0x009d8df0u){
+        unsigned sn=menu_strlen(a0);
+        char text[61];unsigned k=0;
+        for(;k<sn&&k<60;++k){
+            uint32_t d=0;guest_read32(memory,a0+k,&d);
+            unsigned char ch=(unsigned char)d;
+            text[k]=(ch>=0x20&&ch<0x7f)?(char)ch:'.';
+        }
+        text[k]=0;
+        fprintf(stderr,"[menu]   name=%08x len=%u \"%s\"\n",(unsigned)a0,sn,text);
+    }
     if(addr==0x008779d0u){
         /* The menu message switch (vtable slot 4).  [a0+4] is the message
          * type and [a0+8] the movie/view pointer; the fade-in is one case in

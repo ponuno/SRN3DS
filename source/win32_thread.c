@@ -353,6 +353,11 @@ static void dump_thread(const char *role, W32Thread *t) {
      * thread was executing (N3DS_PC_RING=1 arms it). */
     guest_pc_ring_dump_thread(stderr, t->id);
     uint32_t esp = t->cpu.r[4];
+    /* A running AOT/IR thread has no live CPU snapshot (registers live in
+     * locals).  Fall back to the newest block-entry ESP from the PC ring so the
+     * caller chain can still be walked; without this the dump shows esp=0 and
+     * names nothing for exactly the thread that is being investigated. */
+    if (!esp) esp = guest_pc_ring_last_esp(t->id);
     if (!mem || !esp) return;
     uint32_t raw[8] = {0};
     for (unsigned k = 0; k < 8; ++k) (void)guest_read32(mem, esp + 4 * k, &raw[k]);
@@ -362,7 +367,7 @@ static void dump_thread(const char *role, W32Thread *t) {
             (unsigned)raw[7]);
     unsigned shown = 0;
     fprintf(stderr, "[hang]   image ret:");
-    for (unsigned k = 0; k < 128 && shown < 16; ++k) {
+    for (unsigned k = 0; k < 1024 && shown < 16; ++k) {
         uint32_t v = 0;
         if (guest_read32(mem, esp + 4 * k, &v)) break;
         if (v >= 0x00400000u && v < 0x0106a310u) {
@@ -593,7 +598,11 @@ void win32_device_watchdog_beat(void) {
 static DWORD WINAPI watchdog_proc(LPVOID unused) {
     (void)unused;
     uint64_t start = host_now_ms();
+    fprintf(stderr, "[hang] watchdog thread up: start=%llu dump_after=%u\n",
+            (unsigned long long)start, g_dump_after_ms);
+    fflush(stderr);
     uint64_t last_trace = start;
+    uint64_t last_hist = start;
     N3dsWatchdogSample last_sample = watchdog_sample();
     for (;;) {
         Sleep(50);
@@ -626,6 +635,10 @@ static DWORD WINAPI watchdog_proc(LPVOID unused) {
                     g_pick_main_skipped, (unsigned)n3ds_ir_current_block_ip(),
                     n3ds_ir_block_age_ms(), n3ds_ir_longest_block_ms);
             fflush(stderr);
+        }
+        if (now - last_hist >= 60000) {
+            last_hist = now;
+            guest_pc_hist_dump_and_reset(stderr, "win60");
         }
         if (g_dump_after_ms && now - start > g_dump_after_ms) {
             fprintf(stderr, "[hang] timed diagnostic dump after %llu ms "
@@ -665,6 +678,9 @@ static void watchdog_start(void) {
     activity();
 #ifdef _WIN32
     HANDLE h = CreateThread(NULL, 0, watchdog_proc, NULL, 0, NULL);
+    fprintf(stderr, "[hang] watchdog_start: watchdog_ms=%lu dump_ms=%lu thread=%p\n",
+            ms, dms, (void *)h);
+    fflush(stderr);
     if (h) CloseHandle(h);
 #else
     fprintf(stderr, "[hang] TESV_HANG_WATCHDOG_MS/TESV_DUMP_AFTER_MS are host-only; not started\n");

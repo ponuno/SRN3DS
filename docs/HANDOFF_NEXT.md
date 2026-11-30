@@ -3,6 +3,66 @@
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
+## Continuation 2026-11-30: the host slice reaches StartMenu; the remaining cost is interpreter work
+
+### Measured (host slice, `gen_aot328_floatwatch`, `run_tesv_slice.ps1`)
+
+A full 18-23 minute host run now reaches the retail main menu path.  The
+sequence is the straight-line one from WinMain, confirmed by the `[menu]` probe:
+
+```
+L1695  enter 004352d0 from=0069db0a a0=1        ; first load call, sets inload
+L2029  enter 00690f90 from=0069dcd5             ; "wait for object at 0x1b2e868"
+L2745  enter 006982c0 from=0069dda4             ; sStartingCell gate
+L2747  enter 00876f60 from=0069de0f a0=1        ; StartMenu created
+L2803  enter 004352d0 from=0069de27 a0=0        ; SECOND call: leave loading
+L2818  enter 0069cbd0 from=0069dfec             ; game frame
+```
+
+Correction to the 2026-11-29 note that hunted a "finish load" caller: the
+`a0=0` call at `0x69de22` happens **after** `0x876f60(1)`, not before it.  It
+clears `inload` (measured `inload=0` immediately after), but StartMenu does not
+depend on it.
+
+State after the flip (`long3_122448.err.log`):
+
+```
+[menupresent] frame=55000 singleton=420ee080 view=42950c10
+              flag94=0 mode=0/0 prog=0 inload=0 lstate=0 phase=2 tries=56620
+```
+
+`tries` then grows ~2.17 per frame (menu draws, not just the loading movie).
+This is a host-only result; the device has not been shown to reach this state,
+and the menu's visual correctness is not checked yet.
+
+### Cost (measured)
+
+* ~18 min wall to the flip, 68,000 presented frames, ~3.2-4.0e9 guest blocks.
+* 45 s dump: `ir_blocks=102,933,440`; 75 s dump: `219,982,316` -> ~3.9M
+  blocks/s.  Dispatch tiers at 75 s: `aot=8.0M slice_ir=19.5M container=7.9M`.
+* The AOT table (`tesv_table.c`) has only **18 functions**; the ESM/form parser
+  (`0x9axxxx`/`0x9fxxxx`, sampled at 75 s) runs in the interpreted tiers.
+* The long run is therefore interpreter throughput, not a hang.  At the
+  device's 45-130k blocks/s the same work is roughly **9-20 hours**.
+
+### Instrumentation that made this visible
+
+* `TESV_DUMP_AFTER_MS` starts the host watchdog and dumps every thread once,
+  then aborts.  **It only works if the variable is in the parent environment**:
+  `powershell -File ... -SetEnv 'A=1','B=2'` arrives as one string, so only
+  `A` gets set (to `"1,B=2"`).  Several early "no dump" runs were this.
+* `dump_thread()` now falls back to the newest `N3DS_PC_RING=1` ESP when a
+  running thread has no CPU snapshot; without it exactly the thread under
+  investigation printed `esp=0` and named nothing.
+* `menu_trace()` prints the resource name at `0x9d6980`/`0x9d8df0`
+  (`[menu]   name=... "Interface/FaderMenu.swf"`), which is how the SWF load
+  step was identified.
+* `TESV_FILE_TRACE=1` logs every `.bsa`/`.swf` read with offset/size.  The
+  engine reads 64 KiB aligned blocks; the menu SWFs come from `Update.bsa`
+  (`LoadingMenu.swf`, 6,100 B) and `Skyrim - Interface.bsa` (`FaderMenu.swf`,
+  3,665 B).  `src/bsa_reader.c` reads the same records byte-exactly, so the
+  archive format is not in question.
+
 ## Continuation 2026-11-29 (20:25): the device reaches the HW-T&L gate
 
 ### Device run with the progress instrument (CIA dev29g)

@@ -202,6 +202,25 @@ static void ip_watch_note(uint32_t pc, unsigned thread, uint32_t esp,
         return;
     }
 }
+/* ---- exact block histogram (N3DS_PC_HIST=1, host only) -------------------
+ * One increment per IR block entry, bucketed by pc>>12.  A 1 Hz IP sample
+ * cannot rank an 18-minute load, and the AOT call counter misses the
+ * interpreted tiers; this is the only measurement that names where the work
+ * went without guessing.  The watchdog prints the window every minute and
+ * resets it, so consecutive lines separate the phases of the run.  Declared
+ * before guest_pc_ring_note(), which updates it. */
+#define PC_HIST_SHIFT 9u
+#define PC_HIST_LIMIT 0x1200000u /* 18 MiB: above the image end (0x106a310) */
+#define PC_HIST_BUCKETS (PC_HIST_LIMIT >> PC_HIST_SHIFT)
+static uint32_t g_pc_hist[PC_HIST_BUCKETS];
+static int g_pc_hist_on = -1;
+static int pc_hist_enabled(void) {
+    if (g_pc_hist_on < 0) {
+        const char *e = getenv("N3DS_PC_HIST");
+        g_pc_hist_on = (e && *e && strcmp(e, "0")) ? 1 : 0;
+    }
+    return g_pc_hist_on;
+}
 static int guest_pc_ring_enabled(void) {
     if (g_pc_thread_on < 0)
         g_pc_thread_on = getenv("N3DS_PC_RING") && *getenv("N3DS_PC_RING") ? 1 : 0;
@@ -212,6 +231,8 @@ void guest_pc_ring_note(uint32_t pc, unsigned thread, uint32_t esp,
     guest_watch.last_pc = pc;
     guest_watch.last_thread = thread;
     ip_watch_note(pc, thread, esp, ecx, eax);
+    if (pc < PC_HIST_LIMIT && pc_hist_enabled())
+        ++g_pc_hist[pc >> PC_HIST_SHIFT];
     if (!guest_pc_ring_enabled()) return;
     unsigned slot = thread < GUEST_PC_RING_SLOTS ? thread
                                                  : GUEST_PC_RING_SLOTS - 1u;
@@ -235,6 +256,33 @@ void guest_pc_ring_dump_thread(FILE *f, unsigned thread) {
     }
 }
 uint32_t guest_watch_last_pc(void) { return guest_watch.last_pc; }
+/* Newest block-entry ESP recorded for a thread (N3DS_PC_RING=1).  The hang
+ * dump uses it when a running (AOT) thread has no live CPU snapshot, so the
+ * caller chain can still be walked from the stack. */
+uint32_t guest_pc_ring_last_esp(unsigned thread) {
+    unsigned slot = thread < GUEST_PC_RING_SLOTS ? thread
+                                                 : GUEST_PC_RING_SLOTS - 1u;
+    GuestPcThread *t = &g_pc_threads[slot];
+    if (!t->n) return 0;
+    return t->r[(t->n - 1u) % GUEST_PC_RING_DEPTH].esp;
+}
+
+void guest_pc_hist_dump_and_reset(FILE *f, const char *tag) {
+    if (!f || !pc_hist_enabled()) return;
+    for (int r = 0; r < 10; ++r) {
+        unsigned best = 0;
+        uint32_t bestn = 0;
+        for (unsigned i = 0; i < PC_HIST_BUCKETS; ++i)
+            if (g_pc_hist[i] > bestn) { bestn = g_pc_hist[i]; best = i; }
+        if (!bestn) break;
+        fprintf(f, "[hist] %s %08x-%08x n=%u\n", tag,
+                best << PC_HIST_SHIFT,
+                ((best + 1u) << PC_HIST_SHIFT) - 1u, (unsigned)bestn);
+        g_pc_hist[best] = 0;
+    }
+    memset(g_pc_hist, 0, sizeof g_pc_hist);
+    fflush(f);
+}
 
 void guest_watch_set_pc(uint32_t pc, unsigned thread) {
     g_pc_ring[g_pc_n++ % (sizeof g_pc_ring / sizeof g_pc_ring[0])] = pc;
