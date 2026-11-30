@@ -401,6 +401,7 @@ static void hang_dump(unsigned elapsed, const char *why, int is_hang) {
 /* Optional: the D3D9 bridge is not linked into every device test binary. */
 extern void d9_com_frame_stats(unsigned *frames, unsigned *draw_calls,
                                unsigned *draw_refusals) __attribute__((weak));
+extern unsigned d9_com_draw_attempts(void) __attribute__((weak));
 static void device_progress_tick(void) {
 #ifdef __3DS__
     enum { BEAT_SAMPLES = 48 };
@@ -552,12 +553,13 @@ void win32_device_watchdog_beat(void) {
     char line[384];
     int n = snprintf(line, sizeof line,
                      "[beat] wd t=%llus blocks=%llu stall=%llus io=%.1fMiB host=%llums "
-                     "frames=%u draws=%u refused=%u ip=%08lx last_call=%08x "
+                     "frames=%u draws=%u refused=%u tries=%u ip=%08lx last_call=%08x "
                      "tiers=%llu/%llu/%llu irc=%llu/%llu/%llu inside=%s@%08x\n",
                      (unsigned long long)((now - wd_start) / 1000), blocks,
                      (unsigned long)((now - prev_change_ms) / 1000),
                      (double)n3ds_io_bytes_total() / (1024.0 * 1024.0),
                      (unsigned long long)hc.total_ms, frames, draws, refused,
+                     (unsigned)(d9_com_draw_attempts ? d9_com_draw_attempts() : 0u),
                      (unsigned long)n3ds_lift_current_ip(),
                      (unsigned)n3ds_lift_last_call(),
                      n3ds_lift_tier_aot, n3ds_lift_tier_slice,

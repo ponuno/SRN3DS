@@ -135,7 +135,7 @@ static struct {
     unsigned offsets[D9_MAX_STREAMS],strides[D9_MAX_STREAMS],phase,fvf,constants_mask,clear_pending,frame_clear;
     /* Frame accounting: a successful BeginScene/Present logs nothing, so a log
      * counter can only see refusals.  These are the honest numbers. */
-    unsigned frame_no,draw_calls,draw_refusals;uint32_t clear,clear_flags,clear_z,clear_stencil;D9Handle clear_target;D9Rect *clear_rects;unsigned clear_rect_count;D9Matrix constants,constants_hi;float constants_c8[4];
+    unsigned frame_no,draw_calls,draw_refusals,draw_attempts;uint32_t clear,clear_flags,clear_z,clear_stencil;D9Handle clear_target;D9Rect *clear_rects;unsigned clear_rect_count;D9Matrix constants,constants_hi;float constants_c8[4];
     uint32_t clip_status_union,clip_status_intersection;
     int32_t cursor_hotspot_x,cursor_hotspot_y,cursor_x,cursor_y;
     uint32_t cursor_surface;unsigned cursor_shown;
@@ -184,6 +184,10 @@ static void d3d_fail(const char *method,const char *why,uint32_t result){
     d3d_log(m,w);(void)result;
 }
 const char *d9_com_last_diagnostic(void){return g.last_diagnostic;}
+/* Every Draw* entry, counted before argument validation: a run that
+ * submitted geometry and one that never submitted any must not look
+ * identical (both used to report draws=0 refused=0). */
+unsigned d9_com_draw_attempts(void){return g.draw_attempts;}
 void d9_com_frame_stats(unsigned *frames,unsigned *draw_calls,unsigned *draw_refusals){
     if(frames)*frames=g.frame_no;
     if(draw_calls)*draw_calls=g.draw_calls;
@@ -2300,6 +2304,30 @@ static void begin_scene(CPU *c){if(!obj(A(0),DEVICE)||g.phase)RET(INVALID,1);
 static void end_scene(CPU *c){if(!obj(A(0),DEVICE)||g.phase!=1)RET(INVALID,1);g.phase=2;RET(OK,1);}
 /* Device and implicit-swap-chain Present share the exact same scene state
  * machine and presentation flags; only the COM `this` object differs. */
+/* Menu/load state at a real Present.  Reads the same guest fields the [menu]
+ * entry probe uses, so the answer does not depend on that probe firing. */
+static void present_menu_state(unsigned frame){
+    if(!(frame==1u||frame==10u||frame==100u||frame==1000u||(frame%1000u)==0u))return;
+    uint32_t sing=0,flag=0,view=0,m20=0,m24=0,prog=0,phase=0,inload=0,lstate=0;
+    if(g.mem){
+        (void)guest_read32(g.mem,0x1b3fc98u,&sing);
+        (void)guest_read32(g.mem,0x1b3fc94u,&flag);
+        if(sing)(void)guest_read32(g.mem,sing+8u,&view);
+        (void)guest_read32(g.mem,0x1b39120u,&m20);
+        (void)guest_read32(g.mem,0x1b39124u,&m24);
+        (void)guest_read32(g.mem,0x1b39128u,&prog);
+        (void)guest_read32(g.mem,0x12e3561u,&inload);
+        (void)guest_read32(g.mem,0x12e3562u,&lstate);
+        (void)guest_read32(g.mem,0x1ba75f8u,&phase);
+    }
+    fprintf(stderr,"[menupresent] frame=%u singleton=%08x view=%08x flag94=%u "
+                   "mode=%u/%u prog=%u inload=%u lstate=%u phase=%u tries=%u\n",
+            frame,(unsigned)sing,(unsigned)view,(unsigned)(flag&0xffu),
+            (unsigned)m20,(unsigned)m24,(unsigned)prog,
+            (unsigned)(inload&0xffu),(unsigned)(lstate&0xffu),(unsigned)phase,
+            (unsigned)g.draw_attempts);
+    fflush(stderr);
+}
 static uint32_t present_common(CPU *c){
     if(g.phase!=2){d3d_fail("Present","Present requires EndScene",INVALID);return INVALID;}
     if(A(1)||A(2)||A(3)||A(4))return INVALID;
@@ -2311,8 +2339,10 @@ static uint32_t present_common(CPU *c){
      * frame is visible in a log at all. */
     ++g.frame_no;
     if(g.frame_no<=3u||(g.frame_no%100u)==0u)
-        fprintf(stderr,"[d3d9] Present: frame=%u draws=%u refused=%u rc=0x%lx\n",
-                g.frame_no,g.draw_calls,g.draw_refusals,(unsigned long)hr(rc));
+        fprintf(stderr,"[d3d9] Present: frame=%u draws=%u refused=%u tries=%u rc=0x%lx\n",
+                g.frame_no,g.draw_calls,g.draw_refusals,g.draw_attempts,
+                (unsigned long)hr(rc));
+    present_menu_state(g.frame_no);
 #if D9_CAPTURE_HOOK
     if(!rc){
         g.capture_present=1;g.capture_present_flags=A(4);
@@ -4247,8 +4277,9 @@ static uint32_t shader_gate(const char *method){
 static const D9ShaderPlan *multi_pass_plan(void){
     return g.ps&&g.ps->plan&&g.ps->plan->pass_count>1?g.ps->plan:NULL;
 }
-static void draw_primitive(CPU *c){draw_probe(c,"DrawPrimitive");
-    if(!obj(A(0),DEVICE)||g.phase!=1||(!g.declaration&&!g.fvf))RET(INVALID,4);
+static void draw_primitive(CPU *c){draw_probe(c,"DrawPrimitive");++g.draw_attempts;
+    if(!obj(A(0),DEVICE)||g.phase!=1||(!g.declaration&&!g.fvf)){
+        ++g.draw_refusals;RET(INVALID,4);}
     uint32_t gate=shader_gate("DrawPrimitive");if(gate!=OK)RET(gate,4);
     const D9ShaderPlan *plan=multi_pass_plan();
     int rc=plan?d9_draw_plan_passes(g.device,plan,&(D9PlanDraw){.type=A(1),.start=A(2),.primitives=A(3)})
@@ -4284,7 +4315,7 @@ static void draw_args_trace(const char *method,const char *where,
             g.tex1?"bound":"null",g.ib?"bound":"null",
             cop,carg1,carg2,aop,aarg1,aarg2,tc,s1op,g.last_diagnostic);
 }
-static void draw_indexed(CPU *c){draw_probe(c,"DrawIndexedPrimitive");
+static void draw_indexed(CPU *c){draw_probe(c,"DrawIndexedPrimitive");++g.draw_attempts;
     unsigned a1=A(1),a2=A(2),a3=A(3),a4=A(4),a5=A(5),a6=A(6);
     draw_args_trace("DrawIndexedPrimitive","pre",a1,a2,a3,a4,a5,a6);
     if(!obj(A(0),DEVICE)||g.phase!=1||(!g.declaration&&!g.fvf)||!g.ib||g.ib->lock_guest||!a4){
@@ -4296,7 +4327,7 @@ static void draw_indexed(CPU *c){draw_probe(c,"DrawIndexedPrimitive");
         snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"DrawIndexedPrimitive: %s",why);
         d3d_log("DrawIndexedPrimitive",g.last_diagnostic);
         draw_args_trace("DrawIndexedPrimitive","refused",a1,a2,a3,a4,a5,a6);
-        RET(INVALID,7);
+        ++g.draw_refusals;RET(INVALID,7);
     }
     uint32_t gate=shader_gate("DrawIndexedPrimitive");
     if(gate!=OK){draw_args_trace("DrawIndexedPrimitive","gate",a1,a2,a3,a4,a5,a6);RET(gate,7);}
@@ -4325,11 +4356,12 @@ static int indexed_up_geometry(unsigned type,unsigned primitives,unsigned *verti
 }
 /* DrawPrimitiveUP borrows stream zero; it does not change the bound stream,
  * index buffer, transforms, texture or render state. */
-static void draw_primitive_up(CPU *c){draw_probe(c,"DrawPrimitiveUP");
+static void draw_primitive_up(CPU *c){draw_probe(c,"DrawPrimitiveUP");++g.draw_attempts;
     unsigned type=A(1),primitives=A(2),stride=A(4),vertices=0;
     if(!obj(A(0),DEVICE)||g.phase!=1||(!g.declaration&&!g.fvf)||
        up_geometry(type,primitives,&vertices)||!stride||stride>4096u){
-        d3d_log("DrawPrimitiveUP","invalid scene, vertex format, primitive type/count or vertex stride");RET(INVALID,5);
+        d3d_log("DrawPrimitiveUP","invalid scene, vertex format, primitive type/count or vertex stride");
+        ++g.draw_refusals;RET(INVALID,5);
     }
     uint32_t gate=shader_gate("DrawPrimitiveUP");if(gate!=OK)RET(gate,5);
     void *data=ptr(A(3),(size_t)vertices*stride);
@@ -4339,10 +4371,11 @@ static void draw_primitive_up(CPU *c){draw_probe(c,"DrawPrimitiveUP");
                :d9_draw_primitive_up(g.device,type,primitives,data,stride);
     /* There is no bound vertex buffer to record; the decoded vertices are still
      * captured from the core. */
-    if(rc==D9_OK)capture_draw(type,0,primitives,0,0,0,0,0);
-    else snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"DrawPrimitiveUP: %s",d9_last_draw_diagnostic(g.device));
+    if(rc==D9_OK){capture_draw(type,0,primitives,0,0,0,0,0);++g.draw_calls;}
+    else{snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"DrawPrimitiveUP: %s",d9_last_draw_diagnostic(g.device));
+         ++g.draw_refusals;}
     RET(hr(rc),5);}
-static void draw_indexed_up(CPU *c){draw_probe(c,"DrawIndexedPrimitiveUP");
+static void draw_indexed_up(CPU *c){draw_probe(c,"DrawIndexedPrimitiveUP");++g.draw_attempts;
     unsigned type=A(1),min=A(2),count=A(3),primitives=A(4),fmt=A(6),stride=A(8),indices=0,used,isize;
     draw_args_trace("DrawIndexedPrimitiveUP","pre",type,min,count,primitives,fmt,stride);
     if(!obj(A(0),DEVICE)||g.phase!=1||(!g.declaration&&!g.fvf)||
@@ -4354,7 +4387,7 @@ static void draw_indexed_up(CPU *c){draw_probe(c,"DrawIndexedPrimitiveUP");
         else if(!count)why="NumVertices is zero";
         else if(fmt!=D9_INDEX16&&fmt!=D9_INDEX32)why="index format is neither D3DFMT_INDEX16 nor D3DFMT_INDEX32";
         else if(!stride||stride>4096u)why="vertex stride is zero or above 4,096";
-        d3d_log("DrawIndexedPrimitiveUP",why);RET(INVALID,9);
+        d3d_log("DrawIndexedPrimitiveUP",why);++g.draw_refusals;RET(INVALID,9);
     }
     uint32_t gate=shader_gate("DrawIndexedPrimitiveUP");
     if(gate!=OK){draw_args_trace("DrawIndexedPrimitiveUP","gate",type,min,count,primitives,fmt,stride);RET(gate,9);}
@@ -4366,8 +4399,9 @@ static void draw_indexed_up(CPU *c){draw_probe(c,"DrawIndexedPrimitiveUP");
     const D9ShaderPlan *plan=multi_pass_plan();
     int rc=plan?d9_draw_plan_passes(g.device,plan,&(D9PlanDraw){.type=type,.primitives=primitives,.indexed=1,.limited=1,.min=min,.count=count,.index_data=idesc,.index_format=fmt,.vertex_data=vdata,.vertex_stride=stride,.vertex_count=(unsigned)need})
                :d9_draw_indexed_primitive_up(g.device,type,min,count,primitives,idesc,fmt,vdata,stride);
-    if(rc==D9_OK)capture_draw(type,0,primitives,0,0,0,0,0);
-    else snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"DrawIndexedPrimitiveUP: %s",d9_last_draw_diagnostic(g.device));
+    if(rc==D9_OK){capture_draw(type,0,primitives,0,0,0,0,0);++g.draw_calls;}
+    else{snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"DrawIndexedPrimitiveUP: %s",d9_last_draw_diagnostic(g.device));
+         ++g.draw_refusals;}
     draw_args_trace("DrawIndexedPrimitiveUP","post",type,min,count,primitives,fmt,stride);
     RET(hr(rc),9);}
 

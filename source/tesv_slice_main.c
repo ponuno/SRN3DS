@@ -470,10 +470,16 @@ static int run(const char *exe, const char *root, uint64_t steps, size_t budget,
     /* The interpreter hook and activity() both go silent inside one long lifted
      * call, which is exactly what happens after device creation; this OS thread
      * keeps a time-based beat in the log so a live run never looks dead. */
+#ifdef __3DS__
     {
+        /* The host slice has no libctru threads; its beat comes from the
+         * interpreter hook and activity().  Only the device needs the OS
+         * thread, and the host build must still compile (measured: an
+         * unguarded threadCreate broke the tesv_slice host target). */
         Thread wd = threadCreate(device_watchdog_entry, NULL, 16 * 1024, 0x30, -1, true);
         fprintf(stderr, "[init] watchdog thread %s\n", wd ? "started" : "FAILED");
     }
+#endif
     /* Decoded-IR arena size. 4 MiB is the measured default; the accounting
      * reports the real footprint (arena + slot table + any retired arena), so
      * N3DS_IR_CACHE_MB is the number a profile chooses, not the raw arena. */
