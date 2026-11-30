@@ -133,6 +133,12 @@ Guest fault at 00000000: unmapped guest memory
     `Skyrim_N3DS_*.log` first and keep exactly one emulator instance.
   - No device frame or world is claimed.  The device must use a trimmed
     master; the host trim-ui path (gate at 72.7 s) still dies at `0x0`.
+* Negative (measured): INI toggles do not move the `0x0` fault.  With the
+  trim-ui root, `[BackgroundLoad] bUseBackgroundFileLoader=0` (read back as 0),
+  `bBackgroundCellLoads=0`, `[General] bUseOptimizedTextureLoading=0` and
+  `iNumHWThreads=1` (read back as 1) still reach the gate at ~64.6 s and then
+  die in the same thread-9 `0x0` stream fault.  It is therefore not the
+  background file loader, optimized texture loading or the HW thread count.
 * Async file I/O: `ReadFile` now honours `lpOverlapped` offsets and
   `CreateFileA` still **rejects** `FILE_FLAG_OVERLAPPED`.  Accepting the flag
   makes the engine take an async completion path that has no shim and faults
