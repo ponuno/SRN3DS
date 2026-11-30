@@ -3,6 +3,111 @@
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
+## Continuation 2026-11-30 (night, later): gate passes, post-gate NULL is a port bug
+
+The INI cache fix (previous section) makes `sStartingCell` resolve from the
+file.  Measured on the host cell path:
+
+```
+[ini] Get "General" "sStartingCell" -> "RiverwoodSleepingGiantInn" (file "Documents\My Games\Skyrim\Skyrim.INI")
+[menu] gate s0=500232cb len=25 "RiverwoodSleepingGiantIn" s1=... len=0 "" s2=... len=0 ""
+Guest fault at 00000000: unmapped guest memory
+[thread] id=11 start=00a4b4a0 terminated without returning (...)
+```
+
+* The gate's editor-ID lookup is **not** the failure: main continues past
+  `0x6982c0` into `0x431b00` (`inload=1`), while thread 11 dies.
+* The **full 249 MB master reproduces the same fault** (gate at `t=282 s`,
+  then the identical thread-11 NULL).  So the trimmed master is *not* the
+  cause of this layer.
+* Fault detail: block ring ends in `0xc9df30` (a 24-byte bounds-checked array
+  accessor) called from `0xce45d0` with `ecx=0x5711bbd0` (container) and
+  index `0x573e4001` — a value that looks like a byte offset (0x573e4000 + 1)
+  from the archive/stream path, not an array index.  The accessor returns 0
+  (`jae`), the caller dereferences `[ebp+0x10]` with `ebp=0`.
+* `0xce45d0` calls `0xcec3b0`, compares a `u16` at `[esi+0x18]`, then
+  `[ecx+0x34]`/`[ecx+0x98]` virtuals; the bad index arrives as its 4th stack
+  argument (`[esp+0x60]`).  This is the archive/BSA read path, not the form
+  table.
+* Trim experiment: `esm_trim.py --keep-form` was added; `0x7` (Player NPC) is
+  real and now kept, `0x14` (PlayerRef) is not in the master (runtime-created).
+  Keeping `0x7` is **not** proven: that configuration waited forever on
+  semaphore `h=537` in `0x690f90` before the gate, so it is not the shipping
+  trim.  The no-player trim is restored at `E:\harness_cell\Data\Skyrim.esm`
+  (`skyrim_trim_noplayer.esm` is the same file).
+* Startup AOT: a 60 s `N3DS_PC_HIST=1`+`N3DS_PC_RING=1` window (48 buckets,
+  443,547,914 block entries) mapped to 281 slice functions; `tools/ir_select.py
+  --limit 400 --aot-bytes 2 MiB --force-aot 0x9a4af0,0xa90d10` produced 283
+  AOT functions (1.15 MiB projected, `partition: OK`, `lifted 283 rejected 0`)
+  in `E:\Skyrim_N3DS_build\cell_top400\gen`.  Note: the histogram needs the
+  **PC ring** enabled too, otherwise `guest_pc_ring_note` never runs and the
+  dump is empty; `run_host_tests`/`fast_slice` set it, the ad-hoc driver did not.
+* Azahar: a 96x8 `.3dsx` from `gen_cell02` boots (SRV/APT calls at t=3.9 s,
+  no exception).  A top-400 build (`Skyrim_N3DS_tesv_azcell400.3dsx`,
+  4,632,312 B) ran for ~10 min: `[beat] t=2289s`, `frame=79440`,
+  `Present: frame=8700 draws=0 refused=17397`, `singleton=0`, IP samples
+  `0x7712bf/0x644170/0xba0d2a/0xa4b0f7` — still in the loading path, no world.
+  It was stopped to free the CPU for the host diagnostics below.  The device
+  beat's 64-bit fields are garbled (`blocks=7.4e17`, `host=1.7e15`) by the known
+  `sp8=` 4-byte stack misalignment, so only the 32-bit fields are trustworthy.
+* BSA discriminator: with an empty `[Archive]` the gate still resolves and the
+  run proceeds further, but faults at `0x000000a0` (after opening
+  `Interface/Exported/HUDMenu.gfx` and three `0x4352d0(1)` load calls).  The
+  post-gate `0x00000000` fault is therefore specific to the archive/BSA read
+  path, not to the cell lookup or the trim.
+  `TESV_BSA_OVERLAY=0` reproduces the `0x0` fault, so the shim overlay is not
+  the cause; the engine's own archive read is.
+* **Loose data is the fastest bypass (measured).**  New
+  `tools/bsa_extract.py` (PC side) extracted Interface (191 files), ShadersFX
+  (123), the 175 cell NIFs and the two referenced DDS files (491 files,
+  36,992,358 B; Interface/Shaders/ShadersFX/NIFs) into
+  `E:\harness_loose\Data`.  With that root and an
+  empty archive list the gate is reached in **5.8 s** (trimmed master) instead
+  of 140 s with BSAs, and in **90 s** with the full master (vs 282 s
+  full+BSAs).  So the BSA directory walk dominates the startup, not the cell.
+* The trimmed master + loose data then faults at `0xa0` in the UI/GFx layer
+  (`HUDMenu.gfx` opens, `saved this` type 2, pc ring `0x71f540/0x42f129`), so
+  the trim is missing a form the HUD path needs.  The **full master + loose
+  data passes the gate** (`[d3d9] Present: frame=100 draws=0 refused=100`, then
+  cell-load `CreateVertexBuffer/CreateIndexBuffer` + VirtualAlloc + sync), but
+  a longer run faults at **`0x98`** (t=107 s) with `ecx=0`, `eax=1`, pc ring
+  `0xaf5656..0xaf58d1` (GFx) → `0x7482e4`, and a bogus `saved this=18200000`
+  (`0x18200000` is a size/flag, not a pointer).  The player-trim + loose run
+  reproduces `0x98`, so this is the next layer after the archive path, not a
+  missing player.  No world frame is claimed.
+* Two independent blockers are now named: the engine's **BSA read path**
+  (`0x0` at the block-index accessor) and the **loose/UI cell-load path**
+  (`0x98`/`0xa0`, type confusion in the GFx/stream code).  The startup work is
+  still valid: loose data removes the 140 s archive walk.
+* Async file I/O: `ReadFile` now honours `lpOverlapped` offsets and
+  `CreateFileA` still **rejects** `FILE_FLAG_OVERLAPPED`.  Accepting the flag
+  makes the engine take an async completion path that has no shim and faults
+  at `0x8` during BSA open (3 s), so the flag must stay refused until a real
+  event/completion implementation lands.
+
+## Continuation 2026-11-30 (night): INI cache swapped the two profile files
+
+Found while making `sStartingCell` work on the host cell path.
+
+* `win32_ini_cache_lookup()` skipped a cache slot when the names **matched**
+  (`if(!icmp(cached,name))continue;`).  With both profile files preloaded, a
+  request for `Documents\My Games\Skyrim\Skyrim.INI` returned the
+  `SkyrimPrefs.ini` buffer (and vice versa).  Measured: the parser found
+  `[General]` (`found=1`) but the candidate keys were `fBrightLightColorB`,
+  `iStoryManagerLoggingEvent`, … i.e. the Prefs file; `sStartingCell`,
+  `sLanguage` and `[Archive]` therefore always read as defaults.
+* The same path also allocated the cache copy as `len+1`; the
+  `TESV_INI_OVERLAY` merge appends a `[General]` block in place, so setting an
+  overlay overflowed the heap and killed the host run with
+  `0xC0000374` (ntdll heap corruption).  The copy is now `INI_MAX_BYTES`.
+* Fix in `source/win32_shims.c`; regression in
+  `tests/win32_ini_overlay_smoke.c` preloads two INIs and asserts each name is
+  served its own file (fails before the fix), with `win32_ini_cache_probe()` /
+  `win32_test_set_root()` test hooks.  `-Only ini_overlay` passes.
+* Effect: the engine now reads the real `Skyrim.INI` (language, `[Archive]`,
+  `sStartingCell`).  Device runs are affected too; re-measure the device
+  startup after this fix rather than reusing older timings.
+
 ## Continuation 2026-11-30 (later): data path moves to the PC - first cell reached, trimmed master, next fault
 
 Direction changed: instead of more AOT, the PC prepares the data and the

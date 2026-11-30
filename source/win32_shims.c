@@ -412,6 +412,13 @@ static void va_shutdown(void);
 static void mappings_shutdown(void);
 static int mapping_close(uint32_t h);
 static void ov_shutdown(void);
+/* Test-only: path_for() needs a root, but the unit tests have no GuestMemory.
+ * Configure the sandbox fields directly; no heap or guest pointer is touched. */
+void win32_test_set_root(const char *dir){
+    if(!dir||!*dir)return;
+    snprintf(root,sizeof root,"%s",dir);
+    snprintf(cwd,sizeof cwd,"%s",dir);
+}
 int win32_init(GuestMemory *m,uint32_t bytes,const char *game_root) {
     if(mem || !m || !game_root || !*game_root || strlen(game_root)>=sizeof root || !bytes)return -1;
     if(heap_create(&heap,m,0x20000000u,bytes))return -1;
@@ -2550,7 +2557,8 @@ static int file_trace_path(const char *p){
 }
 static void create_file(CPU *c,const char *name){
     uint32_t access=A(1),share=A(2),disp=A(4),flags=A(5);
-    if((access&~ACCESS_ALLOWED) || share>3 || disp<1 || disp>5 || (flags&0x40000000u) || A(6))
+    if((access&~ACCESS_ALLOWED) || share>3 || disp<1 || disp>5 ||
+       (flags&0x40000000u) || A(6))
         FAIL(ERR_INVALID_PARAMETER,INVALID_HANDLE,7);
     int rd=access==0 || (access&0x80000000u)!=0;
     int wr=(access&0x40000000u)!=0;
@@ -2636,20 +2644,43 @@ static void s_ReadFile(CPU *c){
     uint32_t h=A(0);FILE *f=file_for(h);OvFile *vf=vfile_for(h);uint32_t n=A(2),bytes=A(3);
     if(!f && !vf)FAIL(ERR_INVALID_HANDLE,0,5);
     if(!file_can_read[h-0x100])FAIL(ERR_ACCESS_DENIED,0,5);
-    if(A(4) || !bytes || !guest_ptr(mem,bytes,4) || (n&&!guest_ptr(mem,A(1),n)))FAIL(ERR_INVALID_PARAMETER,0,5);
-    M32(bytes)=0;
+    /* TESV reads BSA entries positionally with an OVERLAPPED offset.  The
+     * old shim refused every lpOverlapped call, so the engine parsed whatever
+     * was left in the destination buffer (a pointer value became a block
+     * index: post-gate NULL at 0xce45d0).  Honour Offset/OffsetHigh; the
+     * handles are synchronous, so the read completes before we return. */
+    uint32_t ov=A(4);
+    int64_t ov_off=-1;
+    if(ov){
+        if(!guest_ptr(mem,ov,0x14))FAIL(ERR_INVALID_PARAMETER,0,5);
+        uint32_t lo=M32(ov+8),hi=M32(ov+0xc);
+        ov_off=(int64_t)(((uint64_t)hi<<32)|lo);
+        { static unsigned n_ov; if(n_ov<8u){++n_ov;
+            uint32_t hi_=h-0x100;
+            fprintf(stderr,"[readfile-ov] h=%03x off=%lld n=%lu path=%s\n",
+                    (unsigned)h,(long long)ov_off,(unsigned long)n,
+                    hi_<MAX_FILES&&file_path[hi_]?file_path[hi_]:"-"); } }
+    }
+    if((!bytes && !ov) || (bytes && !guest_ptr(mem,bytes,4)) ||
+       (n&&!guest_ptr(mem,A(1),n)))FAIL(ERR_INVALID_PARAMETER,0,5);
+    if(bytes)M32(bytes)=0;
+    if(ov){M32(ov)=0;M32(ov+4)=0;}
     if(vf){
+        if(ov_off>=0)vf->pos=(uint64_t)ov_off;
         void *dst=guest_ptr(mem,A(1),n);uint32_t staged=0;
         if(stream_host_note_read && vf->pos<0x100000000ull &&
            stream_host_note_read(file_path[h-0x100],(uint32_t)vf->pos,dst,n,&staged)){
-            vf->pos+=staged;M32(bytes)=staged;
+            vf->pos+=staged;
+            if(bytes)M32(bytes)=staged;
+            if(ov)M32(ov+4)=staged;
             io_note(h,file_path[h-0x100],n,staged,file_caller(c));
             if(n>=65536u){static unsigned io;if(io<80u){++io;fprintf(stderr,"[io] stream read %lu bytes -> %u\n",(unsigned long)n,staged);}}
             set_error(c,0);RET(1,5);
         }
         int got=ov_file_read(vf,dst,n);
         if(got<0)FAIL(ERR_READ_FAULT,0,5);
-        M32(bytes)=(uint32_t)got;
+        if(bytes)M32(bytes)=(uint32_t)got;
+        if(ov)M32(ov+4)=(uint32_t)got;
         io_note(h,file_path[h-0x100],n,(uint32_t)got,file_caller(c));
         if(n>=65536u){static unsigned io;if(io<80u){++io;fprintf(stderr,"[io] bsa read %lu bytes -> %d\n",(unsigned long)n,got);}}
         if(file_trace_on() && file_trace_path(file_path[h-0x100])){
@@ -2662,7 +2693,10 @@ static void s_ReadFile(CPU *c){
         }
         set_error(c,0);RET(1,5);
     }
-    size_t read=n?fread(guest_ptr(mem,A(1),n),1,n,f):0;M32(bytes)=(uint32_t)read;
+    if(ov_off>=0 && file_seek(f,ov_off,SEEK_SET))FAIL(ERR_READ_FAULT,0,5);
+    size_t read=n?fread(guest_ptr(mem,A(1),n),1,n,f):0;
+    if(bytes)M32(bytes)=(uint32_t)read;
+    if(ov)M32(ov+4)=(uint32_t)read;
     { uint32_t hi=A(0)-0x100;
       io_note(A(0),hi<MAX_FILES?file_path[hi]:NULL,n,(uint32_t)read,file_caller(c)); }
     if(n>=65536u){static unsigned io;if(io<80u){++io;fprintf(stderr,"[io] read %lu bytes -> %lu\n",(unsigned long)n,(unsigned long)read);}}
@@ -3736,7 +3770,7 @@ static struct { char name[160]; char *data; size_t len; int fetched; } ini_cache
 static unsigned ini_cache_n;
 static char *ini_cache_lookup(const char *name,size_t *len){
     for(unsigned i=0;i<ini_cache_n;++i){
-        if(!icmp(ini_cache[i].name,name))continue;
+        if(icmp(ini_cache[i].name,name))continue;
         if(!ini_cache[i].data){
             if(!ini_cache[i].fetched){
                 ini_cache[i].fetched=1;
@@ -3747,7 +3781,11 @@ static char *ini_cache_lookup(const char *name,size_t *len){
             }
             if(!ini_cache[i].data)return NULL;
         }
-        char *copy=malloc(ini_cache[i].len+1);
+        /* The caller may append the TESV_INI_OVERLAY [General] block in place
+         * (ini_overlay_merge), so the copy must have INI_MAX_BYTES capacity,
+         * not just the file length + 1.  Allocating len+1 overflowed the heap
+         * and killed the host run silently the moment an overlay was set. */
+        char *copy=malloc(INI_MAX_BYTES);
         if(!copy)return NULL;
         memcpy(copy,ini_cache[i].data,ini_cache[i].len);
         copy[ini_cache[i].len]=0;
@@ -3781,6 +3819,19 @@ static char *ini_read(const char *name,size_t *len){
     char *buf=ini_read_raw(name,len);
     if(buf)ini_overlay_merge(name,buf,len);
     return buf;
+}
+/* Test hook: resolve one profile INI through the same cache lookup the guest
+ * API uses, so a test can prove each name is served its own file. */
+int win32_ini_cache_probe(const char *name,char *out,size_t cap){
+    if(!name||!out||!cap)return -1;
+    win32_ini_cache_preload(name);
+    size_t len=0;
+    char *buf=ini_read_raw(name,&len);
+    if(!buf)return -1;
+    size_t n=len<cap?len:cap-1;
+    memcpy(out,buf,n);out[n]=0;
+    free(buf);
+    return (int)n;
 }
 static char *trim(char *s){while(*s==' '||*s=='\t')++s;char *e=s+strlen(s);while(e>s&&(e[-1]==' '||e[-1]=='\t'||e[-1]=='\r'||e[-1]=='\n'))*--e=0;return s;}
 static int is_section(const char *line,const char *want){
@@ -4029,8 +4080,8 @@ static void s_GetPrivateProfileStringA(CPU *c){
     if(ini_trace_on()){
         char from_ov[INI_OV_VAL_MAX];
         int via=ini_overlay_lookup(section,key,from_ov,sizeof from_ov);
-        ini_log("[ini] Get \"%s\" \"%s\" -> \"%s\"%s%s\n",section,key,out,
-                v.hit?"":" (default)",via?" (overlay)":"");
+        ini_log("[ini] Get \"%s\" \"%s\" -> \"%s\"%s%s (file \"%s\")\n",section,key,out,
+                v.hit?"":" (default)",via?" (overlay)":"",name?name:"");
     }
     set_error(c,0);RET((uint32_t)v.used,6);
 }

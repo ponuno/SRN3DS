@@ -108,6 +108,8 @@ def main():
     ap.add_argument("--cell", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--keep-sig", default=",".join(DEFAULT_KEEP))
+    ap.add_argument("--keep-form", action="append", default=[], metavar="FORMID",
+                    help="extra FormID to keep (hex, e.g. 0x7); a kept reference also keeps its base")
     args = ap.parse_args()
 
     fh = open(args.plugin, "rb")
@@ -144,6 +146,15 @@ def main():
                         if base2:
                             keep.add(base2)
     keep_sigs = {s.strip().encode("latin-1") for s in args.keep_sig.split(",") if s.strip()}
+    # Extra roots such as the player NPC (0x7) and PlayerRef (0x14): the
+    # start-cell gate places the player, and a trimmed master without those
+    # forms made the engine dereference NULL right after 0x6982c0 resolved.
+    for value in args.keep_form:
+        fid = int(value, 16)
+        keep.add(fid)
+        rec = refs.get(fid)
+        if rec and rec[1]:
+            keep.add(rec[1])
 
     def copy_node(pos, end):
         sig = d[pos:pos + 4]

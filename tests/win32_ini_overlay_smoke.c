@@ -154,6 +154,23 @@ int main(void) {
         CHECK(win32_ini_overlay_merge_text("sStartingCell=X", NAME, work, 4096, &n) == -1);
     }
 
+    /* --- cache lookup: every preloaded name is served its own file ------ */
+    {
+        static char a[512], b[512], here[512];
+        CHECK(_fullpath(here, ".", sizeof here) != NULL);
+        win32_test_set_root(here);
+        write_file("probe_a.ini", "[General]\nMarker=AAA\n");
+        write_file("probe_b.ini", "[General]\nMarker=BBB\n");
+        CHECK(win32_ini_cache_probe("probe_a.ini", a, sizeof a) > 0);
+        CHECK(win32_ini_cache_probe("probe_b.ini", b, sizeof b) > 0);
+        /* A name match must not skip the slot (the old lookup returned the
+         * *other* preloaded INI, which swapped Skyrim.INI and SkyrimPrefs.ini). */
+        CHECK(strstr(a, "Marker=AAA") != NULL);
+        CHECK(strstr(b, "Marker=BBB") != NULL);
+        remove("probe_a.ini");
+        remove("probe_b.ini");
+    }
+
     /* Evidence: the effective [General] block the engine's settings loader
      * (0x691410) would parse for the world-entry experiment. */
     merge("sStartingCell=RiverwoodSleepingGiantInn", NAME);

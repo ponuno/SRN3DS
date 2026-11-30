@@ -88,6 +88,12 @@ void n3ds_io_dump(FILE *f);
  * from RAM.  The engine reads its profile late in boot, after the device fs
  * layer is saturated with handles the engine never releases. */
 void win32_ini_cache_preload(const char *name);
+/* Test hook: read one profile INI through the cache lookup used by the guest
+ * profile API.  Returns the byte length copied, or -1 when unavailable. */
+int win32_ini_cache_probe(const char *name,char *out,size_t cap);
+/* Test hook: configure only the sandbox root/cwd that path_for() uses, so a
+ * unit test can exercise file-backed profile reads without a guest heap. */
+void win32_test_set_root(const char *dir);
 /* Host-call watchdog: the lift runtime times every guest -> host call with
  * these two so the beats can separate "the guest is computing" from "the guest
  * is inside one slow shim".  TESV_SLOW_CALL_MS (default 500) sets the threshold
