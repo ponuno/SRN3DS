@@ -1307,6 +1307,16 @@ static void s_CreateThread(CPU *c) {
      * thread is gone but main spins forever in 0x690f90.  Defer only that
      * Windows-ordered caller; the body runs at the next yield or its
      * ResumeThread. */
+    {
+        static unsigned created;
+        if (created < 24u) {
+            ++created;
+            fprintf(stderr, "[thread] CreateThread h=%03x start=%08x flags=%u suspends=%u\n",
+                    (unsigned)t->handle, (unsigned)t->start, (unsigned)flags,
+                    (unsigned)t->suspends);
+            fflush(stderr);
+        }
+    }
     if (!t->suspends) {
         if (M32(c->r[4]) == 0x00a4b53bu) { if (!t->in_ready) enqueue(t); }
         else activate(t);
@@ -1340,6 +1350,19 @@ uint32_t win32_thread_begin(uint32_t start, uint32_t param, uint32_t stack, uint
         if (t->region_base) guest_unmap(mem, t->region_base);
         memset(t, 0, sizeof *t);
         return 0;
+    }
+    {
+        /* Bounded lifecycle trace: six workers stay suspended on this guest
+         * and the loader thread waits on semaphore 0x504 forever, so the
+         * question is whether ResumeThread is ever called. */
+        static unsigned created;
+        if (created < 24u) {
+            ++created;
+            fprintf(stderr, "[thread] create h=%03x start=%08x flags=%u suspends=%u\n",
+                    (unsigned)t->handle, (unsigned)t->start, (unsigned)flags,
+                    (unsigned)t->suspends);
+            fflush(stderr);
+        }
     }
     if (!t->suspends) activate(t);
     return t->handle;
@@ -1378,6 +1401,16 @@ static void s_ResumeThread(CPU *c) {
     if (!t) FAIL(ERR_INVALID_HANDLE, 0xffffffffu, 1);
     uint32_t previous = t->suspends;
     if (t->suspends) --t->suspends;
+    {
+        static unsigned resumed;
+        if (resumed < 24u) {
+            ++resumed;
+            fprintf(stderr, "[thread] resume h=%03x prev=%u now=%u state=%u\n",
+                    (unsigned)h, (unsigned)previous, (unsigned)t->suspends,
+                    (unsigned)t->state);
+            fflush(stderr);
+        }
+    }
     set_error(c, 0);
     /* ResumeThread on an already-runnable thread returns immediately on
      * Windows; it does not switch to it.  Switching here delayed the caller
