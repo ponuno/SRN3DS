@@ -75,10 +75,34 @@ Guest fault at 00000000: unmapped guest memory
   (`0x18200000` is a size/flag, not a pointer).  The player-trim + loose run
   reproduces `0x98`, so this is the next layer after the archive path, not a
   missing player.  No world frame is claimed.
-* Two independent blockers are now named: the engine's **BSA read path**
-  (`0x0` at the block-index accessor) and the **loose/UI cell-load path**
-  (`0x98`/`0xa0`, type confusion in the GFx/stream code).  The startup work is
-  still valid: loose data removes the 140 s archive walk.
+* Two independent blockers were named at that point: the engine's **BSA read
+  path** (`0x0` at the block-index accessor) and the **loose/UI cell-load path**
+  (`0x98`/`0xa0`).  The second one is now explained: `tools/bsa_extract.py`
+  ignored the **archive-level 0x4 compression flag** and the **embedded name**
+  (Textures.bsa flags 0x107, Meshes.bsa 0x87), so every loose NIF/DDS was the
+  raw zlib stream (with its 4-byte original-size prefix) or a name-prefixed
+  blob.  The first two extracted NIFs began `bd 57 00 00 78 9c`, not
+  `Gamebryo File Format`.  After the fix a probe entry is a real
+  `Gamebryo File Format, Ve…` NIF (22,461 B) and a `DDS ` texture (43,848 B).
+  The `0xa0`/`0x98` faults were therefore caused by the malformed loose data.
+* The corrected extractor (archive-level 0x4 compression, full 32-bit offsets,
+  embedded name when 0x100) extracted **73,467/73,470** entries
+  (7,576,094,682 B; three Markarth `.txt` entries fail with a truncated
+  stream).  Probe entries are a real `Gamebryo File Format` NIF (22,461 B)
+  and a `DDS ` texture (43,848 B).
+* Re-run of the full master + valid loose data, with `Data\Strings` linked:
+  - the missing `Strings` directory was a real fault: without it the run died
+    at `0x8` with `ebp` pointing at the `.data` string `"ENGLISH"`;
+  - with it the run reaches `0x6982c0`/`gate s0` (same 25-char name) and then
+    faults at `0x0` on thread 9 with **the same stream chain**
+    (`frame[+78]=0xcd73fc`, accessor `0xc9df30`, caller `0xce45d0`), even
+    though the root contains **no `.bsa` at all**.  `0xce45d0` ends in
+    `ret 0x28` (10 arguments) and the caller pushes 10, so the signature is
+    not the mismatch; its 5th argument (from the streaming request struct) is
+    a buffer pointer/size where the callee indexes a block table.
+  - So the `0x0` blocker is a **port stream/request bug**, not the archive
+    reader; the archive path has its own, separate failure.  No world frame is
+    claimed.
 * Async file I/O: `ReadFile` now honours `lpOverlapped` offsets and
   `CreateFileA` still **rejects** `FILE_FLAG_OVERLAPPED`.  Accepting the flag
   makes the engine take an async completion path that has no shim and faults

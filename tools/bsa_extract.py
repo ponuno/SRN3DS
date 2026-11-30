@@ -92,19 +92,36 @@ def main() -> int:
     hands = {}
     for key in keys:
         arch, (h, size, off_field, _fi, _fname) = index[key]
-        off = off_field & OFFSET_MASK
-        compressed = bool(off_field & COMPRESSED_BIT)
+        # Retail v104 archives mark compression at the *archive* level (0x4).
+        # The 0x40000000 bit is NOT a per-file flag here: Textures.bsa is
+        # 1.39 GB, so that bit is real offset data (0x4CD31EA9 is a valid
+        # record offset whose payload starts with the embedded name).
+        off = off_field
+        compressed = bool(arch.flags & 0x4)
         f = hands.get(arch.path)
         if f is None:
             f = open(arch.path, "rb")
             hands[arch.path] = f
         try:
             f.seek(off)
-            stored = f.read(size)
-            if len(stored) != size:
-                raise ValueError(f"short read {len(stored)}/{size}")
+            data_off = off
+            data_size = size
+            if arch.embedded:
+                # v104 embedded-name archives store the length-prefixed name
+                # at the record offset; the file data starts after it and the
+                # record size includes the name.  Reading from `off` wrote the
+                # name prefix into every extracted NIF/DDS.
+                nb = f.read(1)
+                if len(nb) != 1 or nb[0] == 0 or 1 + nb[0] > size:
+                    raise ValueError("bad embedded name")
+                data_off = off + 1 + nb[0]
+                data_size = size - (1 + nb[0])
+            f.seek(data_off)
+            stored = f.read(data_size)
+            if len(stored) != data_size:
+                raise ValueError(f"short read {len(stored)}/{data_size}")
             if compressed:
-                if size < 4:
+                if data_size < 4:
                     raise ValueError("compressed entry has no original size")
                 original = u32(stored, 0)
                 raw = zlib.decompress(stored[4:])
