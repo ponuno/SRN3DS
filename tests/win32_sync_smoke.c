@@ -357,7 +357,15 @@ int main(void) {
     CHECK_EQ(call(release_sem, args, 3), 0);
     CHECK_EQ(last_error(), 6);
 
+    /* The named mutex has three open handles (create, open, create-existing);
+     * closing one must keep the object alive, as on Windows. */
     CHECK_EQ(win32_sync_close(named), 1);
+    args[0] = 0; args[1] = 0; args[2] = nm;
+    uint32_t again = call(open_mutex, args, 3);
+    CHECK(again != 0);                                 /* name still exists */
+    CHECK_EQ(win32_sync_close(again), 1);
+    CHECK_EQ(win32_sync_close(named), 1);
+    CHECK_EQ(win32_sync_close(named), 1);              /* last handle frees */
     CHECK_EQ(win32_sync_close(named), 0);
     CHECK_EQ(win32_sync_close(0x1234), 0);
     CHECK_EQ(win32_sync_close(0), 0);

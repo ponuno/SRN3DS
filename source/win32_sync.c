@@ -50,6 +50,7 @@ typedef struct {
     uint8_t kind;
     char name[MAX_NAME];            /* empty = unnamed */
     uint32_t owner, recursion;      /* mutex: owner thread id, recursion depth */
+    uint32_t handles;               /* open handle count; the slot frees at 0 */
     int32_t count, maximum;         /* semaphore */
     uint8_t manual, signaled;       /* event */
 } SyncObject;
@@ -140,6 +141,7 @@ static int new_object(unsigned kind, const char *name) {
         SyncObject *o = &objects[i];
         memset(o, 0, sizeof *o);
         o->kind = (uint8_t)kind;
+        o->handles = 1;   /* Windows objects live while any handle is open */
         if (name) memcpy(o->name, name, strlen(name) + 1);
         fprintf(stderr, "[sync] create h=%03x kind=%u name=\"%s\" obj=%p thread=%lu\n",
                 (unsigned)(WIN32_SYNC_HANDLE_BASE + i), kind,
@@ -342,7 +344,7 @@ static void s_CreateMutexA(CPU *c) {
     if (name_arg(A(2), name)) FAIL(ERR_INVALID_PARAMETER, 0, 3);
     if (name[0]) {
         int i = find_named(OBJ_MUTEX, name);
-        if (i >= 0) { set_error(c, ERR_ALREADY_EXISTS); RET(WIN32_SYNC_HANDLE_BASE + (uint32_t)i, 3); }
+        if (i >= 0) { ++objects[i].handles; set_error(c, ERR_ALREADY_EXISTS); RET(WIN32_SYNC_HANDLE_BASE + (uint32_t)i, 3); }
     }
     int i = new_object(OBJ_MUTEX, name[0] ? name : NULL);
     if (i < 0) FAIL(ERR_NOT_ENOUGH_MEMORY, 0, 3);
@@ -355,6 +357,7 @@ static void s_OpenMutexA(CPU *c) {
     if (name_arg(A(2), name) || !name[0]) FAIL(ERR_INVALID_PARAMETER, 0, 3);
     int i = find_named(OBJ_MUTEX, name);
     if (i < 0) FAIL(ERR_FILE_NOT_FOUND, 0, 3);
+    ++objects[i].handles;
     set_error(c, 0);
     RET(WIN32_SYNC_HANDLE_BASE + (uint32_t)i, 3);
 }
@@ -373,7 +376,7 @@ static void s_CreateSemaphoreA(CPU *c) {
     if (initial < 0 || maximum < 0 || (maximum && initial > maximum)) FAIL(ERR_INVALID_PARAMETER, 0, 4);
     if (name[0]) {
         int i = find_named(OBJ_SEMAPHORE, name);
-        if (i >= 0) { set_error(c, ERR_ALREADY_EXISTS); RET(WIN32_SYNC_HANDLE_BASE + (uint32_t)i, 4); }
+        if (i >= 0) { ++objects[i].handles; set_error(c, ERR_ALREADY_EXISTS); RET(WIN32_SYNC_HANDLE_BASE + (uint32_t)i, 4); }
     }
     int i = new_object(OBJ_SEMAPHORE, name[0] ? name : NULL);
     if (i < 0) FAIL(ERR_NOT_ENOUGH_MEMORY, 0, 4);
@@ -394,6 +397,7 @@ static void s_OpenSemaphoreA(CPU *c) {
     if (name_arg(A(2), name) || !name[0]) FAIL(ERR_INVALID_PARAMETER, 0, 3);
     int i = find_named(OBJ_SEMAPHORE, name);
     if (i < 0) FAIL(ERR_FILE_NOT_FOUND, 0, 3);
+    ++objects[i].handles;
     set_error(c, 0);
     RET(WIN32_SYNC_HANDLE_BASE + (uint32_t)i, 3);
 }
@@ -430,7 +434,7 @@ static void s_CreateEventA(CPU *c) {
     if (name_arg(A(3), name)) FAIL(ERR_INVALID_PARAMETER, 0, 4);
     if (name[0]) {
         int i = find_named(OBJ_EVENT, name);
-        if (i >= 0) { set_error(c, ERR_ALREADY_EXISTS); RET(WIN32_SYNC_HANDLE_BASE + (uint32_t)i, 4); }
+        if (i >= 0) { ++objects[i].handles; set_error(c, ERR_ALREADY_EXISTS); RET(WIN32_SYNC_HANDLE_BASE + (uint32_t)i, 4); }
     }
     int i = new_object(OBJ_EVENT, name[0] ? name : NULL);
     if (i < 0) FAIL(ERR_NOT_ENOUGH_MEMORY, 0, 4);
@@ -444,6 +448,7 @@ static void s_OpenEventA(CPU *c) {
     if (name_arg(A(2), name) || !name[0]) FAIL(ERR_INVALID_PARAMETER, 0, 3);
     int i = find_named(OBJ_EVENT, name);
     if (i < 0) FAIL(ERR_FILE_NOT_FOUND, 0, 3);
+    ++objects[i].handles;
     set_error(c, 0);
     RET(WIN32_SYNC_HANDLE_BASE + (uint32_t)i, 3);
 }
@@ -521,6 +526,15 @@ const FnEntry *win32_sync_lookup(uint32_t addr) {
 int win32_sync_close(uint32_t handle) {
     int i = obj_index(handle);
     if (i < 0 || objects[i].kind == OBJ_FREE) return 0;
+    if (objects[i].handles > 1u) {
+        /* Windows objects are handle-refcounted: closing one of several open
+         * handles must not free the object (and must not let the slot be
+         * reused under a thread that is still waiting on it). */
+        --objects[i].handles;
+        fprintf(stderr, "[sync] close h=%03x (handles left %u)\n",
+                (unsigned)handle, objects[i].handles);
+        return 1;
+    }
     fprintf(stderr, "[sync] close h=%03x kind=%u name=\"%s\" obj=%p thread=%lu\n",
             (unsigned)handle, objects[i].kind,
             objects[i].name[0] ? objects[i].name : "-", (void *)&objects[i],
