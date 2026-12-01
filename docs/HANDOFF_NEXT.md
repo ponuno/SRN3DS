@@ -499,6 +499,28 @@ agent's host run with a different gen (`cell_fcd3`) drew 6,357 primitives at
 frame 2,100 - i.e. host rendering depends on the profile/tree, another reason
 the two sides must be compared on the same tree.
 
+### Same-tree comparison: host runs the pool init, device blocks before it (20:3x)
+
+Host on the **same BSA tree** (`-Root E:\azahar_sd\Skyrim`): `0x699960`,
+`0x699100` and `release h=504` all happen at t=127 ms, in this order:
+
+```text
+00f500f0 (intro)              t=12.7 ms
+00649820 from=0069db92        (sub-init, returns in ~1 ms)
+00690f90 from=0069dcd5
+008e1950 from=0069dcda
+00691410 from=0069dd79        (spawns the init task -> release h=504, thread 9)
+```
+
+The device enters `00649820 from=0069db92` (t=482.6 ms) and never enters
+`0078a0a0` - the instruction right after that call returns - nor `00690f90`,
+`008e1950`, `00691410`.  So on the device **main is stuck inside `0x649820`**,
+the sub-init that on the host completes in about a millisecond.
+`0x649820` calls a dozen managers (`0x644e50`, `0x6470d0`, `0x64b720`,
+`0x64b640`, `0x64f0c0`, `0xbbaa90`, `0x64e9d0`, `0xba7b40`, `0xbbedc0`,
+`0xbbb1d0`, `0x649520`, `0x648f20`, `0x648f70`); those entries were added to the
+trace (`d035c9c`) to name the one that blocks.
+
 ### Runtime fix: a thread body returning to -1 now exits the thread (18:5x)
 
 `n3ds_rt_dispatch()` was executing `0xffffffff` as guest code.  The clean-room
