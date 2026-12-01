@@ -77,6 +77,24 @@ request the New3DS 178 MiB region, which is what the 96x24 profile and
 show `[guest] newlib arena` near 96 MiB; otherwise the 178 MiB request was not
 granted.
 
+### Next lever if dec02c still runs out: the archive list
+
+The device `Skyrim.ini` mounts nine archives:
+
+```
+sResourceArchiveList = Misc, Shaders, Textures, Interface, Animations, Meshes, Sounds
+sResourceArchiveList2 = Voices, VoicesExtra
+```
+
+Measured on device: parsing them costs ~10.4 s (Misc 0.7, Textures 1.4,
+Animations 1.0, Meshes 3.0, Sounds 1.2, Voices 3.4) and every miss scans all
+nine (`resolve 'NullStream'` took 10.9 s).  Their in-memory indexes are part of
+the ~23 MiB non-guest newlib usage that starves `page_back`; the menu path only
+needs `Interface` (SWFs/fonts), `Shaders`, and possibly `Misc` (scripts).
+Trimming the two archive lists to those is the next one-variable test if
+dec02c still hits a host-heap `calloc` wall; it also cuts ~10 s and one 10.9 s
+resolve from every run.
+
 No menu/frame claim without `00876f60` or `Present draws>0` from Azahar.
 
 ## Continuation 2026-12-01 (night): the post-gate NULL is vertex-buffer creation
