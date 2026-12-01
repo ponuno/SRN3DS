@@ -82,6 +82,25 @@ engine then creates render targets until the **512-slot** table is full
 loading point.  So the table size only moves the wall; the engine asks for a
 new render-target texture at a steady rate and never frees the successful ones.
 
+### Device: the BSA-tree run reads data, then dies on the IR decode cache (15:0x)
+
+Measured on the `dec01b` run on the full BSA tree (249,371,467 B master +
+archives), both flags, `N3DS_IR_CACHE_MB=8`:
+
+* it reads normally: last beats `io=26.1MiB`, 94,906,777 guest blocks,
+  `host=293,828 ms` (~4.9 min), `frames=0 draws=0`, with the last host calls
+  `CreateFileA` / `GetFileAttributesExA` / `CloseHandle` - not enumeration;
+* then it exits with **`Guest fault at 009ca6e0: IR: block does not fit the
+  decode cache`**.  The loose-tree run died at `0094a9ce` with the same text,
+  so this is not a single fixed function and 8 MiB did not fix it.
+
+The generic text is the fallback from `n3ds_ir_fetch_block()`; the actual
+reason was not printed.  `source/ir_decode.c` now logs it
+(`[ir] decode failed: arena_flush rc=… used/cap … idx_full=…`) so the next run
+names whether the flush could not reclaim (live blocks in other threads) or
+the slot index was full.  A retry with `N3DS_IR_CACHE_MB=16` (config only) is
+running; 32 is the fallback.
+
 ### Device: the loose tree starves in directory enumeration (15:0x)
 
 Measured on the `dec01b` run (fast loose tree, both flags, IR 8 MiB) from
