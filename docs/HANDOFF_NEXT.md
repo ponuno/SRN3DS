@@ -137,6 +137,14 @@ next layer.  Measured chain on the host trimmed-master + loose-data path:
     `Guest fault`.  The 1 s wait cap costs a large slowdown (~17x wall:guest);
     a 50 ms cap is being measured next so the same path can run long enough
     to finish the load.
+  - 50 ms cap measure: still **zero faults**, `Present` continues, but the
+    loading screen oscillates `prog=77..86 inload=0` and the run only reaches
+    guest `t=55.4 s` in the wall window (host CPU ~25%: the emulator is waiting,
+    not computing).  This is consistent with the message box being modal and
+    the loading screen waiting for a key.  A run with the periodic synthetic
+    Enter (`TESV_AUTO_ENTER_MS=20000`, `TESV_AUTO_ENTER_EVERY_MS=8000`) plus
+    the 50 ms wait cap is testing that hypothesis; the `[input] auto Enter`
+    lines prove the injection reaches the game's DirectInput path.
   - `TESV_AUTO_ENTER_MS` gained `TESV_AUTO_ENTER_EVERY_MS` (periodic real
     VK_RETURN through `g.down[]`/DirectInput, `source/win32_input.c`) for the
     case where the loading screen does poll input and a dialog must be
