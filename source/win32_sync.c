@@ -8,6 +8,7 @@
 #include "win32_sync.h"
 #include "hprof.h"
 #include <string.h>
+#include <stdlib.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -230,6 +231,19 @@ static int wait_set_invalid(CPU *c, const uint32_t *h, unsigned n) {
 }
 static uint32_t wait_common_raw(CPU *c, const uint32_t *h, unsigned n, int all,
                             uint32_t ms) {
+    /* Diagnostic: N3DS_SYNC_TIMEOUT_MS caps INFINITE waits.  A worker pool that
+     * misses a wakeup then turns into a WAIT_TIMEOUT the engine can re-check
+     * instead of a silent deadlock. */
+    static int cap_state = -1;
+    static uint32_t cap_ms;
+    if (cap_state < 0) {
+        cap_state = 0;
+        const char *v = getenv("N3DS_SYNC_TIMEOUT_MS");
+        if (v && *v) {
+            unsigned long cap = strtoul(v, NULL, 0);
+            if (cap >= 10ul && cap <= 60000ul) { cap_ms = (uint32_t)cap; cap_state = 1; }
+        }
+    }
     for (;;) {
         if (wait_set_invalid(c, h, n)) return WAIT_FAILED;
         int idx = wait_set_ready(h, n, all);
@@ -253,7 +267,8 @@ static uint32_t wait_common_raw(CPU *c, const uint32_t *h, unsigned n, int all,
                 fputc('\n', stderr);
             }
         }
-        int rc = blocker(h, n, all, ms);
+        int rc = blocker(h, n, all,
+                         (cap_state == 1 && ms == INFINITE_MS) ? cap_ms : ms);
         if (rc == 1) return WAIT_TIMEOUT;
         if (rc == 2) {
             const char *why = blocker_text ? blocker_text() : "all guest threads blocked";
