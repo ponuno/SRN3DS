@@ -1540,7 +1540,10 @@ static int fvf_admitted(unsigned fvf){
     D9Decl decl;const char *why=NULL;
     return d9_decl_from_fvf(fvf,1,&decl,&why)==D9_OK;
 }
-static void create_vb(CPU *c){uint32_t out=A(5);if(!obj(A(0),DEVICE)||g.phase||!ptr(out,4))RET(INVALID,7);M32(out)=0;
+static void create_vb(CPU *c){uint32_t out=A(5);if(!obj(A(0),DEVICE)||!ptr(out,4))RET(INVALID,7);M32(out)=0;
+    /* CreateVertexBuffer is a legal inside-frame call in D3D9 (the engine
+     * streams cell geometry while a scene is open); publication is deferred
+     * to the draw, so accepting it mid-frame cannot split a PICA batch. */
     if(A(6))RET(INVALID,7);
     if(!A(1)||A(1)>LOCK_STRIDE||!fvf_admitted(A(3))||(A(2)&~USAGE_VB_MASK)||A(4)>2){
         d3d_fail("CreateVertexBuffer",(A(2)&~USAGE_VB_MASK)?"only WRITEONLY|DYNAMIC usage is implemented":
@@ -1549,10 +1552,13 @@ static void create_vb(CPU *c){uint32_t out=A(5);if(!obj(A(0),DEVICE)||g.phase||!
     }
     if(A(4)==1)d3d_log("CreateVertexBuffer","MANAGED accepted as CPU-backed bridge storage; device-loss restoration is not implemented");
     if(A(2)&USAGE_DYNAMIC)d3d_log("CreateVertexBuffer","DYNAMIC accepted as CPU-staged storage; every Lock/Unlock is copied and upload is deferred to the draw");
-    if(OBJ_LIMIT_HIT())RET(OUTMEM,7);D9Handle h;int rc=d9_create_vertex_buffer(g.device,A(1),&h);if(rc)RET(hr(rc),7);
+    if(OBJ_LIMIT_HIT())RET(OUTMEM,7);D9Handle h;int rc=d9_create_vertex_buffer(g.device,A(1),&h);
+    { static unsigned cvb_; if(cvb_<48u){++cvb_; fprintf(stderr,"[cvb] MEASUREMENT ONLY len=%u usage=%u fvf=%08x pool=%u rc=%d dev=%08x\n",A(1),A(2),A(3),A(4),rc,A(0)); fflush(stderr);} }
+    if(rc)RET(hr(rc),7);
     Obj *o=new_obj(VB);if(!o){d9_release_buffer(g.device,h);RET(OUTMEM,7);}
     o->handle=h;o->bytes=A(1);o->usage=A(2);o->fvf=A(3);o->pool=A(4);retain(g.dev);M32(out)=o->guest;g.last_diagnostic[0]=0;RET(OK,7);}
-static void create_ib(CPU *c){uint32_t out=A(5);if(!obj(A(0),DEVICE)||g.phase||!ptr(out,4))RET(INVALID,7);M32(out)=0;
+static void create_ib(CPU *c){uint32_t out=A(5);if(!obj(A(0),DEVICE)||!ptr(out,4))RET(INVALID,7);M32(out)=0;
+    /* Same rule as CreateVertexBuffer: legal inside BeginScene/EndScene. */
     if(A(6))RET(INVALID,7);
     if(!A(1)||A(1)>LOCK_STRIDE||(A(3)!=D9_INDEX16&&A(3)!=D9_INDEX32)||(A(2)&~USAGE_VB_MASK)||A(4)>2){
         d3d_fail("CreateIndexBuffer",(A(2)&~USAGE_VB_MASK)?"only WRITEONLY|DYNAMIC usage is implemented":"invalid length, index format, pool or shared handle",UNAVAILABLE);

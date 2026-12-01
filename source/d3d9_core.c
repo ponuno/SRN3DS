@@ -10,7 +10,7 @@
 #include <stdio.h>
 #include <math.h>
 
-enum {MAX_BUFFERS=32,MAX_TEXTURES=128,MAX_CUBES=32,MAX_VOLUMES=32,
+enum {MAX_BUFFERS=1024,MAX_TEXTURES=128,MAX_CUBES=32,MAX_VOLUMES=32,
       MAX_TEX_ENTRIES=MAX_TEXTURES+MAX_CUBES+MAX_VOLUMES,
       MAX_TARGETS=128,MAX_DEPTHS=32,MAX_DRAW_VERTICES=4096,MAX_LEVELS=11,
       /* Indexed menu draws are not expanded into MAX_DRAW_VERTICES; the
@@ -832,10 +832,23 @@ int d9_destroy_device_ex(D9Device *d){
 }
 void d9_destroy_device(D9Device *d){if(d)(void)d9_destroy_device_ex(d);}
 static int create_buffer(D9Device *d,size_t bytes,unsigned kind,D9Handle *out){
-    if(!d||d->scene||d->teardown||!bytes||!out||!d->next)return D9_INVALID;
-    if(budget_has_room(d,bytes))return D9_MEMORY;
+    /* D3D9 permits resource creation while a scene is open; the engine streams
+     * cell geometry mid-frame, so refusing here makes the guest dereference a
+     * NULL vertex buffer.  Buffers are host memory and are not referenced by a
+     * recorded batch until SetStreamSource, so this cannot split a PICA pass. */
+    if(!d||d->teardown||!bytes||!out||!d->next)return D9_INVALID;
+    if(budget_has_room(d,bytes)){
+        { static unsigned bf_; if(bf_<16u){++bf_; fprintf(stderr,
+            "[buf] MEASUREMENT ONLY budget exceeded used=%lu limit=%lu bytes=%lu scene=%d\n",
+            (unsigned long)d9_memory_used(d),(unsigned long)d->limit,
+            (unsigned long)bytes,(int)d->scene); fflush(stderr);} }
+        return D9_MEMORY;
+    }
     for(unsigned i=0;i<MAX_BUFFERS;++i)if(!d->buffers[i].id){uint8_t *data=calloc(1,bytes);if(!data)return D9_MEMORY;
         D9Handle id=d->next++;d->buffers[i]=(Buffer){id,kind,data,bytes,0};d->used+=bytes;*out=id;return D9_OK;}
+    { static unsigned tf_; if(tf_<8u){++tf_; fprintf(stderr,
+        "[buf] MEASUREMENT ONLY buffer table full (MAX_BUFFERS=%u used=%lu)\n",
+        (unsigned)MAX_BUFFERS,(unsigned long)d->used); fflush(stderr);} }
     return D9_MEMORY;
 }
 int d9_create_vertex_buffer(D9Device *d,size_t bytes,D9Handle *out){return create_buffer(d,bytes,0,out);}

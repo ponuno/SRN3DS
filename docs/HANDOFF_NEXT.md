@@ -175,6 +175,46 @@ Guest fault at 00000000: unmapped guest memory
   table.  Generated-code probes are local build inputs (E:\...), not repo
   changes; the repo diagnostics are the `N3DS_IP_WATCH` stack dump only.
 * Stream root cause, measured with generated-code probes (build inputs only):
+  - CORRECTION (2026-12-01 07:56): this is **not** a file stream and not a
+    zeroed resource block.  The "block" is a renderer buffer descriptor and
+    the fault is a **failed `CreateVertexBuffer`**.
+  - measured chain: engine `0xceecb0` (vtable `0x0115abd4+0x10`) computes
+    `size = file->array[0] * stride` (`0x24 * 4 = 0x90`) and calls
+    `device->CreateVertexBuffer(len, usage=8, fvf=0, pool=1, &out, 0)`
+    (`+cp 0x68` on the D3D device vtable).  The returned VB is stored in the
+    descriptor at `+8` and `size` at `+0x14`; `0xce45d0` then calls
+    `0xceb2c0` = `IDirect3DVertexBuffer9::Lock` (slot `+0x2c`).  When `&out`
+    stays 0 the lock call does `mov ecx,[0]` and faults at 0.
+  - probe output: ten `CreateVertexBuffer` calls succeed (`len=144`,
+    `1680`, `1708`, `700`, `224`, `19368`, `11700`, `rc=0`) and the next two
+    `len=144` calls return `rc=-2` (`D9_MEMORY`) with `*out=0`.  So the
+    guest + shim call is correct; the device ran out of budget.
+  - two over-strict in-scene guards were removed (D3D9 permits resource
+    creation/locking inside BeginScene/EndScene): `create_vb`/`create_ib`
+    in `source/d3d9_com.c` no longer reject on `g.phase`, and
+    `create_buffer()` in `source/d3d9_core.c` no longer rejects on
+    `d->scene`.  The remaining failure is `budget_has_room()` in
+    `create_buffer` (`used > limit`), which the next probe measures.
+  - earlier "RTTI/NiTriShapeData type confusion" reading was a misparse:
+    `0x01118c0c` is the engine renderer's buffer-factory vtable whose slots
+    `+0x10/+0x14` are real code `0x00ceecb0/0x00ceed40`.
+  - first real fix (measured): the bridge had a **32-slot** vertex/index
+    buffer table (`MAX_BUFFERS=32`).  The cell load creates well over 32 live
+    buffers (COM releases are deferred to `Present`), so `create_buffer`
+    returned `D9_MEMORY` and the guest locked a NULL buffer.  `MAX_BUFFERS`
+    is now 1024; a rate-limited `[buf]` probe names the two remaining refusal
+    paths (budget vs table full).
+  - after that fix the same 0-fault moved past `HUDMenu.gfx` and more
+    geometry (`len=432/792/3204/2232`), then stopped on the device budget:
+    `used=96468656 limit=96468992 bytes=700 scene=0` (`TESV_D3D9_BUDGET_MB=92`
+    comes from the probe runner).  The next experiment raises the host budget
+    to 400 MB to separate "budget too small for this load" from a real leak.
+* Loose-data repair (measured): the all-NIF-replacement experiment had
+  hard-linked 1,023 `meshes\*.nif` files to one farmhouse door (Windows
+  hard-link limit 1024).  All 1,023 were re-extracted from the Meshes BSA with
+  `tools/bsa_extract.py --list-file`; nine further meshes that the previous
+  loose set lacked (`sky\clouds.nif`, `sky\atmosphere.nif`,
+  `water\water2048.nif`, ...) were extracted too.  Loose data is valid again.
   - the block table entry that reaches `0xceb2c0` is **zeroed**
     (`blk=557f4c80 f0=0 f4=0 f8=0 fc=0 f10=0 f14=0x90`), so the caller
     pushes `arg0 = [blk+8] = 0` and `mov ecx,[0]` faults at 0.  Earlier blocks
