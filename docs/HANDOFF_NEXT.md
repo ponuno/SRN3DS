@@ -59,6 +59,10 @@ next layer.  Measured chain on the host trimmed-master + loose-data path:
   from 13 archives (~21.5k NIF/DDS/HKX; the three `markarthtemp.txt` entries
   fail with a truncated stream in the retail BSA).  Before that the set had
   ~1,034 NIFs, so every missing mesh was a potential NULL-file crash.
+  With the complete set the same trimmed run is far slower: 900 s wall only
+  reached guest `t=86.3 s`, still `mode=2/2 inload=1`, no fault (the meshes
+  that used to fail instantly now actually parse, so the guest work grew).
+  The partial 1k-NIF set remains the fast diagnostic path.
 * Update.esm was tested (added to `Plugins.txt`): the MessageBox failure does
   not change, so a missing official master is not the trigger.  It was removed
   again to keep the run reproducible.
