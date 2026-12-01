@@ -77,7 +77,35 @@ real guard).  Result (measured, 600 s window):
 already skips frame-pinned and bound textures, which are the only ones a
 queued command can still reference.  `tests/budget_trim_smoke.c` covers an
 in-scene create that evicts the unpinned LRU copy while the bound texture stays
-resident.  Result of the cell run with that fix: pending.
+resident.  Result (measured, 700 s window): the trim errors disappear, but the
+engine then creates render targets until the **512-slot** table is full
+(8,257 refusals, 505 live render-target textures) and stalls again at the same
+loading point.  So the table size only moves the wall; the engine asks for a
+new render-target texture at a steady rate and never frees the successful ones.
+
+That pattern is a **VRAM probe**: a real D3D9 title sizes its render-target pool
+by creating targets until the device refuses.  On the host the null backend has
+400 MiB and `N3DS_TARGET_VRAM_LIMIT` unset, so every probe "succeeds" and its
+texture object is leaked by the probe loop; on the device the 4.25 MiB target
+budget refuses at ~17 targets, which is the behaviour the engine expects.  The
+next host run therefore repeats the cell path with the device's
+`N3DS_TARGET_VRAM_LIMIT=4352K` (one variable) to test that reading.
+
+### Menu path: the master path is now resolvable, loading not yet observed
+
+`path_for()` rejected any absolute path whose drive letter was not the
+`C:\Skyrim`/`F:\Skyrim` virtual root, so the normal start-up path's
+`<root>\DATA\Skyrim.esm` never resolved.  Absolute paths that are inside the
+configured sandbox root are now accepted (resolved relative to it; `..` and
+paths outside the root stay rejected; `win32_save_paths` covers both).
+
+Measured on `E:\harness_menu_full` (full master, 500 s wall): the ESM open
+attempts now resolve (`E:\harness_menu_full\DATA\Skyrim.esm` -> path rc=0,
+4 attempts including the virtual-root alias), but no `.esm` mapping was created
+and the `MainMenuCell` body watch (offset 51,080,763) saw **0** reads in that
+window.  The run also stopped being a pure GFx menu: it sat in loader activity
+(`inload=1`, `mode=2/2`) at host `t~57 s` when the window ended, so the full
+master load needs a much longer window before any conclusion.
 
 ### Host cell path: which numbers are host time, not guest time
 

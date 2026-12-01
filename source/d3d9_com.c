@@ -411,16 +411,25 @@ static void destroy_obj(Obj *o){
 }
 static void release(Obj *o){if(!o||!o->refs)return;if(--o->refs)return;if(g.phase){o->deferred=1;return;}destroy_obj(o);}
 static void rt_leak_probe(const char *where){
-    unsigned live_tex=0,live_rt=0;
+    unsigned live_tex=0,live_rt=0,live_views=0,surface_targets=0;
+    unsigned hist[8]={0};
     for(unsigned i=0;i<g.next;++i){
         Obj *o=&g.o[i];
-        if(!o->refs||o->kind!=TEX)continue;
-        ++live_tex;
-        if(o->handle&&g.device&&d9_texture_is_render_target(g.device,o->handle))++live_rt;
+        if(!o->refs)continue;
+        if(o->kind==TEX){
+            ++live_tex;
+            if(o->handle&&g.device&&d9_texture_is_render_target(g.device,o->handle))++live_rt;
+            ++hist[o->refs>7u?7u:o->refs];
+        }else if(o->kind==SURFACE){
+            if(o->is_view)++live_views;
+            else if(o->handle)++surface_targets;
+        }
     }
     fprintf(stderr,"[rt-leak] %s: live TEX objs=%u render-target ones=%u "
-            "guest releases=%llu to-zero=%llu destroyed=%llu\n",
-            where,live_tex,live_rt,rel_tex_seen,rel_tex_zero,tex_destroy_seen);
+            "live views=%u surface targets=%u guest releases=%llu to-zero=%llu destroyed=%llu\n",
+            where,live_tex,live_rt,live_views,surface_targets,rel_tex_seen,rel_tex_zero,tex_destroy_seen);
+    fprintf(stderr,"[rt-leak]   TEX refs: 1=%u 2=%u 3=%u 4=%u 5=%u 6=%u 7=%u 8+=%u\n",
+            hist[1],hist[2],hist[3],hist[4],hist[5],hist[6],hist[7],hist[0]);
     fflush(stderr);
 }static void collect(void){for(unsigned i=0;i<g.next;++i)if(g.o[i].deferred)destroy_obj(&g.o[i]);}
 static void bind(Obj **slot,Obj *o){if(*slot==o)return;retain(o);Obj *old=*slot;*slot=o;release(old);}
