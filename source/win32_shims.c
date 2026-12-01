@@ -2630,6 +2630,11 @@ static void s_CreateFileA(CPU *c){
     const char *name=guest_cstr(mem,A(0),512);
     if(!name)FAIL(ERR_INVALID_PARAMETER,INVALID_HANDLE,7);
     { static unsigned n; if(n<60u){++n;fprintf(stderr,"[file] A %s\n",name);} }
+    { static unsigned m; static int on=-1;
+      if(on<0)on=getenv("TESV_RES_TRACE")&&*getenv("TESV_RES_TRACE");
+      if(on&&(strstr(name,".nif")||strstr(name,".NIF")||
+          strstr(name,".dds")||strstr(name,".DDS")) && m<4000u){
+          ++m;fprintf(stderr,"[res] A %s\n",name);} }
     create_file(c,name);
 }
 /* asset_stream demand hook (stream_cell.c): serve an already-staged range from
