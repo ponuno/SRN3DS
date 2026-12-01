@@ -54,10 +54,30 @@ no fault, fast path active.  The `0x64070000` slab now shows 39 backed pages in
 37 single-page allocations plus one 2-page allocation - the 663-page bridge is
 gone.
 
-Confirmation still needed from the device (dec02b, CIA SHA-256
-`0f4912901396c77f37633acc6fe0c5612e1e360a9a01ef9276b8c1021b3d844a`, built from
-`5be1002`): the map at the fault and `newlib_used` vs `guest_used`.  No
-menu/frame claim without `00876f60` or `Present draws>0` from Azahar.
+### dec02b (bridge fix + guest map): the real ceiling is the exheader region
+
+The dec02b device run produced the decisive memory measurement two minutes in,
+before any fault:
+
+```
+[guest] map used=33557611 limit=96468992 ... resident=1877 target=3072
+[guest] newlib arena=68304896 used=68243776 free=61120
+```
+
+So newlib's arena is 68,304,896 B (65.1 MiB), not 96 MiB, and it is already
+full at 32 MiB of guest pages.  `tools/cia/template.rsf` declared
+`SystemMode: 96MB` and **no** `SystemModeExt`, so the exheader requested a
+96 MiB application region; heap 96 + linear 24 + 34 non-heap cannot fit in it
+(96 - 24 linear - ~7 code/data = ~65 MiB, matching the measurement exactly).
+
+Fix in `49bf4b2`: `SystemModeExt : 178MB` (makerom accepts
+Legacy/124MB/178MB).  Azahar is configured `is_new_3ds=true`, so the app can
+request the New3DS 178 MiB region, which is what the 96x24 profile and
+`MEM_STATS_REGION_MIB 178` already assumed.  dec02c rebuilds with this and must
+show `[guest] newlib arena` near 96 MiB; otherwise the 178 MiB request was not
+granted.
+
+No menu/frame claim without `00876f60` or `Present draws>0` from Azahar.
 
 ## Continuation 2026-12-01 (night): the post-gate NULL is vertex-buffer creation
 
