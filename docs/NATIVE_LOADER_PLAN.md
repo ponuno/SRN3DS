@@ -218,4 +218,27 @@ Result boundary, named before the run:
 
 For one door the time saving may be invisible; the value is knowing which work
 can be moved to the PC without changing game behaviour.
+
+## 8. First test: `MainMenuCell` (measured 2026-12-01)
+
+The engine uses a dedicated cell while the main menu is shown.  Measured with
+`cell_pack`/`esm_trim` over the retail master:
+
+* full `Skyrim.esm`: CELL editor id **`MainMenuCell`**, FormID **`0x0006F3EB`**;
+* the trimmed fast master (`E:\harness_fast2\Data\Skyrim.esm`, the 7.3 MB
+  Riverwood trim) contains **no** `MainMenuCell` record - a concrete lost
+  dependency of the menu path.
+
+New probe (`TESV_CELL_PROBE=1`, `source/d3d9_com.c`): every `Present` reads
+`holder = [0x1b2e864]`, `cell = [holder+0x6c]`, plus the menu singleton and
+`inload`, and logs only when the cell or the singleton state changes.  A full
+master run **without** `sStartingCell` is measuring the cell that is current
+when the GFx menu exists (`singleton != 0`, `inload=0`).  `sStartingCell` is
+deliberately not set to `MainMenuCell`: a non-empty starting cell changes the
+WinMain branch and can bypass the StartMenu itself.
+
+If the menu's current cell is `0x0006F3EB` and the trim lacks it, the first A/B
+is minimal: add exactly that CELL record (same FormID, no other inputs changed)
+to the prepared set and check whether the original engine resolves it.  The
+Riverwood door pair stays as the second test.
 * The next AOT batch is on hold until M1/M2 answer the boundary question.

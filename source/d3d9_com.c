@@ -2312,6 +2312,24 @@ static void end_scene(CPU *c){if(!obj(A(0),DEVICE)||g.phase!=1)RET(INVALID,1);g.
  * machine and presentation flags; only the COM `this` object differs. */
 /* Menu/load state at a real Present.  Reads the same guest fields the [menu]
  * entry probe uses, so the answer does not depend on that probe firing. */
+static void present_cell_probe(unsigned frame){
+    static int on = -1;
+    static uint32_t last_cell = 0xffffffffu, last_sing = 0xffffffffu;
+    if(on<0){const char *v=getenv("TESV_CELL_PROBE");on=(v&&*v&&strcmp(v,"0"))?1:0;}
+    if(!on||!g.mem)return;
+    uint32_t holder=0,cell=0,sing=0,inload=0;
+    (void)guest_read32(g.mem,0x1b2e864u,&holder);
+    if(holder)(void)guest_read32(g.mem,holder+0x6cu,&cell);
+    (void)guest_read32(g.mem,0x1b3fc98u,&sing);
+    (void)guest_read32(g.mem,0x12e3561u,&inload);
+    if(cell!=last_cell||(sing!=0)!=(last_sing!=0)){
+        last_cell=cell;last_sing=sing;
+        fprintf(stderr,"[cellprobe] frame=%u holder=%08x cell=%08x singleton=%08x inload=%u\n",
+                frame,(unsigned)holder,(unsigned)cell,(unsigned)sing,
+                (unsigned)(inload&0xffu));
+        fflush(stderr);
+    }
+}
 static void present_menu_state(unsigned frame){
     if(!(frame==1u||frame==10u||frame==100u||frame==1000u||(frame%1000u)==0u))return;
     uint32_t sing=0,flag=0,view=0,m20=0,m24=0,prog=0,phase=0,inload=0,lstate=0;
@@ -2349,6 +2367,7 @@ static uint32_t present_common(CPU *c){
                 g.frame_no,g.draw_calls,g.draw_refusals,g.draw_attempts,
                 (unsigned long)hr(rc));
     present_menu_state(g.frame_no);
+    present_cell_probe(g.frame_no);
 #if D9_CAPTURE_HOOK
     if(!rc){
         g.capture_present=1;g.capture_present_flags=A(4);
