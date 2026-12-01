@@ -45,12 +45,13 @@ Read this first, then `docs/HANDOFF.md` (current-state section),
   No `.esm` mapping was created in the observed window and the `REFR
   0x00013419` body watch saw 0 reads before the loading screen stalled
   (`t~47 s`, `prog=86`).
-* Longer cell window (1500 s wall) confirms a **hard stall** at guest
-  `t=46.7 s` (`prog=86`, `inload=0`, `singleton=0`): no guest progress for the
-  rest of the window, no `[recwatch]` read, no fault.  Earlier runs sometimes
-  reached `t=55..57 s` (the message box) and sometimes froze at `t=41.4 s`, so
-  the loading-screen stall is nondeterministic and the 50 ms wait cap does not
-  always unstick it.
+* Longer cell window (1500 s wall) shows **no guest-time progress** past
+  `t=46.7 s` (`prog=86`, `inload=0`, `singleton=0`), but the sync log keeps
+  showing `[sync] set/release` traffic from threads 1/9/13/14 until the end -
+  so this is **not a silent deadlock**: the guest is working (slowly) without
+  reaching the next frame/menu trace point.  At the measured ~14x wall:guest
+  rate this load needs hours of host wall time; earlier runs sometimes reached
+  `t=55..57 s` (the message box), so the progress rate is highly variable.
 * Menu path (no `sStartingCell`): the master is **not opened/read/mapped** at
   all; the menu (singleton/view nonzero) is GFx-only and its current cell via
   the player holder is 0.  With the shader-skip probe off the host menu draws
