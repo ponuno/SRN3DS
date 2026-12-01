@@ -2465,7 +2465,22 @@ static void recwatch_note(const char *path, int64_t start, uint32_t n,
                           uint32_t got, CPU *c) {
     recwatch_init();
     if (g_recwatch.state != 1 || !path || start < 0) return;
-    if (!strstr(path, g_recwatch.name)) return;
+    /* Case-insensitive: the engine opens the master as "Skyrim.ESM". */
+    {
+        const char *h = path, *w = g_recwatch.name;
+        int found = 0;
+        for (; *h && !found; ++h) {
+            const char *a = h, *b = w;
+            while (*a && *b) {
+                int ca = (*a >= 'A' && *a <= 'Z') ? *a + 32 : *a;
+                int cb = (*b >= 'A' && *b <= 'Z') ? *b + 32 : *b;
+                if (ca != cb) break;
+                ++a; ++b;
+            }
+            if (!*b) found = 1;
+        }
+        if (!found) return;
+    }
     uint64_t s = (uint64_t)start, e = s + got;
     uint64_t ws = g_recwatch.off, we = ws + g_recwatch.len;
     if (e <= ws || s >= we) return;
