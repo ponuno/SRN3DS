@@ -82,6 +82,41 @@ engine then creates render targets until the **512-slot** table is full
 loading point.  So the table size only moves the wall; the engine asks for a
 new render-target texture at a steady rate and never frees the successful ones.
 
+### Device: the loose tree starves in directory enumeration (15:0x)
+
+Measured on the `dec01b` run (fast loose tree, both flags, IR 8 MiB) from
+`sdmc:/Skyrim_N3DS_wd.log` and `Skyrim_N3DS_stderr.log`:
+
+* beats for over two hours: `io=0.0MiB frames=0 draws=0 tries=0`,
+  `inside=kernel32.dll!FindNextFileA@ff00012c` (and `FindFirstFileA@ff000128`),
+  guest block count 187M and rising, `host=7.8M ms`;
+* `[slow] host call kernel32.dll!FindNextFileA (ff00012c) blocked 615..1267 ms`
+  - about **one second per directory entry**;
+* the loose tree's largest directories are 6,120 files
+  (`textures/terrain/tamriel`, `dlc2solstheimworld`) and 3,060
+  (`meshes/terrain/tamriel`), measured on `E:\Skyrim_N3DS_fast_sd\Skyrim\Data`.
+
+The device enumerator is `opendir/readdir + stat` per entry, so thousands of
+entries cost hours before the first file byte is read.  This is not a
+renderer/IR result: no draw, no frame, no read.  The loose tree was a host
+convenience; the BSA tree avoids it (the engine reads archive indexes).  The
+device run was switched to the full BSA tree with the same CIA, flags and
+IR value.
+
+### Host: which call retains the long-lived textures (15:0x)
+
+Probe counters at the 2,048-target/budget wall (747 live render-target
+textures):
+
+* `GetSurfaceLevel(RT)=747` - exactly one surface view per render-target
+  texture;
+* `GetContainer(TEX)=0`, `GetTexture=0`, `GetDepthStencil=0`;
+* `GetRenderTarget=1600` (retains the current surface, not the texture).
+
+The measured holders were still: bound sampler slots 0, live state blocks 0,
+view parents 576.  A per-site reference bitmask probe was added to name the
+remaining reference; result pending.
+
 ### Reference counts at the 512-target wall (measured)
 
 At the first refusals the COM layer held:

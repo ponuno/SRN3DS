@@ -89,6 +89,8 @@ typedef struct {
 } D9PrivateEntry;
 typedef struct Obj {
     unsigned kind,refs,deferred;uint32_t guest;D9Handle handle;
+    /* Measurement-only: which call sites ever took a reference on this object. */
+    uint32_t ref_bits;
     unsigned bytes,width,height,format,usage,pool,fvf,pitch,lockable;
     unsigned block_bytes; /* non-zero for compressed cube-surface views */
     uint32_t lock_guest;unsigned lock_bytes,readonly,lock_level,lock_face,lock_rows,lock_pitch,lock_row_bytes;void *lock_host;
@@ -327,10 +329,18 @@ static Obj *new_obj(unsigned kind){
     unsigned i=g.next++;Obj *o=&g.o[i];memset(o,0,sizeof *o);o->kind=kind;o->refs=1;o->guest=OBJ_BASE+i*16;
     guest_write32(g.mem,o->guest,table_addr(kind));return o;
 }
-static void retain(Obj *o){if(o)++o->refs;}
+static void retain(Obj *o){if(o){++o->refs;o->ref_bits|=1u<<7;}}
+/* Named retain sites (measurement only): 0 view parent, 1 bind, 2 QueryInterface,
+ * 3 AddRef, 4 GetTexture, 5 state block, 6 GetContainer, 7 other. */
+static unsigned long long ref_site_totals[8];
+static void retain_site(Obj *o,unsigned bit){
+    if(!o)return;
+    ++o->refs;o->ref_bits|=1u<<bit;if(bit<8u)++ref_site_totals[bit];
+}
 static void release(Obj *o);
 /* Measurement-only counters for the render-target table probe. */
 static unsigned long long rel_tex_seen,rel_tex_zero,tex_destroy_seen;
+static unsigned long long cnt_rt_surface,cnt_container_tex,cnt_get_texture,cnt_get_rt,cnt_get_ds;
 static void private_data_clear(Obj *o){
     if(!o)return;
     for(unsigned i=0;i<o->private_data_count;++i){
@@ -413,6 +423,7 @@ static void release(Obj *o){if(!o||!o->refs)return;if(--o->refs)return;if(g.phas
 static void rt_leak_probe(const char *where){
     unsigned live_tex=0,live_rt=0,live_views=0,surface_targets=0;
     unsigned hist[8]={0},stateblock_tex=0,bound_tex=0,view_parents=0,state_blocks=0;
+    unsigned ref3_bits[8]={0};
     for(unsigned i=0;i<g.next;++i){
         Obj *o=&g.o[i];
         if(!o->refs)continue;
@@ -420,6 +431,8 @@ static void rt_leak_probe(const char *where){
             ++live_tex;
             if(o->handle&&g.device&&d9_texture_is_render_target(g.device,o->handle))++live_rt;
             ++hist[o->refs>7u?7u:o->refs];
+            if(o->refs==3u)
+                for(unsigned b=0;b<8u;++b)if(o->ref_bits&(1u<<b))++ref3_bits[b];
             if(o==g.tex||o==g.tex1)++bound_tex;
         }else if(o->kind==SURFACE){
             if(o->is_view){++live_views;if(o->view_parent)++view_parents;}
@@ -437,9 +450,20 @@ static void rt_leak_probe(const char *where){
     fprintf(stderr,"[rt-leak]   holders: bound slots=%u view parents=%u "
             "state blocks=%u (texture refs in blocks=%u)\n",
             bound_tex,view_parents,state_blocks,stateblock_tex);
+    fprintf(stderr,"[rt-leak]   calls: GetSurfaceLevel(RT)=%llu GetContainer(TEX)=%llu "
+            "GetTexture=%llu GetRenderTarget=%llu GetDepthStencil=%llu\n",
+            cnt_rt_surface,cnt_container_tex,cnt_get_texture,cnt_get_rt,cnt_get_ds);
+    fprintf(stderr,"[rt-leak]   retain sites: view=%llu bind=%llu qi=%llu addref=%llu "
+            "gettex=%llu stateblock=%llu container=%llu other=%llu\n",
+            ref_site_totals[0],ref_site_totals[1],ref_site_totals[2],ref_site_totals[3],
+            ref_site_totals[4],ref_site_totals[5],ref_site_totals[6],ref_site_totals[7]);
+    fprintf(stderr,"[rt-leak]   refs==3 texture bit masks: view=%u bind=%u qi=%u addref=%u "
+            "gettex=%u stateblock=%u container=%u other=%u\n",
+            ref3_bits[0],ref3_bits[1],ref3_bits[2],ref3_bits[3],
+            ref3_bits[4],ref3_bits[5],ref3_bits[6],ref3_bits[7]);
     fflush(stderr);
 }static void collect(void){for(unsigned i=0;i<g.next;++i)if(g.o[i].deferred)destroy_obj(&g.o[i]);}
-static void bind(Obj **slot,Obj *o){if(*slot==o)return;retain(o);Obj *old=*slot;*slot=o;release(old);}
+static void bind(Obj **slot,Obj *o){if(*slot==o)return;retain_site(o,1);Obj *old=*slot;*slot=o;release(old);}
 /* IDirect3DResource9 private data.  Only the six resource kinds that really
  * inherit IDirect3DResource9 expose slots 4..6; shader/state-block/query and
  * swap-chain interfaces keep their native, different vtable layouts. */
@@ -520,7 +544,7 @@ static void unsupported(CPU *c){Obj *o=obj(A(0),0);
 static void direct_create(CPU *c){trace_enter("Direct3DCreate9",0,UINT_MAX,c);trace_detail("SDKVersion=%lu",(unsigned long)A(0));
     if(!g.mem||A(0)!=32)RET(0,1);
     if(g.factory){retain(g.factory);RET(g.factory->guest,1);}g.factory=new_obj(FACTORY);RET(g.factory?g.factory->guest:0,1);}
-static void addref(CPU *c){Obj *o=obj(A(0),0);if(!o)RET(0,1);retain(o);RET(o->refs,1);}
+static void addref(CPU *c){Obj *o=obj(A(0),0);if(!o)RET(0,1);retain_site(o,3);RET(o->refs,1);}
 static void release_fn(CPU *c){Obj *o=obj(A(0),0);if(!o)RET(0,1);
     if(o->refs==1&&o->lock_guest)rt_unimpl(c,A(0),"last Release while resource locked");
     unsigned n=o->refs-1;
@@ -609,7 +633,7 @@ static void query(CPU *c){Obj *o=obj(A(0),0);const void *iid=ptr(A(1),16);uint32
     M32(out)=0;if(memcmp(iid,guids[0],16)&&memcmp(iid,concrete,16)&&
         !((o->kind>=VB&&o->kind<=TEX||o->kind==SURFACE||o->kind==CUBE||o->kind==VOLUME)&&!memcmp(iid,guids[10],16))&&
         !((o->kind==TEX||o->kind==CUBE||o->kind==VOLUME)&&!memcmp(iid,guids[11],16)))RET(NOINTERFACE,3);
-    retain(o);M32(out)=o->guest;RET(OK,3);}
+    retain_site(o,2);M32(out)=o->guest;RET(OK,3);}
 static void adapter_count(CPU *c){
     if(!obj(A(0),FACTORY)){d3d_log("GetAdapterCount","invalid factory object");RET(0,1);}
     RET(D9_ADAPTER_COUNT,1);
@@ -1106,6 +1130,7 @@ static void get_render_target(CPU *c){uint32_t out=A(2);if(!ptr(out,4))RET(INVAL
     if(!obj(A(0),DEVICE))RET(INVALID,3);
     if(!g.rt)RET(NOTFOUND,3);
     if(A(1))RET(NOTFOUND,3);
+    ++cnt_get_rt;
     retain(g.rt);M32(out)=g.rt->guest;RET(OK,3);
 }
 /* 0 = ok, 1 = pointer outside guest memory, 2 = empty/out-of-bounds. */
@@ -1338,6 +1363,7 @@ static void set_depth_stencil(CPU *c){
 static void get_depth_stencil(CPU *c){uint32_t out=A(1);if(!ptr(out,4))RET(INVALID,2);M32(out)=0;
     if(!obj(A(0),DEVICE))RET(INVALID,2);
     if(!g.depth)RET(NOTFOUND,2);
+    ++cnt_get_ds;
     retain(g.depth);M32(out)=g.depth->guest;RET(OK,2);
 }
 /* A scaled presentation target: the depth-pair probe stores the guest's
@@ -1830,13 +1856,14 @@ static void texture_get_surface_level(CPU *c){
     M32(out)=0;
     D9Handle rt=d9_texture_render_target(g.device,t->handle);
     if(rt){
+        ++cnt_rt_surface;
         if(level){d3d_log("GetSurfaceLevel","a render-target texture exposes only level 0");RET(INVALID,3);}
         if(OBJ_LIMIT_HIT())RET(OUTMEM,3);
         Obj *o=new_obj(SURFACE);if(!o)RET(OUTMEM,3);
         o->width=t->width;o->height=t->height;o->format=t->format;o->usage=t->usage;o->pool=t->pool;
         o->pitch=t->pitch;o->bytes=t->bytes;o->handle=rt;
         o->is_view=1;o->view_parent=t;o->view_texture=t->handle;o->view_level=0;
-        retain(t);M32(out)=o->guest;
+        retain_site(t,0);M32(out)=o->guest;
         trace_detail("Render-target surface=0x%08lx texture=0x%08lx target=%lu %lux%lu",
             (unsigned long)o->guest,(unsigned long)t->guest,(unsigned long)rt,
             (unsigned long)t->width,(unsigned long)t->height);
@@ -1855,7 +1882,7 @@ static void texture_get_surface_level(CPU *c){
     o->width=w;o->height=h;o->format=t->format;o->usage=t->usage;o->pool=t->pool;
     o->pitch=(unsigned)pitch;o->bytes=(unsigned)bytes;o->pixels=pixels;
     o->is_view=1;o->view_parent=t;o->view_texture=t->handle;o->view_level=level;
-    retain(t);M32(out)=o->guest;
+    retain_site(t,0);M32(out)=o->guest;
     trace_detail("Level surface=0x%08lx texture=0x%08lx level=%lu %lux%lu pitch=%lu",
         (unsigned long)o->guest,(unsigned long)t->guest,(unsigned long)level,
         (unsigned long)w,(unsigned long)h,(unsigned long)pitch);
@@ -1910,7 +1937,7 @@ static void cube_get_surface(CPU *c){
         o->width=o->height=edge;o->format=t->format;o->usage=t->usage;o->pool=t->pool;
         o->pitch=edge*4u;o->bytes=edge*edge*4u;o->handle=target;
         o->is_view=1;o->view_cube=1;o->view_parent=t;o->view_face=face;o->view_level=level;
-        retain(t);M32(out)=o->guest;
+        retain_site(t,0);M32(out)=o->guest;
         trace_detail("Cube RT surface=0x%08lx cube=0x%08lx face=%lu level=%lu target=%lu %lux%lu",
             (unsigned long)o->guest,(unsigned long)t->guest,(unsigned long)face,
             (unsigned long)level,(unsigned long)target,(unsigned long)edge,(unsigned long)edge);
@@ -1925,7 +1952,7 @@ static void cube_get_surface(CPU *c){
     o->pitch=(unsigned)pitch;o->bytes=(unsigned)bytes;o->pixels=pixels;
     o->block_bytes=d9_bc_block_bytes(t->format);
     o->is_view=1;o->view_cube=1;o->view_parent=t;o->view_face=face;o->view_level=level;
-    retain(t);M32(out)=o->guest;
+    retain_site(t,0);M32(out)=o->guest;
     trace_detail("Cube surface=0x%08lx cube=0x%08lx face=%lu level=%lu %lux%lu pitch=%lu",
         (unsigned long)o->guest,(unsigned long)t->guest,(unsigned long)face,
         (unsigned long)level,(unsigned long)w,(unsigned long)h,(unsigned long)pitch);
@@ -2118,11 +2145,12 @@ static void surface_container(CPU *c){Obj *o=obj(A(0),SURFACE);uint32_t out=A(2)
         retain(g.dev);M32(out)=g.dev->guest;RET(OK,3);
     }
     if(o->is_view&&!o->view_cube&&o->view_parent&&!memcmp(ptr(A(1),16),guids[TEX],16)){
-        retain(o->view_parent);M32(out)=o->view_parent->guest;RET(OK,3);
+        ++cnt_container_tex;
+        retain_site(o->view_parent,6);M32(out)=o->view_parent->guest;RET(OK,3);
     }
     if(o->is_view&&o->view_cube&&o->view_parent&&
        (!memcmp(ptr(A(1),16),guids[12],16)||!memcmp(ptr(A(1),16),guids[11],16))){
-        retain(o->view_parent);M32(out)=o->view_parent->guest;RET(OK,3);
+        retain_site(o->view_parent,6);M32(out)=o->view_parent->guest;RET(OK,3);
     }
     RET(NOINTERFACE,3);
 }
@@ -2834,7 +2862,8 @@ static void get_texture(CPU *c){
     Obj *o=stage?g.tex1:g.tex;
     if(!o)o=stage?g.cube1:g.cube;
     if(!o)o=stage?g.volume1:g.volume;
-    retain(o);M32(out)=o?o->guest:0;RET(OK,3);
+    ++cnt_get_texture;
+    retain_site(o,4);M32(out)=o?o->guest:0;RET(OK,3);
 }
 /* ---- bounded state blocks --------------------------------------------------
  * The block stores only state the bridge really exposes.  Shaders, shader
@@ -2951,7 +2980,7 @@ static uint32_t state_block_capture(Obj *block){
             d3d_fail("Capture","a stream buffer is invalid or locked",UNAVAILABLE);return UNAVAILABLE;
         }
     }
-    for(unsigned i=0;i<2;++i)retain(tmp.tex[i]);
+    for(unsigned i=0;i<2;++i)retain_site(tmp.tex[i],5);
     retain(tmp.decl);retain(tmp.ib);
     for(unsigned i=0;i<D9_MAX_STREAMS;++i)retain(tmp.streams[i]);
     state_block_release_refs(block->state_block);
