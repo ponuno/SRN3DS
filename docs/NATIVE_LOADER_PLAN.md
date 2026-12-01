@@ -219,6 +219,29 @@ Result boundary, named before the run:
 For one door the time saving may be invisible; the value is knowing which work
 can be moved to the PC without changing game behaviour.
 
+### Menu draws measured on the host (2026-12-01 12:49): the probe was masking them
+
+The host menu runs used `TESV_D3D9_SHADER_SKIP_PROBE=1` (the cell probe runner),
+which refuses every draw.  Re-running the same trim+`MainMenuCell` menu path
+with the probe **off** (`run_cell_probe_draw.ps1`):
+
+* `[d3d9] Present: frame=10400 draws=79233 refused=10399 tries=89632` - the
+  engine **does draw** the menu once the measurement probe stops refusing it
+  (~7.6 draws/frame);
+* the cell probe still shows `[[0x1b2e864]+0x6c] = 0`, `ws=0`,
+  `singleton != 0`, `view != 0`, `inload=0`;
+* the full-master control with the probe on: `draws=0 refused=439253`.
+
+So "0 draws" in earlier host/device runs was the measurement probe, not the
+renderer.  The player-holder cell stays 0 at the menu even with draws on: the
+menu's 3D background/scene cell is not tracked through that holder in this
+build.  `TESV_READ_WATCH` on the `MainMenuCell` record body (offset 51,080,763,
+106 bytes) showed no reads while the full master was still `inload=1`.
+
+Consequence for the Azahar test: the caps-only CIA (shader-skip OFF) is the
+correct comparison; a `draws=0` result there would be a real renderer result,
+not the probe.
+
 ## 8. First test: `MainMenuCell` (measured 2026-12-01)
 
 The engine uses a dedicated cell while the main menu is shown.  Measured with
