@@ -385,6 +385,30 @@ static int msgbox_type_patch(GuestMemory *m) {
     return 0;
 }
 
+/* TESV_TEXT_METRICS_ZERO=1: measurement-only.  The GFx text-metrics accessor at
+ * 0xcabaf0 returns either 0 or a garbage float-bit pointer (0xbf800060 seen), and
+ * 0xcb20a0 then dereferences it.  Force the accessor to return 0 so every metric
+ * is zero; text layout survives and the loading screen can continue. */
+static int text_metrics_zero_patch(GuestMemory *m) {
+    const char *e = getenv("TESV_TEXT_METRICS_ZERO");
+    if (!e || !*e || !strcmp(e, "0")) return 0;
+    static const uint8_t expect[13] = {0x80u,0x79u,0x01u,0x00u,0x8Bu,0x41u,0x04u,
+                                       0x74u,0x03u,0x8Bu,0x40u,0x30u,0xC3u};
+    uint8_t cur[13] = {0};
+    if (!m || guest_read(m, 0x00cabaf0u, cur, 13) || memcmp(cur, expect, 13)) {
+        fprintf(stderr, "[text-metrics] REFUSED: 0xcabaf0 prologue differs\n");
+        return -1;
+    }
+    uint8_t stub[13] = {0x31u,0xC0u,0xC3u,0x90u,0x90u,0x90u,0x90u,
+                        0x90u,0x90u,0x90u,0x90u,0x90u,0x90u};
+    if (guest_write(m, 0x00cabaf0u, stub, 13)) {
+        fprintf(stderr, "[text-metrics] REFUSED: patch write failed\n");
+        return -1;
+    }
+    fprintf(stderr, "[text-metrics] MEASUREMENT ONLY: 0xcabaf0 returns 0\n");
+    return 0;
+}
+
 static int run(const char *exe, const char *root, uint64_t steps, size_t budget, const char *log,               const D9Backend *backend, void *backend_ctx) {
     BootSession b;
     n3ds_boot_init(&b, budget);
@@ -569,6 +593,10 @@ static int run(const char *exe, const char *root, uint64_t steps, size_t budget,
     }
     if (msgbox_type_patch(&b.memory)) {
         printf("msgbox-type patch: refused; guest run not started\n");
+        goto out;
+    }
+    if (text_metrics_zero_patch(&b.memory)) {
+        printf("text-metrics patch: refused; guest run not started\n");
         goto out;
     }
     /* Name the unresolved-import traps while the binding order is still

@@ -84,8 +84,17 @@ next layer.  Measured chain on the host trimmed-master + loose-data path:
     mismatch** in the loading path, not with a modal dialog (that hypothesis
     was tested and is not supported by the earlier stall).
   - diagnostic: `N3DS_SYNC_TIMEOUT_MS=<n>` caps `INFINITE` waits so a missed
-    wakeup becomes a `WAIT_TIMEOUT` the engine can re-check; a run with
-    1000 ms is measuring whether that hops over the stall.
+    wakeup becomes a `WAIT_TIMEOUT` the engine can re-check.  With 1000 ms the
+    trimmed+fast run **gets past both stalls**: it reaches guest `t=57.2 s`,
+    creates `Interface/MessageBox.swf` at `t=57.45 s`, then faults at
+    `0xbf800090` (`last_call=0xcabaf0`, `ir_ip=0xcabafc`): the GFx text-metrics
+    accessor returned `0xbf800060` (a float-bit pointer, `-1.0f` family) from
+    `[ecx+4]` and `0xcb20a0` dereferenced `+0x30`.  So the wait cap converts
+    the deadlock into real forward progress.
+  - `TESV_TEXT_METRICS_ZERO=1` (measurement-only, verifies the 13-byte
+    `0xcabaf0` prologue) forces that accessor to `xor eax,eax; ret`, making all
+    text metrics zero so the layout does not dereference a garbage handle.  A
+    run with it plus the null vtable and the 1 s wait cap is in progress.
   - `TESV_AUTO_ENTER_MS` gained `TESV_AUTO_ENTER_EVERY_MS` (periodic real
     VK_RETURN through `g.down[]`/DirectInput, `source/win32_input.c`) for the
     case where the loading screen does poll input and a dialog must be
