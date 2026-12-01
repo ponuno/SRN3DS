@@ -263,7 +263,6 @@ fails there too, the loading-screen MessageBox is likely the engine's own
 "master missing" dialog.
 
 ### Correction (2026-12-01 14:3x): the rejection was ours, not the engine's
-
 `path_for()` accepted only the `C:\Skyrim`/`F:\Skyrim` virtual roots, so the
 normal start-up path's `<sandbox root>\DATA\Skyrim.esm` was rejected for its
 drive letter.  Absolute paths that resolve inside the configured root are now
@@ -283,6 +282,20 @@ whether `MainMenuCell` is read) needs a window measured in hours on this host,
 or the device.  The next cheap test is the trim master with `MainMenuCell`
 (`E:\harness_menu_trim\DATA\Skyrim.esm`, 7,324,358 B, record body at 1,623,845)
 with the same read watch.
+
+Measured (17:0x, 1200 s, device-like profile + late-state, trim master **with**
+`MainMenuCell`): the four ESM opens resolve, but `.esm` mappings = 0, page-fill
+reads = 0 and `MainMenuCell` hits = 0; the menu renders UI (`Present
+frame=1000 draws=1928 refused=1999`) with `singleton/view` nonzero and
+`cell=0 ws=0 inload=0`.  `[menu] enter 00876f60` fires once during loading with
+`singleton=0` (object creation, not the menu frame).
+
+Conclusion for the plan: **this menu path cannot carry a cell** - it never
+loads the master, so `MainMenuCell` is unreachable there regardless of path
+resolution or renderer fixes.  A "main menu with the real cell" needs the
+normal start-up/data path to complete and then present the menu; that is the
+same path that currently stalls in the loading screen (host `prog=86`; device
+blocked on semaphore 0x504).
 
 ### Device finding (2026-12-01 15:0x): the loose tree is not viable on Azahar
 

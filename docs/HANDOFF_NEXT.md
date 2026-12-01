@@ -269,6 +269,29 @@ remaining refusals are capability gaps, not phase errors:
 On the device the switch is on by default; on the host it stays opt-in so the
 existing phase-refusal tests keep their contract.
 
+### Host menu path renders, but never reads MainMenuCell (17:0x)
+
+Menu path on `E:\harness_menu_trim` (trim master that **contains**
+`MainMenuCell`, body at 1,623,845), device-like profile
+(`TESV_D3D9_BUDGET_MB=32`, `N3DS_TARGET_VRAM_LIMIT=4352K`, shader-skip off) and
+`TESV_D3D9_LATE_STATE=1`, `TESV_READ_WATCH` on that record:
+
+* the four ESM open attempts resolve (`rc=0`), but **0** `.esm` mappings, **0**
+  page-fill reads and therefore **0** hits on the `MainMenuCell` body;
+* `[cellprobe] frame=537/1000`: `holder=541db5e0 cell=00000000 ws=00000000
+  grid=547b2c10 singleton=41e9c850 view=424ae410 inload=0`;
+* rendering works in this profile: `Present frame=1000 draws=1928 refused=1999
+  tries=3927` and **no** `outside BeginScene` / `after EndScene` refusals with
+  late-state on;
+* `[menu] enter 00876f60` appears once at `t=42.8 s` with `mode=2/2 inload=1
+  singleton=0` - that is the StartMenu object being created during loading, not
+  the menu frame.
+
+So the menu shortcut renders UI but has no world data: it never loads
+`Skyrim.esm`, which is why `cell` stays 0 and `MainMenuCell` can never appear
+in this path.  The menu-with-cell goal requires the normal start-up path (the
+one that loads the master, as the `sStartingCell` runs do) to reach the menu.
+
 ### Device milestone: with swap eviction the engine reaches Present (16:1x)
 
 With the swap keys finally effective (`dec01f`, cfg IR 8 MiB,
