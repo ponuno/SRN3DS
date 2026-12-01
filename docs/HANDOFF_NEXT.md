@@ -85,11 +85,27 @@ move is `-MemProfile 96x8` (linear heap 24 -> 8), which should lift the arena
 from 68.3 to ~84 MiB.  The build script's 128x16/132x12/136x8 profiles are for
 other routes, not the CIA.
 
-Remaining host-heap levers after 96x8: the texture CPU copies (`t->pixels`,
-host `calloc`, capped by `N3DS_TEX_GUEST_LIMIT=16M`; 8M is the next test) and
-the IR decode cache (`N3DS_IR_CACHE_MB=8`, which must stay 8: 4 MiB previously
-produced `IR: block does not fit the decode cache`).  The BSA indexes are only
-1.4 MiB total and are not a memory lever.
+Measured 96x8 build (dec02e, `__ctru_linear_heap_size` verified as 8 MiB in the
+ELF `.data`): the arena is **byte-for-byte the same 68,304,896 B** as 96x24.
+So the linear heap is not part of the newlib arena cap; it is mapped elsewhere.
+
+Important correction: `mallinfo().arena` is the *current brk*, not a proven
+ceiling.  The map shows it growing 36.4 -> 43.9 -> 52.3 -> 68.3 MiB with only
+~60 KiB free *at each dump*; the next large malloc can still `sbrk`.  The old
+contiguous-bridge `calloc` (now page-chunked) and one earlier 4 KiB `calloc`
+at guest `used=41.7 MiB` are the only proven hard failures.  A long run with
+the fixed build is the test now, not more profile theory.
+
+Remaining host-heap levers: the texture CPU copies (`t->pixels`, host `calloc`,
+capped by `N3DS_TEX_GUEST_LIMIT=16M`; 8M is being tested) and the IR decode
+cache (`N3DS_IR_CACHE_MB=8`, which must stay 8: 4 MiB previously produced
+`IR: block does not fit the decode cache`).  The BSA indexes are only 1.4 MiB
+total and are not a memory lever.
+
+`bbcda66` adds a stderr startup line `[mem] region=... free=... n3ds=...
+heap=... linear=... arena=...KiB linear_free=...KiB`; dec02f measures the
+granted region and linear free space to decide whether the unused part of the
+178 MiB region can back a second guest page pool.
 
 ### Next lever if dec02c still runs out: the archive list
 
