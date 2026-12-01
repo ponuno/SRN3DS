@@ -639,8 +639,22 @@ enters `n3ds_rt_dispatch`.  To affect that traffic the hook has to sit at the
 call site/AOT level (or the container must call a host thunk), not at the
 function entry.
 
-Correction to that last point: `IR_OP_CALL` always goes through `dispatch()`,
-and the measured effect is real - the same init dropped from **167 s to 104 s**
+### Minimal menu tree test: missing LoadingMenu.swf stalls before Present (23:0x)
+
+Built `E:\harness_menu_min` (loose `Data/Interface` 191 files/2.3 MB + the
+7,324,358 B trim master + Documents/LocalAppData + `ir` junction) and ran the
+host menu path on it.  Result: **no `Present` line at all** in 180 s,
+`0x649820`/`0x69960`/`release h=504` all absent; the six pool workers sit on
+`h=505`; the log shows `bsa-overlay skip 'Skyrim - Interface.bsa'` and the
+interface files it did read (`controls\pc\*.txt`, `RendererInfo.txt`).
+
+Cause: the loose `Interface` copy does **not** contain `LoadingMenu.swf` (it
+lives inside `Skyrim - Interface.bsa` in the full tree), so the engine never
+builds the loading screen and never presents.  A minimal menu package therefore
+needs the menu SWFs extracted from the archive (at least `LoadingMenu.swf`,
+`fonts_en.swf`, `MessageBox.swf`), not just the loose sample files.
+
+Correction to that last point: `IR_OP_CALL` always goes through `dispatch()`,and the measured effect is real - the same init dropped from **167 s to 104 s**
 (`00649820 t=11.7 ms -> 0078a0a0 t=115.3 ms`) with the guarded fast path.  The
 remaining hot pages are not CRT: `0xa51c00` (43M blocks, a hash/string lookup
 helper), `0x8c0600`, `0xa43e00`, `0xa50a00`, `0xa3ce00` - the next optimization
