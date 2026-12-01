@@ -931,6 +931,21 @@ void *n3ds_guest_ptr(uint32_t addr,size_t bytes) {
                             fprintf(stderr, " %08x", w[k]);
                         }
                         fputc('\n', stderr);
+                        /* Return-address scan: a null virtual call has no
+                         * usable EBP frame, so list every stack word that
+                         * falls in the image text range; the caller chain is
+                         * the sequence of plausible return addresses. */
+                        fprintf(stderr, "[guest] stack code words:");
+                        for (unsigned k = 0; k < 128; ++k) {
+                            uint32_t v = 0;
+                            if (guest_read32(memory, esp + 4u * k, &v)) break;
+                            if (v >= 0x00400000u && v < 0x01d80000u) {
+                                const FnEntry *e = lookup(v);
+                                fprintf(stderr, " +%03x=%08x%s", k * 4u,
+                                        (unsigned)v, e ? "(aot)" : "");
+                            }
+                        }
+                        fputc('\n', stderr);
                         uint32_t ebp = c->r[5], f[7] = {0};
                         static const uint32_t offs[7] = {0, 4, 0x18, 0x28,
                                                          0x50, 0x54, 0x68};

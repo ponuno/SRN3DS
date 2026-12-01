@@ -174,6 +174,21 @@ Guest fault at 00000000: unmapped guest memory
   real blocker is the **stream fill / memory-stream buffer**, not the block
   table.  Generated-code probes are local build inputs (E:\...), not repo
   changes; the repo diagnostics are the `N3DS_IP_WATCH` stack dump only.
+* Stream root cause, measured with generated-code probes (build inputs only):
+  - the block table entry that reaches `0xceb2c0` is **zeroed**
+    (`blk=557f4c80 f0=0 f4=0 f8=0 fc=0 f10=0 f14=0x90`), so the caller
+    pushes `arg0 = [blk+8] = 0` and `mov ecx,[0]` faults at 0.  Earlier blocks
+    in the same run have real source pointers (`f8=50007840`, `f14=size`), so
+    the failure is a specific uninitialised block, not the whole table.
+  - the ensure object's first dword is `0x01118c0c`, which is the RTTI/source
+    string `...\Gamebryo\CoreLibs\NiMain\NiTriShapeData.cpp` followed by a
+    pointer table (`0x00ac34d0`, `0x00ac34c0`, `0x005eadd0`...).  The engine
+    therefore calls a "virtual method" through RTTI bytes on an object whose
+    type is NiTriShapeData, not a file stream: a type/resource-boundary
+    confusion in the loose-file mesh path.
+  - next: implement/inspect the resource block source used by the engine's
+    BSResource stream for loose files; the port currently hands the stream a
+    zero-initialised 144-byte block.
 * Menu frame (graphics): a fresh `-Mode menu` build (`menunight`) runs on Azahar
   and reports `MENU_FRAME_STATUS=SUBMISSION_PASS_FRAME_PRESENTED`
   (`checks=36 errors=0`, `PICA_DRAW indices=86292` hash match,
