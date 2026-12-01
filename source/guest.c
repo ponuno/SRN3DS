@@ -685,6 +685,74 @@ static void back_nomem_log(GuestMemory *m,const char *where,GuestSlab *s,uint32_
     fflush(stderr);
     if (n == 1u) guest_dump_slab_map(m, stderr);
 }
+/* ---- second page pool ----------------------------------------------------
+ * A 4 KiB-granular first-fit bitmap over a pre-reserved block.  Device runs
+ * install it from the linear heap; host tests may install any malloc'd block.
+ * The pool is not counted in GuestMemory.used: it is extra backing, and the
+ * pages taken from it still count one 4 KiB each, exactly like a calloc page. */
+static uint8_t *g_pool_base;
+static size_t g_pool_bytes;
+static uint32_t g_pool_pages;
+static uint8_t *g_pool_bits;
+static uint32_t g_pool_hint;
+void guest_set_page_pool(void *base, size_t bytes) {
+    g_pool_base = (uint8_t *)base;
+    g_pool_bytes = base ? (bytes / GUEST_PAGE_SIZE) * GUEST_PAGE_SIZE : 0;
+    g_pool_pages = (uint32_t)(g_pool_bytes / GUEST_PAGE_SIZE);
+    free(g_pool_bits);
+    g_pool_bits = NULL;
+    g_pool_hint = 0;
+    if (!g_pool_pages) { g_pool_base = NULL; return; }
+    g_pool_bits = (uint8_t *)calloc((g_pool_pages + 7u) / 8u, 1);
+    if (!g_pool_bits) { g_pool_base = NULL; g_pool_pages = 0; g_pool_bytes = 0; }
+}
+static int pool_bit(uint32_t p) { return (g_pool_bits[p >> 3] >> (p & 7)) & 1; }
+static void pool_set(uint32_t p, int v) {
+    if (v) g_pool_bits[p >> 3] |= (uint8_t)(1u << (p & 7));
+    else g_pool_bits[p >> 3] &= (uint8_t)~(1u << (p & 7));
+}
+static uint8_t *guest_pool_alloc(size_t bytes) {
+    if (!g_pool_base || !g_pool_pages) return NULL;
+    uint32_t need = (uint32_t)((bytes + GUEST_PAGE_SIZE - 1u) / GUEST_PAGE_SIZE);
+    if (!need || need > g_pool_pages) return NULL;
+    uint32_t start = 0;
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        uint32_t run = 0, from = pass ? 0 : g_pool_hint;
+        uint32_t to = pass ? (g_pool_hint < g_pool_pages ? g_pool_hint : g_pool_pages)
+                           : g_pool_pages;
+        for (uint32_t p = from; p < to; ++p) {
+            if (!pool_bit(p)) {
+                if (!run) start = p;
+                if (++run == need) {
+                    for (uint32_t i = 0; i < need; ++i) pool_set(start + i, 1);
+                    g_pool_hint = (start + need) % g_pool_pages;
+                    return g_pool_base + (size_t)start * GUEST_PAGE_SIZE;
+                }
+            } else {
+                run = 0;
+            }
+        }
+    }
+    return NULL;
+}
+static int guest_pool_owns(const void *ptr) {
+    return g_pool_base && (const uint8_t *)ptr >= g_pool_base &&
+           (const uint8_t *)ptr < g_pool_base + g_pool_bytes;
+}
+static void guest_pool_free(void *ptr, size_t bytes) {
+    if (!guest_pool_owns(ptr)) return;
+    uint32_t start = (uint32_t)(((uint8_t *)ptr - g_pool_base) / GUEST_PAGE_SIZE);
+    uint32_t need = (uint32_t)((bytes + GUEST_PAGE_SIZE - 1u) / GUEST_PAGE_SIZE);
+    for (uint32_t i = 0; i < need && start + i < g_pool_pages; ++i)
+        pool_set(start + i, 0);
+    if (start < g_pool_hint) g_pool_hint = start;
+}
+/* Free a page block wherever it came from (pool, calloc, malloc). */
+static void page_block_free(void *ptr, size_t bytes) {
+    if (!ptr) return;
+    if (guest_pool_owns(ptr)) { guest_pool_free(ptr, bytes); return; }
+    free(ptr);
+}
 static int page_back(GuestMemory *m, GuestSlab *s, uint32_t p) {
     if (!s || !slab_ptr_valid(m, s)) {
         back_nomem_log(m, "invalid-slab", s, p);
@@ -755,7 +823,9 @@ static int page_back(GuestMemory *m, GuestSlab *s, uint32_t p) {
             return -1;
         }
     }
-    uint8_t *q = (uint8_t *)calloc(1, GUEST_PAGE_SIZE);
+    uint8_t *q = guest_pool_alloc(GUEST_PAGE_SIZE);
+    if (q) memset(q, 0, GUEST_PAGE_SIZE);
+    else q = (uint8_t *)calloc(1, GUEST_PAGE_SIZE);
     if (!q) {
         back_nomem_log(m,"calloc",s,p);
         m->last_fault = GUEST_FAULT_NO_MEMORY;
@@ -766,14 +836,14 @@ static int page_back(GuestMemory *m, GuestSlab *s, uint32_t p) {
         size_t got = 0;
         if (s->fill(s->provider_ctx, s->provider_base + (uint64_t)p * GUEST_PAGE_SIZE,
                     q, GUEST_PAGE_SIZE, &got)) {
-            free(q);
+            page_block_free(q, GUEST_PAGE_SIZE);
             m->last_fault = GUEST_FAULT_IO;
             return -1;
         }
-        /* calloc() zeroed the tail past a short read. */
+        /* A zeroed block leaves the tail past a short read at zero. */
     }
     if (reg_add(s, q, GUEST_PAGE_SIZE, p, 1)) {
-        free(q);
+        page_block_free(q, GUEST_PAGE_SIZE);
         m->last_fault = GUEST_FAULT_NO_MEMORY;
         ++m->backing_failures;
         return -1;
@@ -813,7 +883,7 @@ static void page_drop(GuestMemory *m, GuestSlab *s, uint32_t p) {
     }
     m->slab_backed = a.bytes <= m->slab_backed ? m->slab_backed - a.bytes : 0;
     m->used = a.bytes <= m->used ? m->used - a.bytes : 0;
-    free(a.ptr);
+    page_block_free(a.ptr, a.bytes);
     reg_remove(s, ai);
 }
 /* Release exactly one anonymous page so guest_swap.c can compress it first.
@@ -841,7 +911,8 @@ int guest_slab_evict_page(GuestMemory *m, GuestSlab *s, uint32_t page) {
     m->slab_backed = GUEST_PAGE_SIZE <= m->slab_backed
                          ? m->slab_backed - GUEST_PAGE_SIZE : 0;
     m->used = GUEST_PAGE_SIZE <= m->used ? m->used - GUEST_PAGE_SIZE : 0;
-    guest_swap_recycle(m, block);
+    if (guest_pool_owns(block)) guest_pool_free(block, GUEST_PAGE_SIZE);
+    else guest_swap_recycle(m, block);
     guest_swap_note_resident(m, -1);
     return 0;
 }
@@ -921,7 +992,8 @@ static int slab_prepare(GuestMemory *m, GuestSlab *s, uint32_t addr, size_t n, u
                     fflush(stderr);
                 }
             }
-            uint8_t *bridge = (uint8_t *)calloc(count, GUEST_PAGE_SIZE);
+            uint8_t *bridge = guest_pool_alloc((size_t)count * GUEST_PAGE_SIZE);
+            if (!bridge) bridge = (uint8_t *)calloc(count, GUEST_PAGE_SIZE);
             if (!bridge) { m->last_fault = GUEST_FAULT_NO_MEMORY; ++m->backing_failures; return -1; }
             for (uint32_t p=first; p<=last; ++p)
                 memcpy(bridge + (size_t)(p-first) * GUEST_PAGE_SIZE, s->page[p], GUEST_PAGE_SIZE);
@@ -930,11 +1002,11 @@ static int slab_prepare(GuestMemory *m, GuestSlab *s, uint32_t addr, size_t n, u
              * them as well. */
             for (uint32_t p=first; p<=last; ++p)
                 if (s->page[p] && page_drop_preserve(m,s,p,first,last)) {
-                    free(bridge);
+                    page_block_free(bridge, (size_t)count * GUEST_PAGE_SIZE);
                     return -1;
                 }
             if (reg_add(s, bridge, count * GUEST_PAGE_SIZE, first, count)) {
-                free(bridge); m->last_fault = GUEST_FAULT_NO_MEMORY; return -1;
+                page_block_free(bridge, (size_t)count * GUEST_PAGE_SIZE); m->last_fault = GUEST_FAULT_NO_MEMORY; return -1;
             }
             for (uint32_t p=first; p<=last; ++p) {
                 s->page[p] = bridge + (size_t)(p-first) * GUEST_PAGE_SIZE;

@@ -146,6 +146,12 @@ uint64_t guest_slab_backed(const GuestMemory *m);
 uint64_t guest_slab_backed_peak(const GuestMemory *m);
 GuestFault guest_last_fault(const GuestMemory *m);
 const char *guest_fault_text(const GuestMemory *m);
+/* Optional second host backing pool for guest pages (device: the linear heap).
+ * The newlib heap stops at the 96 MiB OS heap area; a cross-page access then
+ * asks for one contiguous bridge and fails from fragmentation even though the
+ * 178 MiB region has free space.  Pages and bridges are served from this pool
+ * first when it is installed. */
+void guest_set_page_pool(void *base, size_t bytes);
 /* Diagnostic: per-slab resident/backed pages and allocation shape at an OOM. */
 void guest_dump_slab_map(struct GuestMemory *m, FILE *f);
 typedef struct {

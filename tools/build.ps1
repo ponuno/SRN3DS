@@ -13,7 +13,8 @@
 .PARAMETER Opt
   Optimisation flag passed to make (default -O2).
 .PARAMETER MemProfile
-  Heap profile: 96x8 (default), 104x16, 120x24, 128x16, 132x12 or 136x8
+  Heap profile: 96x8 (default), 96x24, 96x40, 104x16, 120x24, 128x16,
+  132x12 or 136x8
   (newlib MiB x linear MiB).  Selects TESV_HEAP_MIB / TESV_LINEAR_MIB for the
   TESV slice; every profile keeps heap + linear + 34 MiB <= 178 MiB.
 #>
@@ -23,7 +24,7 @@ param(
     [string]$PilotGen = "",
     [string]$TesvGen = "",
     [string]$Opt = "-O2",
-    [ValidateSet("", "96x8", "96x24", "104x16", "120x24", "128x16", "132x12", "136x8")]
+    [ValidateSet("", "96x8", "96x24", "96x40", "104x16", "120x24", "128x16", "132x12", "136x8")]
     [string]$MemProfile = "",
     [string]$Isolated = "",
     [switch]$NoClean,
@@ -64,6 +65,9 @@ $vars = $modes[$Mode].Vars
 $memProfiles = @{
     "96x8"   = @{ Heap = 96;  Linear = 8 }
     "96x24"  = @{ Heap = 96;  Linear = 24 }  # max heap: OS_HEAP_AREA 0x08000000..0x0E000000
+# 96x40: 32 MiB of the linear heap becomes the second guest page pool (the
+# measured 178 MiB region leaves 67 MiB free outside the 96 MiB heap area).
+"96x40"  = @{ Heap = 96;  Linear = 40 }
     "104x16" = @{ Heap = 104; Linear = 16 }
     "120x24" = @{ Heap = 120; Linear = 24 }
     # 178 MiB CIA budget: heap + linear + 34 MiB non-heap == 178.
@@ -75,7 +79,7 @@ $memProfiles = @{
 }
 if ($MemProfile) {
     if (-not $memProfiles.ContainsKey($MemProfile)) {
-        throw "Unknown -MemProfile '$MemProfile'; expected 96x8, 96x24, 104x16, 120x24, 128x16, 132x12 or 136x8"
+        throw "Unknown -MemProfile '$MemProfile'; expected 96x8, 96x24, 96x40, 104x16, 120x24, 128x16, 132x12 or 136x8"
     }
     $p = $memProfiles[$MemProfile]
     # Pass DEFINES through the environment: make imports environment variables,

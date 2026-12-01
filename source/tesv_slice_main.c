@@ -410,6 +410,29 @@ static int text_metrics_zero_patch(GuestMemory *m) {
 static int run(const char *exe, const char *root, uint64_t steps, size_t budget, const char *log,               const D9Backend *backend, void *backend_ctx) {
     BootSession b;
     n3ds_boot_init(&b, budget);
+#ifdef __3DS__
+    /* Second guest page pool from the unused part of the 178 MiB region.  The
+     * newlib heap stops at the 96 MiB OS heap area; a cross-page access then
+     * allocates one contiguous bridge and at ~96 MiB that fails from
+     * fragmentation (measured: Guest fault at 64070040, a 59-page bridge with
+     * 1.4 MiB free).  The linear heap is the only libctru-managed block outside
+     * that area; the CPU-side pool comes out of it (the GPU keeps the rest). */
+    {
+        size_t pool_bytes = (size_t)32u << 20;
+        void *pool = linearMemAlign(pool_bytes, 0x1000);
+        if (pool) {
+            guest_set_page_pool(pool, pool_bytes);
+            fprintf(stderr, "[mem] guest page pool %u MiB at %p (linear free %u KiB)\n",
+                    (unsigned)(pool_bytes >> 20), pool,
+                    (unsigned)(linearSpaceFree() >> 10));
+        } else {
+            fprintf(stderr, "[mem] guest page pool allocation failed (%u MiB; "
+                            "linear free %u KiB)\n", (unsigned)(pool_bytes >> 20),
+                    (unsigned)(linearSpaceFree() >> 10));
+        }
+        fflush(stderr);
+    }
+#endif
     /* Before any guest page exists: enable, so every anonymous slab allocated
      * during prepare can age and be evicted at the scheduler safe point. */
     swap_start(&b.memory);
