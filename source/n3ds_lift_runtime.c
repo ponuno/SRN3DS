@@ -291,6 +291,15 @@ menu_trace(CPU *c,uint32_t addr){
             (unsigned)sing,(unsigned)(flag94&0xffu),
             (unsigned)a0,(unsigned)a1,(unsigned)c->r[1]);
     if(addr==0x006982c0u)menu_gate_trace();
+    if(addr==0x00a4bad0u){
+        /* \u0412\u0438\u0440\u0442\u0443\u0430\u043b\u044c\u043d\u044b\u0439 init-callback: \u043f\u0435\u0447\u0430\u0442\u0430\u0435\u043c \u043e\u0431\u044a\u0435\u043a\u0442/vtable/\u0441\u043b\u043e\u0442 1, \u0447\u0442\u043e\u0431\u044b
+         * \u0432\u0438\u0434\u0435\u0442\u044c, \u043a\u0430\u043a\u043e\u0439 \u043c\u0435\u0442\u043e\u0434 \u0432\u044b\u0437\u044b\u0432\u0430\u0435\u0442\u0441\u044f \u043d\u0430 \u0443\u0441\u0442\u0440\u043e\u0439\u0441\u0442\u0432\u0435 (\u043d\u0430 host \u044d\u0442\u043e 0x699960). */
+        uint32_t esi=menu_rd32(c->r[6]);
+        uint32_t vt=esi?menu_rd32(esi):0;
+        uint32_t target=vt?menu_rd32(vt+4u):0;
+        fprintf(stderr,"[menu]   init-helper esi=%08x vtable=%08x slot1=%08x\n",
+                (unsigned)esi,(unsigned)vt,(unsigned)target);
+    }
     if(addr==0x00f500f0u||addr==0x0069db7cu){
         /* The conditional renderer spawn: the string at 0x1272b38 decides
          * whether 0xf500f0 is called at all (empty/null skips it). */
