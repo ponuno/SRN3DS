@@ -53,6 +53,13 @@ next layer.  Measured chain on the host trimmed-master + loose-data path:
   `TESV_MSGBOX_GUARD` skip makes the loading screen continue but it then
   measures text on a NULL format (`0xcabafc` -> `0xcb20e7`).  Both patches are
   measurement-only and verify the original bytes before writing.
+* MESG discriminator (measured 2026-12-01 09:2x): a trim built without the
+  MESG signature (`esm_trim.py ... --keep-sig GMST,GLOB,RACE,CLAS,WRLD,QUST`,
+  7,270,067 B, 118 nodes) removes the MessageBox fault entirely but reproduces
+  the older HUD fault at `0xa0` (`eip=0x71f540`, `ecx=0`,
+  `last_block_pc=0x42f138`).  With MESG (7,324,750 B) the HUD passes and the
+  loading `MessageBox.swf` is reached.  The box is therefore driven by MESG
+  data, and dropping MESG only trades one blocker for the other.
 * Next fault (0x98) was **a missing loose mesh**:
   `0x7482e4: or dword [eax+0x98], 0x200000` with `eax=0`, where `eax` is the
   file handle returned by the `GetFile`-style helper `0xaf5820`.  Its lookup
