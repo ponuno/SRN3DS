@@ -48,9 +48,16 @@ Read this first, then `docs/HANDOFF.md` (current-state section),
   `mallinfo()` (newlib arena/used/free); VirtualAlloc reserve/commit lines now
   carry the guest caller address.
 
-Confirmation still needed from the device (dec02b): the map at the fault and
-`newlib_used` vs `guest_used`.  No menu/frame claim without `00876f60` or
-`Present draws>0` from Azahar.
+Host validation of the fix (same full BSA tree, 92 MiB, swap 12/32,
+`N3DS_GUEST_MAP=1`): pool reached (`release h=504`), 6,900 `Present` frames,
+no fault, fast path active.  The `0x64070000` slab now shows 39 backed pages in
+37 single-page allocations plus one 2-page allocation - the 663-page bridge is
+gone.
+
+Confirmation still needed from the device (dec02b, CIA SHA-256
+`0f4912901396c77f37633acc6fe0c5612e1e360a9a01ef9276b8c1021b3d844a`, built from
+`5be1002`): the map at the fault and `newlib_used` vs `guest_used`.  No
+menu/frame claim without `00876f60` or `Present draws>0` from Azahar.
 
 ## Continuation 2026-12-01 (night): the post-gate NULL is vertex-buffer creation
 
