@@ -71,6 +71,19 @@ next layer.  Measured chain on the host trimmed-master + loose-data path:
     loading screen continues: `[menu] enter 006f3f00 ... mode=1/1 prog=75
     inload=0 phase=1` at guest `t=46.6 s` (run cut at 340 s wall).  No world
     frame is claimed yet; the longer run is in progress.
+  - the longer run then **blocks with CPU=0** at guest `t=57.2 s` (after
+    `prog=75`): thread 1 waits on semaphore `h=536` (`caller` return
+    `0x6f3f53` = `WaitForSingleObject` at `0x6f3f51`) and worker 9 waits on
+    event `h=52b` (`0xa59095` = wait at `0xa5908f`); the event is never set in
+    the log.  Consistent with a **modal message box**: the box was created but
+    nothing dismisses it, so the loading thread waits forever.  This is a
+    hypothesis (the sync states are measured; "modal dialog" is the
+    interpretation).
+  - to test it, `TESV_AUTO_ENTER_MS` (existing one-shot synthetic Enter) gained
+    `TESV_AUTO_ENTER_EVERY_MS`: a periodic real VK_RETURN down/up through the
+    same `g.down[]` DirectInput path (`source/win32_input.c`).  A run with
+    20 s/8 s period is in progress; it should dismiss the box if the modal
+    hypothesis is right.
 * MESG discriminator (measured 2026-12-01 09:2x): a trim built without the
   MESG signature (`esm_trim.py ... --keep-sig GMST,GLOB,RACE,CLAS,WRLD,QUST`,
   7,270,067 B, 118 nodes) removes the MessageBox fault entirely but reproduces

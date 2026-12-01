@@ -355,24 +355,29 @@ static uint64_t input_now_ms(void) {
 #endif
 }
 static void auto_enter_apply(void) {
-    static int phase;
-    static uint64_t start;
+    static int inited, down;
+    static uint64_t next_at, down_at;
     const char *e = getenv("TESV_AUTO_ENTER_MS");
     if (!e || !*e) return;
-    if (!phase) { start = input_now_ms(); phase = 1; }
+    const char *rep = getenv("TESV_AUTO_ENTER_EVERY_MS");
+    uint64_t every = (rep && *rep) ? (uint64_t)strtoull(rep, NULL, 0) : 0;
     uint64_t now = input_now_ms();
-    long long at = atoll(e);
-    if (at < 0) at = 0;
-    uint64_t uat = (uint64_t)at;
-    if (phase == 1 && now >= uat) {
+    if (!inited) {
+        long long at = atoll(e);
+        next_at = (uint64_t)(at < 0 ? 0 : at);
+        inited = 1;
+    }
+    if (!down && now >= next_at) {
         g.down[0x0D] = 1;
-        fprintf(stderr, "[input] auto Enter down at %llu ms (target %llu)\n",
-                (unsigned long long)now, (unsigned long long)uat);
-        phase = 2;
-    } else if (phase == 2 && now >= uat + 120u) {
+        down = 1;
+        down_at = now;
+        next_at = every ? now + every : UINT64_MAX;
+        fprintf(stderr, "[input] auto Enter down at %llu ms%s\n",
+                (unsigned long long)now, every ? " (periodic)" : "");
+    } else if (down && now >= down_at + 120u) {
         g.down[0x0D] = 0;
+        down = 0;
         fprintf(stderr, "[input] auto Enter up at %llu ms\n", (unsigned long long)now);
-        phase = 3;
     }
 }
 void win32_input_auto_enter_poll(void) {
