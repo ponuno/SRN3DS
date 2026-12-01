@@ -292,6 +292,39 @@ int main(void){
     call(&h,h.factory,2,NULL,0);
     n3ds_lift_release();
     guest_destroy(&h.memory);
+
+    /* Backend without a scissored depth-clear stage (the PICA backend): a
+     * single rectangle that covers the whole surface must take the plain
+     * full-surface clear, while a smaller rectangle stays a named refusal. */
+    {
+        D9Backend ops=*d9_null_backend();
+        ops.depth_clear_rect=NULL;
+        ops.target_clear_rect=NULL;
+        D9NullStats ctx;
+        memset(&ctx,0,sizeof ctx);
+        D9Device *d=d9_create_device(&ops,&ctx,16u<<20);
+        assert(d);
+        assert(d9_set_back_buffer_info_ex(d,64,64,D9_X8R8G8B8,0)==D9_OK);
+        D9Handle rt=0;
+        assert(d9_create_render_target(d,64,64,D9_A8R8G8B8,0,&rt)==D9_OK);
+        D9Handle ds=0;
+        assert(d9_create_depth_surface(d,64,64,D9_D24S8,0,0,0,&ds)==D9_OK);
+        assert(d9_set_render_target(d,rt)==D9_OK);
+        assert(d9_set_depth_surface(d,ds)==D9_OK);
+        assert(d9_begin_scene(d,0)==D9_OK);
+        D9Rect full={0,0,64,64};
+        unsigned clears=ctx.depth_clears;
+        assert(d9_clear_rects(d,&full,1,2u,0,1.0f,0)==D9_OK);
+        assert(ctx.depth_clears==clears+1);      /* full depth clear happened */
+        D9Rect half={0,0,32,64};
+        assert(d9_clear_rects(d,&half,1,2u,0,1.0f,0)==D9_UNSUPPORTED);
+        assert(d9_end_scene(d)==D9_OK);
+        assert(d9_set_render_target(d,0)==D9_OK);
+        assert(d9_set_depth_surface(d,0)==D9_OK);
+        assert(d9_release_depth_surface(d,ds)==D9_OK);
+        assert(d9_release_render_target(d,rt)==D9_OK);
+        assert(d9_destroy_device_ex(d)==D9_OK);
+    }
     printf("clear rect PASS\n");
     return 0;
 }

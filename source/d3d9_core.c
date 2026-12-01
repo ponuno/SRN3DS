@@ -5539,6 +5539,15 @@ static int clip_clear_rect(const D9Rect *rect,unsigned w,unsigned h,int out[4]){
     out[0]=(int)left;out[1]=(int)top;out[2]=(int)right;out[3]=(int)bottom;
     return 1;
 }
+/* A single rectangle that clips to the whole surface needs no scissored
+ * backend stage: the plain full-surface clear produces exactly the same
+ * pixels.  This is the common "clear the whole depth buffer" call that the
+ * engine makes with an explicit rectangle list. */
+static int rect_covers_full(const D9Rect *rect,unsigned w,unsigned h){
+    int c[4];
+    if(!rect||!clip_clear_rect(rect,w,h,c))return 0;
+    return c[0]==0&&c[1]==0&&(unsigned)c[2]==w&&(unsigned)c[3]==h;
+}
 int d9_validate_clear_rects(D9Device *d,const D9Rect *rects,unsigned count,
                             unsigned flags,float z,uint32_t stencil){
     (void)stencil;
@@ -5554,11 +5563,13 @@ int d9_validate_clear_rects(D9Device *d,const D9Rect *rects,unsigned count,
         int clipped[4];
         if(clip_clear_rect(&rects[i],w,h,clipped)){any=1;break;}
     }
-    if(any&&(flags&1u)&&!d->ops.target_clear_rect){
+    if(any&&(flags&1u)&&!d->ops.target_clear_rect &&
+       !(count==1u&&rect_covers_full(&rects[0],w,h))){
         set_diagnosis(d,"Clear: rectangle clear requires a scissored colour-clear stage this backend does not provide");
         return D9_UNSUPPORTED;
     }
-    if(any&&(flags&6u)&&!d->ops.depth_clear_rect){
+    if(any&&(flags&6u)&&!d->ops.depth_clear_rect &&
+       !(count==1u&&rect_covers_full(&rects[0],w,h))){
         set_diagnosis(d,"Clear: rectangle depth/stencil clear requires a scissored depth-clear stage this backend does not provide");
         return D9_UNSUPPORTED;
     }
@@ -5577,14 +5588,28 @@ int d9_clear_rects(D9Device *d,const D9Rect *rects,unsigned count,
         if(clip_clear_rect(&rects[i],surface_w,surface_h,clipped)){any=1;break;}
     }
     uint32_t packed=0;
-    if(any&&(flags&6u)&&(rc=prepare_depth_clear(d,flags,z,stencil,1,&packed)))return rc;
+    /* Full-surface fallback for backends without a scissored depth clear.
+     * Decided before prepare_depth_clear(), which asks for the rectangle op. */
+    int full_depth=(flags&6u)&&!d->ops.depth_clear_rect&&count==1u&&
+                   rect_covers_full(&rects[0],surface_w,surface_h);
+    int full_color=(flags&1u)&&!d->ops.target_clear_rect&&count==1u&&
+                   rect_covers_full(&rects[0],surface_w,surface_h);
+    if(any&&(flags&6u)&&!full_depth&&(rc=prepare_depth_clear(d,flags,z,stencil,1,&packed)))return rc;
     Target *t=d->target?target(d,d->target):
         (d->back_target?target(d,d->back_target):NULL);
     void *native=t?t->native:NULL;
+    if(full_depth){
+        rc=d9_clear_depth(d,flags,z,stencil);
+        if(rc)return rc;
+    }
+    if(full_color){
+        rc=d->ops.target_clear?d->ops.target_clear(d->ctx,native,argb):D9_UNSUPPORTED;
+        if(rc)return rc>0?D9_BACKEND:rc;
+    }
     for(unsigned i=0;i<count;++i){
         int r[4];
         if(!clip_clear_rect(&rects[i],surface_w,surface_h,r))continue;
-        if(flags&1u){
+        if((flags&1u)&&!full_color){
             rc=d->ops.target_clear_rect(d->ctx,native,argb,r[0],r[1],r[2],r[3],
                                         surface_w,surface_h);
             if(rc){
@@ -5594,7 +5619,7 @@ int d9_clear_rects(D9Device *d,const D9Rect *rects,unsigned count,
                 return rc;
             }
         }
-        if(flags&6u){
+        if((flags&6u)&&!full_depth){
             rc=d->ops.depth_clear_rect(d->ctx,native,flags,packed,r[0],r[1],r[2],r[3],
                                        surface_w,surface_h);
             if(rc){

@@ -254,7 +254,7 @@ static void d3d_log(const char *method,const char *reason){
     {
         static const char *capped[]={
             "CreateTexture","CreateRenderTarget","CreateDepthStencilSurface",
-            "CreateVertexBuffer","CreateIndexBuffer","SetTextureStageState",
+            "CreateVertexBuffer","CreateIndexBuffer","SetTextureStageState","Clear",
             "SetSamplerState","SetPixelShaderConstantF","SetVertexShaderConstantF"};
         static unsigned long long seen[sizeof capped/sizeof capped[0]];
         const char *m=method?method:"";
@@ -2404,7 +2404,17 @@ static void clear(CPU *c){if(!obj(A(0),DEVICE)||g.phase==2){d3d_log("Clear","Cle
  * accept.  Off by default until the change is measured. */
 static int late_state_enabled(void){
     static int v=-1;
-    if(v<0){const char *s=getenv("TESV_D3D9_LATE_STATE");v=(s&&*s&&strcmp(s,"0"))?1:0;}
+    if(v<0){
+        const char *s=getenv("TESV_D3D9_LATE_STATE");
+#ifdef __3DS__
+        /* The device has no environment inheritance; the conformance switch is
+         * on by default there because the engine sets shader constants after
+         * EndScene and draws outside a scene (real D3D9 accepts both). */
+        v=(s&&*s)?(strcmp(s,"0")!=0):1;
+#else
+        v=(s&&*s&&strcmp(s,"0"))?1:0;
+#endif
+    }
     return v;
 }
 static int g_implicit_scene;
