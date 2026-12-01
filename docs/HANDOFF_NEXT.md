@@ -3243,3 +3243,17 @@ Still open: the fixed-function indexed shape batch
 (`00876f60` returns 0, `singleton=0 inload=1`; engine virtual t≈4.8 s at
 ~12 min wall, while the host menu path reached t≈42.8 s - the load needs a
 long wall time at the current emulation rate).
+
+Device dispatch mix at the loading-screen phase (dec02i hang dump):
+
+```
+[hang] dispatch tiers: aot=413213 slice_ir=2875295 container=18335
+```
+
+The slice IR dominates, not AOT: the device build uses a slice generator
+(`TESV_SLICE_GEN`) whose hot functions are compiled into the slice, so the CRT
+calls are not the `n3ds_rt_dispatch` entry the host fast-path measured.  Any
+device speed-up must target the slice tier (or the generator), not only the
+dispatcher.  The load wall time is also I/O/thread-wait bound: the engine's
+virtual t sat at ~4.8 s for many wall minutes while `CreateIndexBuffer` and
+file loads continued.
