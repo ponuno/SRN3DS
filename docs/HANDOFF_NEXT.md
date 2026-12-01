@@ -466,6 +466,21 @@ repeating and `00649820 from=0069db92` after the intro.  (`stderr` lines from
 different threads are not strictly ordered, so the tail is not a timeline; the
 counts are the reliable part.)
 
+`dec01v` (helper traced): `0xa4bad0` **is entered 4 times**, always from the
+loader-thread trampoline return `00a4b4a9`, at `t=306.3/316.5/473.35/473.36 s`
+with `mode=0/0 a0=ffffffff`; the next traced event is the intro at 478.9 s.
+`00699960` is still never entered - the virtual call at `0xa4bb00` does not land
+on the pool-init method on the device.  After the intro the engine returns to
+`0x69db92` and continues (`00649820 from=0069db92`, `006f44a0 from=00a4e31e`,
+`00a5d370 from=006f4045`), so main is not stuck at the video.  Dump at 300 s:
+7 live threads, worker 8 blocked on `0x504`, six pool workers suspended (the
+`0xa4b4a0` loader threads only appear later, from 306 s).  `Present` 28300
+frames, `draws=0`, `holder=0 inload=1`, io 28.8 MiB.
+
+`645d086` prints the helper's object/vtable/slot-1 at every entry
+(`[menu]   init-helper esi=… vtable=… slot1=…`) so the device's actual virtual
+target can be compared with the host's `0x699960`.
+
 ### Runtime fix: a thread body returning to -1 now exits the thread (18:5x)
 
 `n3ds_rt_dispatch()` was executing `0xffffffff` as guest code.  The clean-room
