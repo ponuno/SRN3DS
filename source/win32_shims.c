@@ -507,6 +507,21 @@ void win32_set_last_error(uint32_t v){last_error=v;}
 static void *checked(CPU *c,uint32_t addr,uint32_t n) {
     void *p=guest_ptr(mem,addr,n);if(!p)rt_unimpl(c,addr,"invalid shim memory range");return p;
 }
+/* Zero a guest range one page at a time.  A single guest_ptr() over a
+ * multi-page range makes slab_prepare() build one contiguous host bridge; at
+ * the device's 96 MiB heap a multi-MiB bridge can fail even though free space
+ * remains (measured: the 0x64070040 fault was a 663-page bridge from a
+ * HEAP_ZERO_MEMORY allocation).  A one-page call never bridges. */
+static void zero_guest(CPU *c,uint32_t addr,uint32_t n) {
+    while(n){
+        uint32_t room=4096u-(addr&4095u);
+        uint32_t chunk=room<n?room:n;
+        uint8_t *p=checked(c,addr,chunk);
+        if(!p)return;
+        memset(p,0,chunk);
+        addr+=chunk;n-=chunk;
+    }
+}
 static const char *str(CPU *c,uint32_t a) {
     const char *p=guest_cstr(mem,a,1024*1024);if(!p)rt_unimpl(c,a,"invalid shim string");return p;
 }
@@ -550,7 +565,7 @@ static void s_HeapDestroy(CPU *c){
 static void s_HeapAlloc(CPU *c){
     GuestHeap *h=heap_for(A(0));if(!h)FAIL(ERR_INVALID_HANDLE,0,3);
     uint32_t want=A(2)?A(2):1;
-    uint32_t p=heap_alloc(h,want);if(p && (A(1)&8)){uint32_t z=hsize(h,p);memset(checked(c,p,z),0,z);}
+    uint32_t p=heap_alloc(h,want);if(p && (A(1)&8)){uint32_t z=hsize(h,p);zero_guest(c,p,z);}
     mem_track(MEM_HEAP,want,p!=0);
     RET(p,3);
 }
@@ -566,7 +581,7 @@ static void s_HeapReAlloc(CPU *c){
     uint32_t old=hsize(h,A(2)),n=A(3)?A(3):1;
     if(!old)FAIL(ERR_INVALID_PARAMETER,0,4);
     if((A(1)&0x10) && n>old)RET(0,4); /* HEAP_REALLOC_IN_PLACE_ONLY */
-    uint32_t p=heap_realloc(h,A(2),n);if(p && n>old && (A(1)&8))memset(checked(c,p+old,n-old),0,n-old);
+    uint32_t p=heap_realloc(h,A(2),n);if(p && n>old && (A(1)&8))zero_guest(c,p+old,n-old);
     RET(p,4);
 }
 /* ---- virtual address space ------------------------------------------------------
@@ -764,8 +779,8 @@ static void s_VirtualAlloc(CPU *c){
         va_res_add(requested,n);
         va_res_live+=n;va_res_total+=n;
         ++memt.va_calls;memt.va_total+=n;
-        if(n>=(1u<<20))fprintf(stderr,"[mem] VirtualAlloc reserve: %lu KiB at %08lx\n",
-                               (unsigned long)(n>>10),(unsigned long)requested);
+        if(n>=(1u<<20))fprintf(stderr,"[mem] VirtualAlloc reserve: %lu KiB at %08lx caller=%08x\n",
+                               (unsigned long)(n>>10),(unsigned long)requested,(unsigned)M32(c->r[4]));
         if(flags==VA_MEM_RESERVE){set_error(c,0);RET(requested,4);}
     }else{
         /* MEM_COMMIT inside an existing reservation. Windows rounds the address
@@ -797,8 +812,8 @@ static void s_VirtualAlloc(CPU *c){
         va_promise_live+=add;
         if(va_promise_live>va_promise_peak)va_promise_peak=va_promise_live;
         ++memt.va_calls;memt.va_total+=size;
-        if(size>=(1u<<20))fprintf(stderr,"[mem] VirtualAlloc commit: %lu KiB promise at %08lx (backing lazy)\n",
-                                   (unsigned long)(size>>10),(unsigned long)a);
+        if(size>=(1u<<20))fprintf(stderr,"[mem] VirtualAlloc commit: %lu KiB promise at %08lx caller=%08x (backing lazy)\n",
+                                   (unsigned long)(size>>10),(unsigned long)a,(unsigned)M32(c->r[4]));
         set_error(c,0);RET(a,4);
     }
     if(flags==0x3000){
@@ -1533,7 +1548,7 @@ static void s_GetTimeZoneInformation(CPU *c){
 static void s_LocalAlloc(CPU *c){
     uint32_t flags=A(0),n=A(1);uint32_t p=heap_alloc(&heap,n?n:1);
     if(!p)FAIL(ERR_NO_MEMORY,0,2);
-    if(flags&0x40)memset(checked(c,p,n?n:1),0,n?n:1);
+    if(flags&0x40)zero_guest(c,p,n?n:1);
     RET(p,2);
 }
 static void s_LocalFree(CPU *c){uint32_t p=A(0);if(p&&heap_free(&heap,p))FAIL(ERR_INVALID_HANDLE,0,1);RET(0,1);}

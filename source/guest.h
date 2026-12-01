@@ -146,6 +146,8 @@ uint64_t guest_slab_backed(const GuestMemory *m);
 uint64_t guest_slab_backed_peak(const GuestMemory *m);
 GuestFault guest_last_fault(const GuestMemory *m);
 const char *guest_fault_text(const GuestMemory *m);
+/* Diagnostic: per-slab resident/backed pages and allocation shape at an OOM. */
+void guest_dump_slab_map(struct GuestMemory *m, FILE *f);
 typedef struct {
     uint64_t first_touched, anon, file, dirty_written;
     uint64_t decommitted, evicted, evicted_clean, reloaded, failures;

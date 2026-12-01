@@ -3,6 +3,55 @@
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
+## Continuation 2026-12-01 (late night): the device OOM is a contiguous host bridge
+
+### Measured device state (dec01z, 7200 s, HEAD `29235db`, cfg target 12 / swap 32)
+
+* Reaches the BSTask pool: `release h=504 count=1 thread=9 caller=00a59851`,
+  `holder=541d4a10`, `grid=5483c350`.
+* Then dies: `Guest fault at 64070040: guest memory backing failed: out of memory`,
+  thread 9 terminates, the app keeps presenting (`draws=0`), `singleton=0`,
+  `cell=0`, `inload=1`.
+* **No `[guest] backing nomem` line exists in that log** - the fault did not come
+  from `page_back()`'s limit/no-evict/calloc paths (those log).  It came from
+  `slab_prepare()`'s contiguous bridge `calloc` for a multi-page range.
+* The address is page 4 of the `0x64070000` 5 MiB commit
+  (`[mem] VirtualAlloc reserve: 5120 KiB at 64070000`, commit 5120 KiB).
+
+### Host measured controls (same BSA tree, device-ish envelope)
+
+* `hostdev1`/`hostdev2`: guest budget 92 MiB (`96468992`), swap target 12 /
+  budget 32, **no** 512 MiB probe: no fault, pool reached, 90 `Present` lines,
+  `draws=0`.  The 92 MiB guest budget alone is not the device wall.
+* Adding the device cfg texture/VRAM keys on the host (`N3DS_TEX_GUEST_LIMIT=16M`,
+  `N3DS_VRAM_LIMIT=6M`, `N3DS_TARGET_VRAM_LIMIT=4352K`, ...) makes the host run
+  fault at `00000030` right after `0x696810` - a host null-backend artifact, so
+  the host is not a faithful stand-in for the citro texture path.
+* `hostmin4` (extracted 191 `Data/Interface` files incl. `loadingmenu.swf` + the
+  7.3 MB trim master): no fault at the 160 MiB host budget, but no `Present`
+  either; the pool thread closes after the eight `[rt-site]` targets and the app
+  stalls.  The minimal menu tree is still not a path to a menu frame.
+* `N3DS_GUEST_MAP=1` slab map at ~40 MiB used (full tree): image/file slabs,
+  `0x40000000` 3.3 MiB backed, `0x54070000` 5.7 MiB, and `0x64070000` backed as
+  **one 663-page (2.7 MiB) allocation** - the bridge.  Anonymous resident was
+  7.2 MiB, below the 12 MiB target, so swap never ran (`out=0`).
+
+### Fix + diagnostics in this commit
+
+* `zero_guest()` in `win32_shims.c`: HEAP_ZERO_MEMORY (`HeapAlloc`,
+  `HeapReAlloc`, `LocalAlloc`) zeroes one page at a time, so a multi-MiB
+  zero-init never asks for a contiguous bridge.
+* The native `memset`/`memcpy` fast path copies one page at a time for the same
+  reason.
+* Diagnostics: `N3DS_GUEST_MAP=1` (cfg allowlisted) prints the per-slab map
+  every 8 MiB of guest growth; the first fault prints the map plus
+  `mallinfo()` (newlib arena/used/free); VirtualAlloc reserve/commit lines now
+  carry the guest caller address.
+
+Confirmation still needed from the device (dec02b): the map at the fault and
+`newlib_used` vs `guest_used`.  No menu/frame claim without `00876f60` or
+`Present draws>0` from Azahar.
+
 ## Continuation 2026-12-01 (night): the post-gate NULL is vertex-buffer creation
 
 ### Azahar menu attempt status (2026-12-01 13:2x)

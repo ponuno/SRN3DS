@@ -1580,13 +1580,29 @@ int n3ds_rt_dispatch(CPU *c,uint32_t addr) {
             !guest_read32(memory, esp + 4u, &dst) &&
             !guest_read32(memory, esp + 8u, &arg2) &&
             !guest_read32(memory, esp + 12u, &n)) {
-            void *d = n ? guest_ptr(memory, dst, n) : NULL;
-            void *s = (addr == 0xf52e30u && n) ? guest_ptr(memory, arg2, n) : NULL;
-            if (n == 0u || (d && (addr == 0xf52240u || s))) {
-                if (n) {
-                    if (addr == 0xf52240u) memset(d, (int)(arg2 & 0xffu), n);
-                    else memcpy(d, s, n);
+            /* Page-chunked so a multi-MiB memset/memcpy never asks
+             * slab_prepare() for one contiguous host bridge: on the device a
+             * large bridge can fail while free heap remains (measured:
+             * 0x64070040, 663-page bridge).  A one-page guest_ptr() never
+             * bridges, and the guest-visible result is identical. */
+            int ok = (n == 0u);
+            if (n) {
+                uint32_t left = n, d = dst, s = arg2;
+                ok = 1;
+                while (left) {
+                    uint32_t room_d = 4096u - (d & 4095u);
+                    uint32_t room_s = addr == 0xf52e30u ? 4096u - (s & 4095u) : room_d;
+                    uint32_t chunk = room_d < room_s ? room_d : room_s;
+                    if (chunk > left) chunk = left;
+                    void *dp = guest_ptr(memory, d, chunk);
+                    void *sp = addr == 0xf52e30u ? guest_ptr(memory, s, chunk) : NULL;
+                    if (!dp || (addr == 0xf52e30u && !sp)) { ok = 0; break; }
+                    if (addr == 0xf52240u) memset(dp, (int)(arg2 & 0xffu), chunk);
+                    else memcpy(dp, sp, chunk);
+                    d += chunk; s += chunk; left -= chunk;
                 }
+            }
+            if (ok) {
                 c->r[0] = dst;        /* both return the destination */
                 c->r[4] = esp + 4u;   /* ret */
                 {

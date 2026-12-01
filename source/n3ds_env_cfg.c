@@ -43,6 +43,9 @@ static const char *const supported_keys[] = {
     "N3DS_SWAP",
     "N3DS_SWAP_BUDGET_MB",
     "N3DS_GUEST_TARGET_MB",
+    /* Per-8-MiB guest slab map dump (guest.c): shows which region grows before
+     * an OOM.  Diagnostic only; off unless set. */
+    "N3DS_GUEST_MAP",
     "N3DS_INDIRECT_TRACE",
     "N3DS_RT_TRACE",
     "TESV_MEMPROBE",

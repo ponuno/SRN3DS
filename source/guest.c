@@ -4,6 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __3DS__
+#include <malloc.h>
+#endif
 
 /* Optional four-byte guest watchpoint. The generated diagnostic slice calls
  * guest_watch_set_pc() before every instruction; guest_write() and the Win32
@@ -609,6 +612,67 @@ static void slab_trim_window(GuestMemory *m, GuestSlab *s,
 static int slab_ptr_valid(GuestMemory *m,GuestSlab *s){
     return s>=&m->slabs[0] && s<&m->slabs[GUEST_MAX_SLABS];
 }
+/* One-shot map of the guest slabs at the moment backing runs out.  Without it
+ * the OOM line only says "used=limit": the interesting part is which guest
+ * region owns the pages and how many of its allocations are single pages (the
+ * only ones the compressed swap can release). */
+void guest_dump_slab_map(GuestMemory *m, FILE *f) {
+    if (!m || !f) return;
+    GuestSwapStats st;
+    guest_swap_stats(m, &st);
+    fprintf(f, "[guest] map used=%zu limit=%zu slab_backed=%llu meta=%zu swap=%d "
+               "out=%llu in=%llu live=%llu resident=%llu target=%llu\n",
+            m->used, m->limit, (unsigned long long)m->slab_backed, m->slab_meta,
+            m->swap ? 1 : 0, (unsigned long long)st.pages_out,
+            (unsigned long long)st.pages_in, (unsigned long long)st.compressed_live,
+            (unsigned long long)st.resident_pages,
+            (unsigned long long)st.target_pages);
+#ifdef __3DS__
+    /* The device heap is shared: guest pages, IR caches, thread stacks and the
+     * compressed store all come from newlib.  The 3DS OOM is a host heap
+     * failure, so the heap totals are as important as the guest map. */
+    {
+        struct mallinfo mi = mallinfo();
+        fprintf(f, "[guest] newlib arena=%zu used=%zu free=%zu\n",
+                (size_t)mi.arena, (size_t)mi.uordblks, (size_t)mi.fordblks);
+    }
+#endif
+    for (unsigned i = 0; i < GUEST_MAX_SLABS; ++i) {
+        GuestSlab *s = &m->slabs[i];
+        if (!s->state || !s->pages) continue;
+        unsigned pinned = 0, single = 0, multi = 0, multi_pages = 0;
+        if (s->pinned)
+            for (uint32_t p = 0; p < s->pages; ++p) pinned += s->pinned[p] ? 1u : 0u;
+        if (regs[i].slab == s)
+            for (uint32_t k = 0; k < regs[i].count; ++k) {
+                SlabAlloc *a = &regs[i].allocs[k];
+                if (a->count == 1u) { ++single; }
+                else { ++multi; multi_pages += a->count; }
+            }
+        fprintf(f, "[guest] slab %2u base=%08x size=%7u KiB backed=%u res=%u "
+                   "pinned=%u allocs=%u+%u(%u pages) %s%s\n",
+                i, s->base, (unsigned)(s->size >> 10), s->backed_pages,
+                s->resident_pages, pinned, single, multi, multi_pages,
+                s->fill ? "file" : "anon", s->mapped ? " mapped" : "");
+    }
+    fflush(f);
+}
+/* N3DS_GUEST_MAP=1: dump the slab map every 8 MiB of growth, so a device run
+ * shows which guest region grows and when.  One line per slab, bounded. */
+static void guest_map_step(GuestMemory *m) {
+    static size_t next;
+    static int on = -1;
+    if (on < 0) {
+        const char *s = getenv("N3DS_GUEST_MAP");
+        on = s && *s && !(s[0] == '0' && !s[1]);
+    }
+    if (!on) return;
+    if (!next) next = (size_t)8u << 20;
+    if (m->used < next) return;
+    while (m->used >= next) next += (size_t)8u << 20;
+    fprintf(stderr, "[guest] map step used=%zu MiB\n", m->used >> 20);
+    guest_dump_slab_map(m, stderr);
+}
 static void back_nomem_log(GuestMemory *m,const char *where,GuestSlab *s,uint32_t p){
     static unsigned n;
     if(n>=8u)return;
@@ -619,6 +683,7 @@ static void back_nomem_log(GuestMemory *m,const char *where,GuestSlab *s,uint32_
             (unsigned long long)m->slab_backed,
             (unsigned long)(valid?s->base:0),p,m->swap?1:0,valid);
     fflush(stderr);
+    if (n == 1u) guest_dump_slab_map(m, stderr);
 }
 static int page_back(GuestMemory *m, GuestSlab *s, uint32_t p) {
     if (!s || !slab_ptr_valid(m, s)) {
@@ -679,6 +744,7 @@ static int page_back(GuestMemory *m, GuestSlab *s, uint32_t p) {
             m->slab_backed_peak = m->slab_backed;
         guest_swap_note_resident(m, +1);
         if (s->age) s->age[p] = 1;
+        guest_map_step(m);
         return 0;
     }
     if (m->used + GUEST_PAGE_SIZE > m->limit) {
@@ -725,6 +791,7 @@ static int page_back(GuestMemory *m, GuestSlab *s, uint32_t p) {
     m->slab_backed += GUEST_PAGE_SIZE;
     m->used += GUEST_PAGE_SIZE;
     if (m->slab_backed > m->slab_backed_peak) m->slab_backed_peak = m->slab_backed;
+    guest_map_step(m);
     return 0;
 }
 /* Free the allocation containing page p and clear every page it covers. */
@@ -866,6 +933,7 @@ static int slab_prepare(GuestMemory *m, GuestSlab *s, uint32_t addr, size_t n, u
                 m->used += GUEST_PAGE_SIZE;
                 if (m->slab_backed > m->slab_backed_peak) m->slab_backed_peak = m->slab_backed;
             }
+            guest_map_step(m);
         }
     }
     if (s->writable && s->dirty)
@@ -1127,6 +1195,8 @@ void *guest_ptr(GuestMemory *m, uint32_t addr, size_t n) {
     if (!s) { m->last_fault = GUEST_FAULT_UNMAPPED; return NULL; }
     uint8_t *p = NULL;
     if (slab_prepare(m, s, addr, n, &p)) {
+        static int map_dumped;
+        if (!map_dumped) { map_dumped = 1; guest_dump_slab_map(m, stderr); }
         if ((m->last_fault == GUEST_FAULT_NO_MEMORY || m->last_fault == GUEST_FAULT_IO) &&
             m->fault_handler)
             m->fault_handler(m, addr, guest_fault_text(m));
