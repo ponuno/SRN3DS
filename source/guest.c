@@ -603,16 +603,30 @@ static void slab_trim_window(GuestMemory *m, GuestSlab *s,
         skips = 0;
     }
 }
+/* A slab pointer outside m->slabs means the caller's bookkeeping is corrupt;
+ * dereferencing it would read/write arbitrary memory.  Refuse it as a fault
+ * instead (measured: an OOM line printed base=0 page=4194304 on the device). */
+static int slab_ptr_valid(GuestMemory *m,GuestSlab *s){
+    return s>=&m->slabs[0] && s<&m->slabs[GUEST_MAX_SLABS];
+}
 static void back_nomem_log(GuestMemory *m,const char *where,GuestSlab *s,uint32_t p){
     static unsigned n;
     if(n>=8u)return;
     ++n;
+    int valid = slab_ptr_valid(m,s);
     fprintf(stderr,"[guest] backing nomem: %s used=%zu limit=%zu slab_backed=%llu "
-            "base=%08lx page=%u swap=%d\n",where,m->used,m->limit,
-            (unsigned long long)m->slab_backed,(unsigned long)(s?s->base:0),p,m->swap?1:0);
+            "base=%08lx page=%u swap=%d slab_valid=%d\n",where,m->used,m->limit,
+            (unsigned long long)m->slab_backed,
+            (unsigned long)(valid?s->base:0),p,m->swap?1:0,valid);
     fflush(stderr);
 }
 static int page_back(GuestMemory *m, GuestSlab *s, uint32_t p) {
+    if (!s || !slab_ptr_valid(m, s)) {
+        back_nomem_log(m, "invalid-slab", s, p);
+        m->last_fault = GUEST_FAULT_NO_MEMORY;
+        ++m->backing_failures;
+        return -1;
+    }
     if (s->page[p]) return 0;
     /* Anonymous slab with swap enabled.  A block comes from the recycled pool
      * or from malloc; this path never evicts another page, so a raw pointer
