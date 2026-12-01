@@ -552,8 +552,21 @@ static int run(const char *exe, const char *root, uint64_t steps, size_t budget,
                     w[3] = (uint8_t)((stub >> 24) & 0xffu);
                     (void)guest_write(&b.memory, a, w, 4);    /* slots = stub */
                 }
+                /* Fake text-metrics provider for TESV_GFX_TEXT_GUARD: the
+                 * engine writes float defaults at address 0, so [0] cannot be
+                 * the vtable.  Object 0x3000 -> vtable 0x3100, every slot is the
+                 * image's `xor eax,eax; ret` stub. */
+                w[0] = 0x00; w[1] = 0x31; w[2] = 0x00; w[3] = 0x00;
+                (void)guest_write(&b.memory, 0x3000u, w, 4);
+                for (uint32_t a = 0x3100u; a < 0x3200u; a += 4) {
+                    w[0] = (uint8_t)(stub & 0xffu);
+                    w[1] = (uint8_t)((stub >> 8) & 0xffu);
+                    w[2] = (uint8_t)((stub >> 16) & 0xffu);
+                    w[3] = (uint8_t)((stub >> 24) & 0xffu);
+                    (void)guest_write(&b.memory, a, w, 4);
+                }
                 fprintf(stderr, "[guest] MEASUREMENT ONLY null vtable: [0]=%08x "
-                        "slots=%08x..%08x stub=%08x\n",
+                        "slots=%08x..%08x stub=%08x fake=0x3000 vtable=0x3100\n",
                         vtable, vtable, vtable + 0x0ffcu, stub);
             }
         }

@@ -108,6 +108,22 @@ next layer.  Measured chain on the host trimmed-master + loose-data path:
     Guest-code measurement patches therefore cannot reach
     container-owned blocks; a real fix has to be in the data/Gfx path, not in
     a guest-code stub.
+  - `TESV_GFX_TEXT_GUARD=1` implements the same accessor as a **host
+    stand-in inside `n3ds_rt_dispatch`** (which both tiers consult, including
+    the container's calls).  It preserves the guest semantics for real
+    pointers (`tag[+1] != 0` -> `[val+0x30]`), returns the payload for value
+    tags, and substitutes a fake provider for a pointer payload outside the
+    mapped range (`0x10000000..0x7fffffff`); it then pops the return address
+    because the guest accessor ends in `ret`.
+  - measured side effect that explains the float pointers: the guest dump at
+    the fault has `ecx=0`, and the null page contains
+    `bf800000 3f800000 ...` - the engine **writes float defaults at address
+    0** (a null object's fields), overwriting the fake vtable.  So `[0]`
+    becomes `0xbf800000` and later vtable reads land at `0xbf8000xx`.
+    The provider guard therefore returns a *fake object at 0x3000 with vtable
+    0x3100* (all slots = the image `0x5eadd0` stub) instead of 0, so the
+    caller's `[eax]`/`[eax+0x8c]` path cannot fault even when address 0 is
+    clobbered.  A run with it is in progress.
   - `TESV_AUTO_ENTER_MS` gained `TESV_AUTO_ENTER_EVERY_MS` (periodic real
     VK_RETURN through `g.down[]`/DirectInput, `source/win32_input.c`) for the
     case where the loading screen does poll input and a dialog must be

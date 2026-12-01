@@ -1102,6 +1102,30 @@ void *n3ds_guest_ptr(uint32_t addr,size_t bytes) {
                         }
                     }
                     if(memory){
+                        /* Raw window around ecx: text/layout code passes the
+                         * tagged value in ecx, so its first words name the tag
+                         * and the payload that a bad pointer came from. */
+                        {
+                            uint32_t w[8]={0}; int ok=1;
+                            for(unsigned k=0;k<8;++k)
+                                if(guest_read32(memory,ecx+4u*k,&w[k])){ok=0;break;}
+                            if(ok){
+                                fprintf(stderr,"[guest] ecx_words@%08x:",(unsigned)ecx);
+                                for(unsigned k=0;k<8;++k)fprintf(stderr," %08x",w[k]);
+                                fputc('\n',stderr);
+                                uint32_t p=w[1];
+                                if(p){
+                                    uint32_t q[8]={0}; int ok2=1;
+                                    for(unsigned k=0;k<8;++k)
+                                        if(guest_read32(memory,p+4u*k,&q[k])){ok2=0;break;}
+                                    if(ok2){
+                                        fprintf(stderr,"[guest] ecx4_words@%08x:",(unsigned)p);
+                                        for(unsigned k=0;k<8;++k)fprintf(stderr," %08x",q[k]);
+                                        fputc('\n',stderr);
+                                    }
+                                }
+                            }
+                        }
                         const uint8_t *p40=guest_ptr(memory,ecx+0x40,4);
                         const uint8_t *p8=guest_ptr(memory,ecx+8,4);
                         if(p40&&p8){
@@ -1462,6 +1486,44 @@ static int forces_container(uint32_t addr) {
 int n3ds_rt_dispatch(CPU *c,uint32_t addr) {
     call_trace_enter(c, addr);
     mem_sample_dispatch();
+    /* TESV_GFX_TEXT_GUARD=1, measurement-only: host-side stand-in for the GFx
+     * tagged-value accessor 0xcabaf0.  Its guest code treats byte [ecx+1] as
+     * "payload is a pointer" and dereferences [ecx+4]; the message-box text
+     * path supplies a number payload (0xbf80005c seen), which faults.  The
+     * stand-in keeps the original semantics for real pointers, returns [val]
+     * for value tags, and 0 for an out-of-range pointer payload. */
+    {
+        static int gfx_guard = -1;
+        if (gfx_guard < 0) {
+            const char *g = getenv("TESV_GFX_TEXT_GUARD");
+            gfx_guard = (g && *g && strcmp(g, "0")) ? 1 : 0;
+        }
+        if (gfx_guard == 1 && addr == 0x00cabaf0u) {
+            uint32_t ecx = c ? c->r[1] : 0, tag = 0, val = 0;
+            if (!memory || guest_read32(memory, ecx, &tag) ||
+                guest_read32(memory, ecx + 4u, &val)) {
+                if (c) c->r[0] = 0x3000u; /* fake provider below */
+            } else if ((tag >> 8) & 0xffu) {
+                if (val >= 0x10000000u && val < 0x80000000u) {
+                    uint32_t out = 0;
+                    if (guest_read32(memory, val + 0x30u, &out)) out = 0;
+                    if (c) c->r[0] = out;
+                } else {
+                    static unsigned bad;
+                    if (bad < 8u) {
+                        ++bad;
+                        fprintf(stderr, "[gfx-guard] pointer tag=%08x value=%08x "
+                                "this=%08x -> fake provider\n", tag, val, ecx);
+                    }
+                    if (c) c->r[0] = 0x3000u; /* fake provider below */
+                }
+            } else if (c) {
+                c->r[0] = val;
+            }
+            if (c) c->r[4] += 4u; /* the guest accessor ends in `ret` */
+            return 0; /* n3ds_rt_dispatch contract: 0 = handled */
+        }
+    }
     if (forces_container(addr)) {
         /* TESV_FORCE_CONTAINER.  A fault inside the interpreter prints the full
          * register/stack dump, which a generated-code fault cannot. */
