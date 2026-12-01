@@ -442,6 +442,21 @@ the remaining arguments.
 The real open question is unchanged: the device never enters `0x699960` /
 `0x699100`, so the pool post never happens.
 
+Host trace (aligned, `hostorder2`) names the caller of the init callback:
+
+```text
+[menu] t=27.679ms enter 00f500f0 from=0069db81 …        (intro spawn)
+[menu] t=27.743ms enter 00699960 from=00a4bb02 …        (init callback)
+[menu] t=27.743ms enter 00699100 from=00699974 …        (pool post)
+[sync] release h=504 count=1 thread=12 caller=00a59851
+```
+
+`0xa4bb02` lies in `0xa4bad0`, the **loader thread body** (thread start
+`0xa4b4a0` calls `0xa4bad0`).  So on the host a loader thread runs the init
+callback and the pool gets its first task.  On the device the loader threads are
+created (`h=607/608 start=00a4b4a0`) but evidently never reach `0xa4bb02`;
+`0xa4bad0` was added to the trace (`a1b36a1`) to confirm that.
+
 ### Runtime fix: a thread body returning to -1 now exits the thread (18:5x)
 
 `n3ds_rt_dispatch()` was executing `0xffffffff` as guest code.  The clean-room
