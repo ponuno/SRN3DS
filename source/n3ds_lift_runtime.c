@@ -1486,6 +1486,20 @@ static int forces_container(uint32_t addr) {
 int n3ds_rt_dispatch(CPU *c,uint32_t addr) {
     call_trace_enter(c, addr);
     mem_sample_dispatch();
+    /* Fake provider object/vtable addresses (see N3DS_NULL_VTABLE in
+     * tesv_slice_main.c).  Some paths call the provider address directly
+     * instead of a vtable slot; make those calls a no-op returning 0. */
+    if (addr == 0x3000u || addr == 0x3100u) {
+        static int fake_on = -1;
+        if (fake_on < 0) {
+            const char *v = getenv("N3DS_NULL_VTABLE");
+            fake_on = (v && *v && strcmp(v, "0")) ? 1 : 0;
+        }
+        if (fake_on) {
+            if (c) { c->r[0] = 0; c->r[4] += 4u; }
+            return 0;
+        }
+    }
     /* TESV_GFX_TEXT_GUARD=1, measurement-only: host-side stand-in for the GFx
      * tagged-value accessor 0xcabaf0.  Its guest code treats byte [ecx+1] as
      * "payload is a pointer" and dereferences [ecx+4]; the message-box text
@@ -1832,6 +1846,19 @@ void rt_call_ic(CPU *c,uint32_t addr,const FnEntry **cache) {
     if(probe)n3ds_call_probe_log(c,addr,"exit");
 }
 static void rt_call_ic_body(CPU *c,uint32_t addr,const FnEntry **cache) {
+    /* Fake provider addresses: no-op returning 0 (see n3ds_rt_dispatch). */
+    if (addr == 0x3000u || addr == 0x3100u) {
+        static int fake_on = -1;
+        if (fake_on < 0) {
+            const char *v = getenv("N3DS_NULL_VTABLE");
+            fake_on = (v && *v && strcmp(v, "0")) ? 1 : 0;
+        }
+        if (fake_on) {
+            if (c) { c->r[0] = 0; c->r[4] += 4u; }
+            if (cache) *cache = NULL;
+            return;
+        }
+    }
     mem_sample_dispatch();
     if (tesv_cube_probe_dispatch && tesv_cube_probe_dispatch(c, addr)) return;
     menu_trace(c, addr);

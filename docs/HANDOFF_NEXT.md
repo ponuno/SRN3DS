@@ -124,9 +124,12 @@ next layer.  Measured chain on the host trimmed-master + loose-data path:
     expects a provider and dereferences `+0x30`, the null-vtable page setup
     now also maps **0xbf800000..0xbf801000** and fills every word with the
     fake provider pointer `0x3000` (whose vtable `0x3100` is the image
-    `xor eax,eax; ret` stub).  A run with it is in progress; this is the last
-    way to keep the layout alive without touching the container's predecoded
-    blocks.
+    `xor eax,eax; ret` stub).  Measured: the layout then **calls address
+    0x3000 directly** (`Guest fault at 00003000: unknown indirect function`),
+    so both dispatch tiers now also treat `0x3000`/`0x3100` as a no-op that
+    returns 0 and pops the return address.  This is the last
+    container-independent way to keep the layout alive; a real GFx fix still
+    needs the provider created correctly.
   - `TESV_AUTO_ENTER_MS` gained `TESV_AUTO_ENTER_EVERY_MS` (periodic real
     VK_RETURN through `g.down[]`/DirectInput, `source/win32_input.c`) for the
     case where the loading screen does poll input and a dialog must be
