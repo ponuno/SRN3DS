@@ -1,4 +1,4 @@
-﻿# Next-session handoff вЂ” 2026-11-29
+# Next-session handoff — 2026-11-29
 
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
@@ -45,13 +45,16 @@ Read this first, then `docs/HANDOFF.md` (current-state section),
   No `.esm` mapping was created in the observed window and the `REFR
   0x00013419` body watch saw 0 reads before the loading screen stalled
   (`t~47 s`, `prog=86`).
-* Longer cell window (1500 s wall) shows **no guest-time progress** past
-  `t=46.7 s` (`prog=86`, `inload=0`, `singleton=0`), but the sync log keeps
-  showing `[sync] set/release` traffic from threads 1/9/13/14 until the end -
-  so this is **not a silent deadlock**: the guest is working (slowly) without
-  reaching the next frame/menu trace point.  At the measured ~14x wall:guest
-  rate this load needs hours of host wall time; earlier runs sometimes reached
-  `t=55..57 s` (the message box), so the progress rate is highly variable.
+* Longer cell window (1500 s wall) shows **no further menu-trace calls** past
+  host `t=46.7 s` (`prog=86`, `inload=0`, `singleton=0`); the `[menu] t=` field
+  is host elapsed time since the first menu trace, not guest time.  The sync
+  log keeps showing `[sync] set/release` traffic from threads 1/9/13/14 until
+  the end - so this is **not a silent deadlock**.  Right after the last menu
+  trace the log fills with
+  `[d3d9] CreateTexture: render-target table exhausted (128 entries)`
+  (58,841 occurrences in the 1500 s window, no other d3d9 error at that rate).
+  That is the only visible guest-visible failure in the stall window and is
+  now being instrumented with a create/destroy trace (`N3DS_RT_TRACE=1`).
 * Menu path (no `sStartingCell`): the master is **not opened/read/mapped** at
   all; the menu (singleton/view nonzero) is GFx-only and its current cell via
   the player holder is 0.  With the shader-skip probe off the host menu draws
@@ -155,13 +158,13 @@ next layer.  Measured chain on the host trimmed-master + loose-data path:
     (`N3DS_NULL_VTABLE=1`: map 0..0x4000, `[0]=0x1000`, every slot ->
     image stub `0x5eadd0` = `xor eax,eax; ret`) gets past it.  With it the
     loading screen continues: `[menu] enter 006f3f00 ... mode=1/1 prog=75
-    inload=0 phase=1` at guest `t=46.6 s` (run cut at 340 s wall).  No world
+    inload=0 phase=1` at host `t=46.6 s` (run cut at 340 s wall).  No world
     frame is claimed yet; the longer run is in progress.
-  - the longer run then **blocks with CPU=0** at guest `t=57.2 s` (after
+  - the longer run then **blocks with CPU=0** at host `t=57.2 s` (after
     `prog=75`): thread 1 waits on semaphore `h=536` (`caller` return
     `0x6f3f53` = `WaitForSingleObject` at `0x6f3f51`) and worker 9 waits on
     event `h=52b` (`0xa59095` = wait at `0xa5908f`).  A second 1800 s run
-    deadlocks even earlier, at `t=42.872 s`, `mode=2/2 inload=1`, before the
+    deadlocks even earlier, at host `t=42.872 s`, `mode=2/2 inload=1`, before the
     message box; the engine never polls input there, so the periodic-Enter
     test could not fire.  In the early run `[sync] release h=536` never
     appears at all (in the later one it appears once, from thread 9 at
@@ -171,8 +174,8 @@ next layer.  Measured chain on the host trimmed-master + loose-data path:
     was tested and is not supported by the earlier stall).
   - diagnostic: `N3DS_SYNC_TIMEOUT_MS=<n>` caps `INFINITE` waits so a missed
     wakeup becomes a `WAIT_TIMEOUT` the engine can re-check.  With 1000 ms the
-    trimmed+fast run **gets past both stalls**: it reaches guest `t=57.2 s`,
-    creates `Interface/MessageBox.swf` at `t=57.45 s`, then faults at
+    trimmed+fast run **gets past both stalls**: it reaches host `t=57.2 s`,
+    creates `Interface/MessageBox.swf` at host `t=57.45 s`, then faults at
     `0xbf800090` (`last_call=0xcabaf0`, `ir_ip=0xcabafc`): the GFx text-metrics
     accessor returned `0xbf800060` (a float-bit pointer, `-1.0f` family) from
     `[ecx+4]` and `0xcb20a0` dereferenced `+0x30`.  So the wait cap converts
@@ -320,7 +323,7 @@ Guest fault at 00000000: unmapped guest memory
   cause of this layer.
 * Fault detail: block ring ends in `0xc9df30` (a 24-byte bounds-checked array
   accessor) called from `0xce45d0` with `ecx=0x5711bbd0` (container) and
-  index `0x573e4001` — a value that looks like a byte offset (0x573e4000 + 1)
+  index `0x573e4001` � a value that looks like a byte offset (0x573e4000 + 1)
   from the archive/stream path, not an array index.  The accessor returns 0
   (`jae`), the caller dereferences `[ebp+0x10]` with `ebp=0`.
 * `0xce45d0` calls `0xcec3b0`, compares a `u16` at `[esi+0x18]`, then
@@ -344,7 +347,7 @@ Guest fault at 00000000: unmapped guest memory
   no exception).  A top-400 build (`Skyrim_N3DS_tesv_azcell400.3dsx`,
   4,632,312 B) ran for ~10 min: `[beat] t=2289s`, `frame=79440`,
   `Present: frame=8700 draws=0 refused=17397`, `singleton=0`, IP samples
-  `0x7712bf/0x644170/0xba0d2a/0xa4b0f7` — still in the loading path, no world.
+  `0x7712bf/0x644170/0xba0d2a/0xa4b0f7` � still in the loading path, no world.
   It was stopped to free the CPU for the host diagnostics below.  The device
   beat's 64-bit fields are garbled (`blocks=7.4e17`, `host=1.7e15`) by the known
   `sp8=` 4-byte stack misalignment, so only the 32-bit fields are trustworthy.
@@ -369,7 +372,7 @@ Guest fault at 00000000: unmapped guest memory
   data passes the gate** (`[d3d9] Present: frame=100 draws=0 refused=100`, then
   cell-load `CreateVertexBuffer/CreateIndexBuffer` + VirtualAlloc + sync), but
   a longer run faults at **`0x98`** (t=107 s) with `ecx=0`, `eax=1`, pc ring
-  `0xaf5656..0xaf58d1` (GFx) → `0x7482e4`, and a bogus `saved this=18200000`
+  `0xaf5656..0xaf58d1` (GFx) > `0x7482e4`, and a bogus `saved this=18200000`
   (`0x18200000` is a size/flag, not a pointer).  The player-trim + loose run
   reproduces `0x98`, so this is the next layer after the archive path, not a
   missing player.  No world frame is claimed.
@@ -381,7 +384,7 @@ Guest fault at 00000000: unmapped guest memory
   raw zlib stream (with its 4-byte original-size prefix) or a name-prefixed
   blob.  The first two extracted NIFs began `bd 57 00 00 78 9c`, not
   `Gamebryo File Format`.  After the fix a probe entry is a real
-  `Gamebryo File Format, Ve…` NIF (22,461 B) and a `DDS ` texture (43,848 B).
+  `Gamebryo File Format, Ve�` NIF (22,461 B) and a `DDS ` texture (43,848 B).
   The `0xa0`/`0x98` faults were therefore caused by the malformed loose data.
 * The corrected extractor (archive-level 0x4 compression, full 32-bit offsets,
   embedded name when 0x100) extracted **73,467/73,470** entries
@@ -409,11 +412,11 @@ Guest fault at 00000000: unmapped guest memory
 * Fast trimmed path with UI forms: `esm_trim.py --keep-form 0x7
   --keep-sig GMST,GLOB,RACE,CLAS,WRLD,QUST,MESG` gives a 7,324,750 B master;
   with valid loose data it reaches `gate s0` at **t=72.7 s** (host) and then
-  hits the **same `0x0` stream fault** on thread 9 — not the old `0xa0`.  So
+  hits the **same `0x0` stream fault** on thread 9 � not the old `0xa0`.  So
   once the HUD's quest/message records exist, the stream bug is the common
   blocker for both the trimmed and full masters.  This trim is the best device
-  artifact candidate (roughly 2–3 h to the gate at the measured device block
-  rate, versus ~8–9 h for the 249 MB master), but it does not pass `0x0`.
+  artifact candidate (roughly 2�3 h to the gate at the measured device block
+  rate, versus ~8�9 h for the 249 MB master), but it does not pass `0x0`.
 * Night device runs (`azcell400b`, full/trimmed masters, valid loose data,
   top-400 AOT).  The device `t=`/`host=` fields are **system uptime**, not run
   duration, so they cannot be used as wall clocks.
@@ -423,7 +426,7 @@ Guest fault at 00000000: unmapped guest memory
     `blocks=157,542,021` frozen with `inside=kernel32.dll!ReadFile@ff0000f0`
     (a long/blocked file read) after the guest fault.  The 249 MB form
     database plus loose loading does not fit the 96 MiB heap / 48 MiB target.
-  - Trim-ui (7,324,750 B) + loose: reached `blocks≈132,501,992`,
+  - Trim-ui (7,324,750 B) + loose: reached `blocks?132,501,992`,
     `ld=2613KiB`, **no `gate s0`**, then stopped producing beats; stopped
     manually.  No device gate timing exists.
   - Logs are appended across Azahar runs and an old run's watchdog can keep
@@ -440,7 +443,7 @@ Guest fault at 00000000: unmapped guest memory
 * AOT test: forcing `0xcd7120` into the AOT tier (`ir_select --force-aot`,
   hybrid with 0x9a4af0/0xa90d10/0xcd7120) still faults at `0x0` with the same
   stream chain, and the AOT PC ring shows the full request loop
-  (`0xcd7120 … 0xcd73df → 0xcd7424 …`).  So the caller's IR decode is not the
+  (`0xcd7120 � 0xcd73df > 0xcd7424 �`).  So the caller's IR decode is not the
   cause.  The callee `0xce45d0` is not in `functions.json` (a discovery gap),
   so `--force-aot` rejects it; testing it in AOT needs a slice rebuilt with
   `--extra-root 0xce45d0`.
@@ -448,7 +451,7 @@ Guest fault at 00000000: unmapped guest memory
   was rebuilt with `slice_pe --extra-root 0x9a4af0 --extra-root 0xa90d10
   --extra-root 0xcd7120 --extra-root 0xce45d0` and the hybrid forced all four
   into AOT.  The run still faults at `0x0`; the AOT PC ring walks
-  `0xce4610 … 0xce46f8` (the deref after the accessor).  Both tiers therefore
+  `0xce4610 � 0xce46f8` (the deref after the accessor).  Both tiers therefore
   reproduce it exactly: this is **not** an IR/AOT decode bug, it is the stream
   request/accessor semantics (5th argument / block table) that must be
   understood next.
@@ -559,7 +562,7 @@ Found while making `sStartingCell` work on the host cell path.
   request for `Documents\My Games\Skyrim\Skyrim.INI` returned the
   `SkyrimPrefs.ini` buffer (and vice versa).  Measured: the parser found
   `[General]` (`found=1`) but the candidate keys were `fBrightLightColorB`,
-  `iStoryManagerLoggingEvent`, … i.e. the Prefs file; `sStartingCell`,
+  `iStoryManagerLoggingEvent`, � i.e. the Prefs file; `sStartingCell`,
   `sLanguage` and `[Archive]` therefore always read as defaults.
 * The same path also allocated the cache copy as `len+1`; the
   `TESV_INI_OVERLAY` merge appends a `[General]` block in place, so setting an
@@ -1073,7 +1076,7 @@ That is why the next useful measurement is a long quiet run with
 `-StopAfter 'BeginScene|DrawPrimitive'` rather than more method plumbing.
 
 
-## Continuation 2026-11-29 (14:00вЂ“15:30)
+## Continuation 2026-11-29 (14:00–15:30)
 
 ### "ASCII Load" was a diagnostic artifact, not engine state (fixed, host)
 
@@ -1257,7 +1260,7 @@ still requires all six faces and a committed texcache entry, and
 measured failing set (no cube/volume binds occur in the loading loop); extend
 them the same way only with a measured case and a test.
 
-## Continuation 2026-11-29 (08:20вЂ“12:00)
+## Continuation 2026-11-29 (08:20–12:00)
 
 ### Build and standalone-menu fixes (measured)
 
@@ -1288,7 +1291,7 @@ cpu=1 submitted=1 present=1 checks=36 errors=0`; the screenshot is
 `build_azahar/20261129-090735-menu_frame_final_pass/screen.png`. The frame shows
 the StartMenu's dark-blue background and the white Font3 `!` control; imported
 font ids 34/41 are unresolved, so it is not the playable menu with text.
-Details, hashes and the CIA path are in `docs/MENU_SWF.md` В§21.1.
+Details, hashes and the CIA path are in `docs/MENU_SWF.md` §21.1.
 
 ### Host crash re-measured with `gen_aot328_floatwatch`
 
@@ -1312,7 +1315,7 @@ a gate:
 - `N3DS_PC_RING=1` + the fault dump's `bad word` scan were used; the forced
   container tier makes the run ~2x slower but gives the register/stack dump.
 
-### Real engine menu attempt (09:20вЂ“10:10)
+### Real engine menu attempt (09:20–10:10)
 
 The request was the retail engine's Main Menu, not the diagnostic runner. The
 following was measured and is **negative**: the engine still does not reach
@@ -1351,7 +1354,7 @@ following was measured and is **negative**: the engine still does not reach
   a 20-minute run advances past the previous frontier to semaphores
   `h=500..505`, thread 8 blocked forever on `h=504` at `0x00a5ac42`, and the
   streamer path resolving `DATA\NullStream`; it is still inside VM init, with
-  `000876f60`/`00876fc0`/`00876b90` never entered. The handoff's 12вЂ“13 min
+  `000876f60`/`00876fc0`/`00876b90` never entered. The handoff's 12–13 min
   VM-init estimate was exceeded without reaching the gate, matching the older
   finding that WinMain is in the lazy-singleton init (`0x78a0a0` after
   `0x649820`).
@@ -1361,7 +1364,7 @@ No retail StartMenu frame is claimed. The only archived StartMenu pixels are
 from the `-Mode menu` diagnostic runner (`menu_frame_main.c`, section above),
 which is not the engine.
 
-### Deterministic host runs and the two real blockers found (10:15вЂ“12:50)
+### Deterministic host runs and the two real blockers found (10:15–12:50)
 
 The 35-vs-65 MiB divergence had two causes, both now fixed and measured.
 
@@ -1437,7 +1440,7 @@ The 35-vs-65 MiB divergence had two causes, both now fixed and measured.
 
    - Refinement after the watchpoint and the per-thread PC ring:
      `0x30001518` is a spin flag that main itself acquires/releases
-     (`InterlockedCompareExchange` 0в†”1, only thread 1), so it is not a
+     (`InterlockedCompareExchange` 0↔1, only thread 1), so it is not a
      contested lock. Main's block ring ends in the GFx/stream read path
      (`0xac6410`, `0xac67xx`) and the last files opened are
      `INTERFACE/fontconfig.txt`, `fonts_console.swf`, `fonts_ru.swf`;
@@ -1481,7 +1484,7 @@ The 35-vs-65 MiB divergence had two causes, both now fixed and measured.
 
 ### New diagnostics added today (all measurement-only)
 
-- `TESV_FORCE_CONTAINER=a,b,вЂ¦`: serves the listed entry addresses from the IR
+- `TESV_FORCE_CONTAINER=a,b,…`: serves the listed entry addresses from the IR
   container even when AOT or the slice table has them, so a fault inside them
   prints the full interpreter register/stack dump.
 - `N3DS_WATCH_RING=1`: when a watched word changes to a pointer-looking value,
@@ -1490,7 +1493,7 @@ The 35-vs-65 MiB divergence had two causes, both now fixed and measured.
 - `TESV_MENU_TRACE` now prints `[menu] gate` with the three setting strings that
   drive `0x6982c0`.
 - The fault dump scans `ebp[0..0x200]`/`esp[0..0x100]` for the exact faulting
-  word and prints `bad word вЂ¦ at ebp+NN`, which is what makes a watchpoint on
+  word and prints `bad word … at ebp+NN`, which is what makes a watchpoint on
   the corrupted field possible.
 - `N3DS_CALL_TRACE` with **multiple** addresses was broken (the loop returned
   unless every listed address matched); fixed.
@@ -1500,8 +1503,8 @@ The 35-vs-65 MiB divergence had two causes, both now fixed and measured.
 - **The corruption is progress-driven, not tier-driven.** Forcing
   `00a50a30, 00a511b0, 00a511c0, 00a51210, 00a51280, 00a50d50, 00a51c20,
   00a49610` through the container made the run 10x slower but it died at the
-  *same* progress (`guest_usedв‰€64.7 MiB`, `alloc_callsв‰€10 092`,
-  `tex_guest=6 426 384`, `irdec_blocksв‰€31 122`). So the interpreter and the
+  *same* progress (`guest_used≈64.7 MiB`, `alloc_calls≈10 092`,
+  `tex_guest=6 426 384`, `irdec_blocks≈31 122`). So the interpreter and the
   slice/AOT paths are equivalent and the bad state is in the data.
 - **The crash signature is a container with `begin=NULL` and a non-zero
   count/end.** `00a51280`/`00a50a30` are the counted-string (`BSFixedString`)
@@ -1513,7 +1516,7 @@ The 35-vs-65 MiB divergence had two causes, both now fixed and measured.
   `{begin,cur,end}` with `end` driving the loop, so `end>0 && begin==0` is the
   invariant that breaks first.
 - `0x12e32ec` is a static `BSFixedString` built lazily by `0x4660d0`
-  (`0xa511c0(&0x12e32ec, "вЂ¦")` then `0xa50d50` to copy it); the pointer stored
+  (`0xa511c0(&0x12e32ec, "…")` then `0xa50d50` to copy it); the pointer stored
   there is its heap payload (`0x5406f8bc`, header `0x5406f8b0`). The UI manager
   singleton is `[0x12e3548] = 0x01b3e360` and its container starts at `+0x94`.
 - **`sLanguage=ENGLISH` in the harness `Skyrim.ini` moves the run past the
@@ -1526,7 +1529,7 @@ The 35-vs-65 MiB divergence had two causes, both now fixed and measured.
   fires, nor do `0x78a0a0`, `0x6dc680`, `0x690f90`, `0x8e1950`, `0x69df7e` or
   `0x876f60`). Main is inside WinMain's lazy-singleton init (`0x78a0a0` after
   `0x649820`) and dies from the corruption first. The repeated pump
-  (`0x6f44a0 from=0xa4e31e в†’ 0x6f4045 в†’ 0xa5d370`) runs on another thread with
+  (`0x6f44a0 from=0xa4e31e → 0x6f4045 → 0xa5d370`) runs on another thread with
   `prog=0`.
 - `BSThreadPool::Start` (`0x00a59840`, sole caller `0x00699212` in
   `0x00699100`) is still never executed: the pool `+5` "started" byte stays 0
@@ -1546,17 +1549,17 @@ The 35-vs-65 MiB divergence had two causes, both now fixed and measured.
   engine runs ~121 s and dies inside the engine hash-map family
   (`00a50d50/00a50d6a`, `00a511b0/00a511c0`, `00a51280`, `00a50a30`) with a bad
   entry (`0x00000000`, `0x0200002c`, `0xfffffffb`, `0x80e40001`, `0x22a6a9e0`
-  across runs вЂ” the address varies, so it is corruption, not a gate). Before
+  across runs — the address varies, so it is corruption, not a gate). Before
   dying it reaches the **GFx menu draw setup**
   (`SetVertexDeclaration`/`SetVertexShader`/`SetIndices` from `0x00f87cxx`) and
   the loading pump (`00a5d370 from 006f4045`, `mode=2/2 inload=1`,
-  `[bink] вЂ¦ Bink sound`). `singleton` stays 0 and no Draw/Present is issued.
+  `[bink] … Bink sound`). `singleton` stays 0 and no Draw/Present is issued.
   Logs: `host_aot328_realhresult`, `host_aot328_noguard`,
   `host_aot328_menu_long`.
 - **A second crash class is a NULL string, not a bad page.** `00c3fb50` is a
   name helper that walks `*(char**)arg` with `movb (%esi),%al` (hence
   `bytes=1`) and then tests a trailing `"[]"`; it is reached from the streamer
-  (`0xac6d47`) via `0xc679d6 в†’ 0xc6839f в†’ 0xa3ee49`. So the streamer receives a
+  (`0xac6d47`) via `0xc679d6 → 0xc6839f → 0xa3ee49`. So the streamer receives a
   request whose name pointer is NULL. The fault dump now also prints
   `page state=/protect=/slab=` so the two classes (page never committed vs NULL
   pointer) are distinguishable at a glance: `state=-1 slab=no` is the NULL
@@ -1568,7 +1571,7 @@ The 35-vs-65 MiB divergence had two causes, both now fixed and measured.
   `page state=/protect=/slab=` on the next crash to tell "no slab/reservation"
   from "reserved but never committed" from "backing failed".
 - A 200 s run with no fault reached 11 threads and was executing `009241c2`
-  (the release path `00a5ce4e в†’ 009241a0` the old guard patched) while main
+  (the release path `00a5ce4e → 009241a0` the old guard patched) while main
   kept waiting on `0050c`; the gate was still never entered.
 - **Next steps, in order.**
   1. The sharpest crash seen so far is `00c5b9d0` block `00c5ba45`
@@ -1576,11 +1579,11 @@ The 35-vs-65 MiB divergence had two causes, both now fixed and measured.
      `[this+0x20]` at `00c5b9d4`: an object whose entry count `[this+4]` and
      element array `[this+0x18]` are valid but whose auxiliary member at `+0x20`
      is NULL. Identify `this` (save it into the fault dump; `00c3e520` is the
-     caller) and find which constructor/assignment should fill `+0x20` вЂ” that is
+     caller) and find which constructor/assignment should fill `+0x20` — that is
      the concrete invariant to chase next.
   2. Find the writer that leaves a container `{begin,cur,end}` with `end>0` and
      `begin==0`. The fault dump now prints the exact `ebp`/`esp` slot holding the
-     bad word (`bad word вЂ¦ at ebp+NN`); arm `N3DS_WATCH_ADDR` on that slot in the
+     bad word (`bad word … at ebp+NN`); arm `N3DS_WATCH_ADDR` on that slot in the
      *same* configuration (heap layout is then reproducible) and read the
      `N3DS_WATCH_RING` block ring for the writer.
   3. Audit the counted-string helpers (`00a50fb0`, `00a50620`, `00a511c0`,
@@ -1590,7 +1593,7 @@ The 35-vs-65 MiB divergence had two causes, both now fixed and measured.
      which a raw `char*` (address of a static buffer) violates.
   4. Only after the corruption is understood: the gate `0x6982c0` and
      `0x876f60` (StartMenu). `BSThreadPool::Start` (`0x00a59840`, sole caller
-     `0x00699212` in `0x00699100`) is still never executed вЂ” the pool `+5`
+     `0x00699212` in `0x00699100`) is still never executed — the pool `+5`
      "started" byte stays 0 (watchpoint on `0x01b8b1d4`) and `0x01b2e9c4` stays
      0, so the six workers stay `suspends=1` and the resumer (`0x00a5ac30`)
      stays blocked on semaphore `0x504`; nothing is ever submitted (`0x505` is
@@ -1601,7 +1604,7 @@ The 35-vs-65 MiB divergence had two causes, both now fixed and measured.
   `D3D9 shader rejected` lines** on the host run; the 110-hash PICA VS plan
   catalogue is merged, so an exact catalogued hash is created as a named plan
   object and refused at draw with the pack's own reason (see
-  `docs/MENU_SHADER_RUNTIME.md` В§1.8). `has_menu_vs` now yields to the catalogue
+  `docs/MENU_SHADER_RUNTIME.md` §1.8). `has_menu_vs` now yields to the catalogue
   when the visible path is not CPU-safe, which is what makes `SetVertexShader`
   bind instead of failing the declaration check.
 - Not claimed: any menu frame, gameplay frame, draw, Azahar run or device run.
@@ -1612,16 +1615,16 @@ The 35-vs-65 MiB divergence had two causes, both now fixed and measured.
 This workstation has no `E:` drive, so the active inputs/intermediates are on
 `C:` instead:
 
-- `C:\skyr\TESV.exe` вЂ” owner-provided unlocked executable, 17,461,656 B,
+- `C:\skyr\TESV.exe` — owner-provided unlocked executable, 17,461,656 B,
   SHA-256 `d06e456582cfa1c920a6bc47b3ccc4b38b03cee5f32ec6bd8cac945cb5b13244`.
   Section comparison against the Steam image confirms the same build: only
   `.text` and the removed `.bind` differ.
-- `C:\SkyrimN3DS_build\harness_skyrim` вЂ” read-only `Data` junction to the Steam
+- `C:\SkyrimN3DS_build\harness_skyrim` — read-only `Data` junction to the Steam
   installation, the executable/DLLs, Russian-language minimal INIs and
   `ir\tesv.irc`. Azahar's virtual SD `Skyrim` junction points here.
-- `C:\SkyrimN3DS_build\analysis\tesv\functions.json` вЂ” fresh discovery:
+- `C:\SkyrimN3DS_build\analysis\tesv\functions.json` — fresh discovery:
   90,899 functions, 4,029 gaps, 1,083 jump tables.
-- `C:\SkyrimN3DS_build\ir_container\tesv.irc` вЂ” 65,767,256 B,
+- `C:\SkyrimN3DS_build\ir_container\tesv.irc` — 65,767,256 B,
   90,102 decoded / 797 invalid functions.
 - User-scoped toolchain: `C:\msys64\opt\devkitpro` (devkitARM r68/GCC 16.1,
   libctru 2.7.1, Citro3D 1.7.1, picasso, tex3ds), OpenDSP in portlibs,
@@ -1703,35 +1706,35 @@ This workstation has no `E:` drive, so the active inputs/intermediates are on
 - Imported upstream snapshot: `main` = `1a40f3d` (local baseline `1cbe13e`);
   the current LLVM-MinGW host suite is **215 passed, 0 failed**.
 - Device artifact: `E:\cia_menu\Skyrim_N3DS_tesv_96x24_memgate.cia`
-  (1 580 992 B, SHA-256 `d4ceddc4вЂ¦683e`), also in
+  (1 580 992 B, SHA-256 `d4ceddc4…683e`), also in
   `artifacts/cia/Skyrim_N3DS_tesv_96x24_memgate.cia`.
 - Latest local ARM/CIA after the cleanup/trace work (no Azahar or hardware run):
   `dist\Skyrim_N3DS_tesv_cleanup_guard\Skyrim_N3DS_tesv_cleanup_guard.3dsx`
-  (2 098 820 B, SHA-256 `70570d4bвЂ¦896de5`; `.elf` 10 710 584 B,
+  (2 098 820 B, SHA-256 `70570d4b…896de5`; `.elf` 10 710 584 B,
   `.text` 2 074 440 B) and
   `C:\SkyrimN3DS_build\cia_cleanup_guard\Skyrim_N3DS_tesv_cleanup_guard.cia`
-  (1 249 216 B, SHA-256 `832b6b8eвЂ¦26779d`). The guard is opt-in via
+  (1 249 216 B, SHA-256 `832b6b8e…26779d`). The guard is opt-in via
   `TESV_CLEANUP_PTR_GUARD=1`; it is not a shipping fix.
-- Device cfg: `artifacts/cia/Skyrim_N3DS.cfg` в†’ `sdmc:/Skyrim_N3DS.cfg`.
+- Device cfg: `artifacts/cia/Skyrim_N3DS.cfg` → `sdmc:/Skyrim_N3DS.cfg`.
 - Canonical IR container: `E:\census_ir2\ir_container\tesv.irc` (65 688 624 B,
-  SHA-256 `4DD060A5вЂ¦0C12`).
+  SHA-256 `4DD060A5…0C12`).
 - Fast AOT gen: `E:\Skyrim_N3DS_build\live_arm_check2\gen` (32 bodies + the
   63 912-entry IR function map). Full gen: `E:\Skyrim_N3DS_build\gen_full_check`
-  (90 620 bodies; links but does **not** fit вЂ” see below).
+  (90 620 bodies; links but does **not** fit — see below).
 - Experimental branch: `startup-patch` `bb1da34` (not merged, faults).
 - Device-probe branch: `vram-budget` (diag commits `0bdb8c7`, `43ed90a`,
   `7d05b38`; forced-push to origin may be in flight).
 
 ## What works
 
-- Host reaches the real StartMenu: `00876f60 в†’ 00876fc0 в†’ 00876b90`,
+- Host reaches the real StartMenu: `00876f60 → 00876fc0 → 00876b90`,
   `singleton=41f8eaf0`, GFx message switch `008779d0` every frame, movie loaded
   (`[movie+0x10]=1`).
 - CIA boots on the console at **96x24** (the libctru heap maximum; 120x24
   aborts inside `__system_allocateHeaps`).
 - Startup memory check and Bink are handled:
-  `[mem] startup minimum-config check вЂ¦ compat` and
-  `[bink] вЂ¦ no Bink decoder вЂ¦ empty clip`.
+  `[mem] startup minimum-config check … compat` and
+  `[bink] … no Bink decoder … empty clip`.
 - No guest fault/OOM in the long Azahar runs; swap reports no failures.
 
 ## Blockers (in priority order)
@@ -1740,9 +1743,9 @@ This workstation has no `E:` drive, so the active inputs/intermediates are on
 
 - The gate `0x6982c0` is called from WinMain `0x69dd9f`; its branch at
   `0x69ddf9` selects menu (`0x69de08`) vs load (`0x69de54`). Host takes menu,
-  device takes load (`0x8c71e0 в†’ 0x6f4045` loading pump, `mode=2/2 inload=1`,
+  device takes load (`0x8c71e0 → 0x6f4045` loading pump, `mode=2/2 inload=1`,
   `singleton=0`).
-- The VM-init handoff (`h=50c`) alone takes **~12вЂ“13 minutes** under IR on
+- The VM-init handoff (`h=50c`) alone takes **~12–13 minutes** under IR on
   Azahar; 500 s probes never reach the gate. `release h=504` (GFx worker at
   `0xa5ac42`) never happens.
 - Block probes fire for `0xa4b500` (positive control) but not for the gate.
@@ -1750,7 +1753,7 @@ This workstation has no `E:` drive, so the active inputs/intermediates are on
   **container** executor (`irc_run`). `N3DS_IRC_TRACE` now provides a targeted
   entry/block probe inside `ir_container.c` itself: set
   `N3DS_IRC_TRACE=0x6982c0,0x69ddf9` and `N3DS_IRC_TRACE_LIMIT=64`, then run
-  **900вЂ“1000 s**. `enter func=006982c0` proves container dispatch reached the
+  **900–1000 s**. `enter func=006982c0` proves container dispatch reached the
   gate; `block ... ip=0069ddf9` records `AL` and flags immediately before the
   branch. No container record means the address was served by another tier or
   was never reached. The host regression passes; a fresh Azahar/hardware run is
@@ -1763,15 +1766,15 @@ This workstation has no `E:` drive, so the active inputs/intermediates are on
 
 Next actions: (a) probe the container executor at the gate; (b) if AL is 0,
 fix the settings/out object or patch WinMain **inside the container/AOT path**
-instead of excluding it; (c) get a hardware log from the current CIA вЂ” real
+instead of excluding it; (c) get a hardware log from the current CIA — real
 hardware is much faster than Azahar and may already reach the gate.
 
 ### 1b. Host menu draw is blocked by the static VS family
 
 - With the memory guard enabled, the host reaches a stable D3D state loop but
   issues no `Draw`/`Present`. `menu.generic.vs` is rejected for:
-  - `nrm` (`0x24`) вЂ” no accepted PICA VS equivalent;
-  - `lrp` (`0x12`) вЂ” no accepted PICA VS equivalent;
+  - `nrm` (`0x24`) — no accepted PICA VS equivalent;
+  - `lrp` (`0x12`) — no accepted PICA VS equivalent;
   - skinned input `blendweight0`;
   - 104/107 instructions versus the static menu bound of 96.
 - The structural VS family now accepts `blendweight0`/`blendindices0` but always
@@ -1816,12 +1819,12 @@ hardware is much faster than Azahar and may already reach the gate.
 
 ### 3. Startup speed / 20-minute wait
 
-- Full AOT is **not shippable**: 90 620 bodies в†’ 135.2 MiB `.text`, ends at
+- Full AOT is **not shippable**: 90 620 bodies → 135.2 MiB `.text`, ends at
   `0x0866BA48`, crossing `OS_HEAP_AREA` (`0x08000000`) by 6.4 MiB; `.3dsx` is
-  142.6 MB vs a 92 MiB region. `makerom` packs it silently вЂ” that does not make
+  142.6 MB vs a 92 MiB region. `makerom` packs it silently — that does not make
   it bootable.
 - Use a **hybrid hot subset**: pick the hottest functions from a profile, keep
-  generated code below `0x08000000` (e.g. 10вЂ“20 MiB), the rest from `tesv.irc`.
+  generated code below `0x08000000` (e.g. 10–20 MiB), the rest from `tesv.irc`.
   Measure `.text/.rodata/.data/.bss` end and A/B `guest_used`, `newlib_free`,
   `linear_live/min_free`, `tex_guest/tex_gpu` at menu and the first cell. **Do
   not ship if any runtime RAM counter grows.** Also consider `-Os` for generated
@@ -1895,14 +1898,14 @@ textures on the console; it then freezes inside a D3D9 `UnlockRect`
 | Problem | Evidence |
 |---|---|
 | `consoleInit(GFX_TOP)` crashed the process | gated behind `N3DS_CONSOLE` (default off); `[init] console disabled` |
-| engine asked `CreateDevice(640x480)` instead of the 400x240 display mode | `[ini] cached "…\SkyrimPrefs.ini" 3240 bytes`, `[ini] GetInt "Display" "iSize W" -> "400"`, `[user] CreateWindowExA … 400x240`, no `back buffer is not the 400x240` line |
+| engine asked `CreateDevice(640x480)` instead of the 400x240 display mode | `[ini] cached "�\SkyrimPrefs.ini" 3240 bytes`, `[ini] GetInt "Display" "iSize W" -> "400"`, `[user] CreateWindowExA � 400x240`, no `back buffer is not the 400x240` line |
 | profile INI unreadable late in boot | descriptor I/O + `win32_ini_cache_preload()` reads `Skyrim.INI`/`SkyrimPrefs.ini` once after `n3ds_boot_prepare` |
-| log went silent for minutes | `setvbuf(stderr,_IONBF)`; `[beat]` now also driven from the interpreter hook and from a real OS watchdog thread (`[beat] wd …`, every 3 s, writes fd 2) |
-| `TESV_INI_TRACE=1` silently dropped | cfg table was 16 entries for a 47-key allowlist; now 48 + `_Static_assert` + explicit "ignored … capacity" message, table moved to `.bss` |
+| log went silent for minutes | `setvbuf(stderr,_IONBF)`; `[beat]` now also driven from the interpreter hook and from a real OS watchdog thread (`[beat] wd �`, every 3 s, writes fd 2) |
+| `TESV_INI_TRACE=1` silently dropped | cfg table was 16 entries for a 47-key allowlist; now 48 + `_Static_assert` + explicit "ignored � capacity" message, table moved to `.bss` |
 | BSA overlay took 170 s on a missing path | see the table below |
 | D3D9 calls invisible to the host-call watchdog | thunks live at `0xfe000000`, below `WIN32_THUNK_BASE`; `RT_HOST_THUNK_MIN` now covers both (build pending measurement) |
 
-### BSA index parse, measured with `[bsa-overlay] parsing … took N ms`
+### BSA index parse, measured with `[bsa-overlay] parsing � took N ms`
 
 | stage | resolve 'NullStream' | worst archive |
 |---|---|---|
@@ -1919,7 +1922,7 @@ between them, so every element cost two window fills.
 1. Two archives are larger than 2 GiB (`Cooked meshes` 2887 MiB, `Cooked
    textures` 2242 MiB). newlib `lseek`/`off_t` here is 32-bit, so reads past
    2 GiB are suspect. Must be closed before texture-heavy loading is trusted.
-2. Stack alignment: `[beat] … sp8=4` shows a 4-byte misaligned host stack, which
+2. Stack alignment: `[beat] � sp8=4` shows a 4-byte misaligned host stack, which
    garbles 64-bit varargs (`blocks=9.8e16`, `threads=4278255628`) and could
    corrupt `double` arguments across host calls.
 3. `shell` reads `[Archive] sResourceArchiveList` as its builtin default; the
@@ -1931,8 +1934,8 @@ between them, so every element cost two window fills.
 
 | file | bytes | SHA-256 |
 |---|---|---|
-| `sdmc:/cias/Skyrim_N3DS_tesv_dev29ai.cia` | 1 440 704 | `35c50745…2687` |
-| `sdmc:/cias/Skyrim_N3DS_tesv_dev29aj.cia` | 1 440 704 | `da490286…8a32` (built + copied, not yet run: covers the D3D9 window in the host-call watchdog) |
+| `sdmc:/cias/Skyrim_N3DS_tesv_dev29ai.cia` | 1 440 704 | `35c50745�2687` |
+| `sdmc:/cias/Skyrim_N3DS_tesv_dev29aj.cia` | 1 440 704 | `da490286�8a32` (built + copied, not yet run: covers the D3D9 window in the host-call watchdog) |
 
 `dev29ai` is the last measured one: overlay resolve 23 s, freeze at
 `surface_unlock`.
@@ -2002,7 +2005,7 @@ First run with `gfxInitDefault()` restored:
 [init] citro open done gpu=0x8041fd0
 [pica] upload lvl=0 8x8 sync begin
 [pica] upload lvl=0 sync done
-[beat] wd blocks=26198816 stall=24s … ip=00cd3605 last_call=ff000448
+[beat] wd blocks=26198816 stall=24s � ip=00cd3605 last_call=ff000448
        inside=thunk ff000448@ff000448
 ```
 
@@ -2038,12 +2041,12 @@ and presents an empty frame.  It is not a crash and not a deadlock.
 
 | fix | evidence |
 |---|---|
-| `gfxInitDefault()` restored before `d9_citro_open()` (lost while the `[init]` markers were added) | `[init] gfx ready`, first `C3D_FrameSync()` now returns (`[pica] upload … sync begin/done`) |
+| `gfxInitDefault()` restored before `d9_citro_open()` (lost while the `[init]` markers were added) | `[init] gfx ready`, first `C3D_FrameSync()` now returns (`[pica] upload � sync begin/done`) |
 | D3DX9_42 math shims (`d3dx_math_shims.c`: 9 exports) | the trap `unresolved import d3dx9_42.dll!D3DXMatrixMultiply` stopped; guest advanced 26.2M -> 40.9M blocks and started reading assets (`io=17.7MiB`) |
 | BSA index parse: folder records batched, second page window for folder names | `resolve 'NullStream'` 170 770 -> 108 620 -> **23 041 ms**; worst archive 76 954 -> 7 894 ms |
-| profile INI readable late in boot (descriptor I/O + `win32_ini_cache_preload`) | `[ini] cached "…SkyrimPrefs.ini" 3240 bytes`, `iSize W -> 400`, window 400x240, CreateDevice passes |
+| profile INI readable late in boot (descriptor I/O + `win32_ini_cache_preload`) | `[ini] cached "�SkyrimPrefs.ini" 3240 bytes`, `iSize W -> 400`, window 400x240, CreateDevice passes |
 | cfg reader: 48-entry table, static assert, explicit capacity message | `TESV_INI_TRACE` stopped being dropped silently |
-| log/console: unbuffered stderr, interpreter-driven beat, OS-thread watchdog with its own `sdmc:/Skyrim_N3DS_wd.log` and `t=` | on-screen `[t=…] blocks=… draws=…` on the bottom screen |
+| log/console: unbuffered stderr, interpreter-driven beat, OS-thread watchdog with its own `sdmc:/Skyrim_N3DS_wd.log` and `t=` | on-screen `[t=�] blocks=� draws=�` on the bottom screen |
 | one stdout writer, no `hang_dump()` from the watchdog | a timed dump + watchdog dump running together crashed the device (ARM11 dump 79) |
 | intro: `sIntroSequence=`/`bPreloadIntroSequence=0` in `SkyrimPrefs.ini`; on 3DS a failed Bink decode yields an empty clip, not NULL | `[ini] Get "General" "sIntroSequence" -> ""`, no `[bink]` line at all |
 
@@ -2054,7 +2057,7 @@ and presents an empty frame.  It is not a crash and not a deadlock.
   `mode/prog/inload/lstate/phase/singleton/flag94` for `0x00876f60` (StartMenu),
   `0x00876fc0`, `0x00876b90` and the other menu gates.
 * `[trap] unresolved #N = DLL!name` right after `n3ds_boot_prepare()`, and
-  `[trap] enter index=N name=…` as the first line of `trap_fn()`.
+  `[trap] enter index=N name=�` as the first line of `trap_fn()`.
 * `[pica] upload lvl=N WxH sync begin/done` around `C3D_FrameSync()`.
 
 ### Azahar (desktop) setup, current
