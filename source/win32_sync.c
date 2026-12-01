@@ -373,10 +373,13 @@ static void s_CreateSemaphoreA(CPU *c) {
     if (i < 0) FAIL(ERR_NOT_ENOUGH_MEMORY, 0, 4);
     objects[i].count = initial;
     objects[i].maximum = maximum ? maximum : SEM_MAX_DEFAULT;
-    sem_note(WIN32_SYNC_HANDLE_BASE + (uint32_t)i, 'C', initial, 0);
-    fprintf(stderr, "[sync] sem create h=%03x caller=%08x thread=%lu\n",
-            (unsigned)(WIN32_SYNC_HANDLE_BASE + i), (unsigned)M32(c->r[4]),
-            (unsigned long)current_thread);
+    {
+        uint32_t caller=(uint32_t)M32(c->r[4]);
+        sem_note(WIN32_SYNC_HANDLE_BASE + (uint32_t)i, 'C', initial, caller);
+        fprintf(stderr, "[sync] sem create h=%03x caller=%08x thread=%lu initial=%d max=%d\n",
+                (unsigned)(WIN32_SYNC_HANDLE_BASE + i), (unsigned)caller,
+                (unsigned long)current_thread,(int)initial,(int)objects[i].maximum);
+    }
     set_error(c, 0);
     RET(WIN32_SYNC_HANDLE_BASE + (uint32_t)i, 4);
 }
