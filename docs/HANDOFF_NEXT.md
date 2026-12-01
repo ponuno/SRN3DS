@@ -101,6 +101,23 @@ names whether the flush could not reclaim (live blocks in other threads) or
 the slot index was full.  A retry with `N3DS_IR_CACHE_MB=16` (config only) is
 running; 32 is the fallback.
 
+### Device: 16 MiB IR clears the decode fault, then guest backing OOM (15:1x)
+
+Measured on the same BSA tree with `N3DS_IR_CACHE_MB=16` (installed
+`24bd3eed.app`, both flags):
+
+* the IR block fault is **gone** (`IR cache: blocks=53852 bytes=7078800
+  hits=48195171 misses=53852 evicted=0`), i.e. 8 MiB was a real capacity
+  shortfall (`evicted=8380480` at the 8 MiB fault);
+* the next stop is **`Guest fault at 41c92000: guest memory backing failed:
+  out of memory`**, with `guest_used=55.8 MB`, `app_region=178 MiB
+  free=51 MiB` at exit and `io=23.3 MiB`, `frames=0 draws=0`.
+
+So the device now needs two things at once: an IR arena above 8 MiB and enough
+process memory for the guest backing.  12 MiB is the next compromise to test;
+the source build also carries the IR failure diagnostic and the
+`tesv_cell_probe.flag` for the first Present.
+
 ### Device: the loose tree starves in directory enumeration (15:0x)
 
 Measured on the `dec01b` run (fast loose tree, both flags, IR 8 MiB) from
