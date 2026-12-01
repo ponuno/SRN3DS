@@ -7,11 +7,12 @@ is built with `tools/build.ps1 -Mode tesv -MemProfile 96x24`: it boots the real
 `TESV.exe` under the lifted x86 runtime and runs the engine's own startup,
 menu and cell-load code. The SD tree follows `docs/CIA_INSTALL.md` section 4.
 
-**Measured status (2026-12-01):** the production CIA boots with the 178 MiB /
-804 MHz / L2 profile, loads the IR container and enters the early menu chain,
-then stops at the D3D9 renderer gate because the honest `DevCaps` lacks HW T&L.
-It does **not** reach StartMenu and produces no `Present`/draw yet. See
-"Measured Azahar run" below.
+**Measured status (2026-12-01 13:54):** the caps-probe + caps-only flag
+combination passes the renderer gate. The loose+trim fast tree reaches
+`Interface/LoadingMenu.swf`, then faults at `0094a9ce` with
+`IR: block does not fit the decode cache` before StartMenu or any draw.
+The caps-only flag **alone** regresses the gate; the caps-probe flag (SM3 gate)
+is required. See "December 2026: dec01 / caps-only / fast loose+trim" below.
 
 **This is NOT the `menu_frame`/PICA diagnostic harness.** The artifact formerly
 called "fast menu" (`Skyrim_N3DS_menu_frame_fastmenu*.3dsx`/CIA) is
@@ -25,7 +26,7 @@ The harness result (`MENU_FRAME_STATUS=SUBMISSION_PASS_FRAME_PRESENTED`) proves
 the retail-SWF -> PICA submission path. It is **not** evidence that the engine
 creates or draws its menu.
 
-## Production artifact
+## Production artifact (memgate baseline, 2026-11-28)
 
 | item | value |
 |---|---|
@@ -193,9 +194,112 @@ crash. The engine logs were written at 09:42:37; the 09:51:39 screenshot (after
 the engine had exited) is the engine's exit console (`START: exit` +
 unresolved-import list), not a menu frame. The harness result is not used here.
 
-## Known limitation
+## December 2026: dec01 / caps-only / fast loose+trim
 
-**The renderer gate is the blocker.** The honest default
+### Artifacts and installs
+
+| build | CIA | installed NCCH | notes |
+|---|---|---|---|
+| dec01 (caps probe) | 1,795,008 B, SHA-256 `9b9ba3ec163caaca24cb39f6c0699725e9f471c49074bd4b161e5f4a4495e84a` | `1a0d62fe.app`, 1,765,376 B, SHA-256 `ac33416f13727660dfc2ef3c6c3928ade41ea148c3d4f685ddbb54f08e553441` | ELF 14,657,656 B, SHA-256 `49f35b6466b8ebf4fc88c887fe7a93ce182976760ea81e364e88055f71ef5e84`; built 12:34:48; source `ccbb0224…` |
+| caps-only | 1,795,520 B, SHA-256 `48fb23651448bdc89a2c011e0d95b4dcbb1c46b2caec493d92d7701d439ff665` | `26b94e31.app`, 1,765,888 B, SHA-256 `f0fa976a87734cff04b3523b8bf03b3b203825e70e188361b9e19fc4a988ac54` | ELF 14,662,456 B, SHA-256 `6ca95f829d79df4c3f9c2075a46d7357c524478e3935c106307f77d339d1c97d`; built 12:40:21; source `431e3fd4…` |
+| fast tree | — | same `26b94e31.app` (no reinstall) | Data: 73,489 files, 7,543,692,767 B; `Skyrim.esm` 7,324,358 B, SHA-256 `f7b6025a720475013bce4f2e521948035ceb3b05516037e58e936afe707d0084` |
+
+The fast tree uses the loose `E:\harness_loose_ok2\Data` copy, the trimmed
+`Skyrim_trim_mainmenu.esm`, empty archive lists, and no `sStartingCell`.
+
+### Flag matrix (installed caps-only title, fast tree, 300 s each)
+
+| flags | gate | StartMenu | Present | result |
+|---|---|---|---|---|
+| `tesv_caps_only.flag` only | **fail** | 0 | 0 | engine exit 13:06:02 (~52 s) |
+| `tesv_caps_probe.flag` + `tesv_caps_only.flag` | **pass** | 0 | 0 | engine alive through 300 s |
+
+Caps-only alone:
+
+```text
+[probe] caps-only flag: HW T&L advertised, shader-skip probe OFF (measurement only)
+[d3d9] MEASUREMENT ONLY: GetDeviceCaps reports D3DDEVCAPS_HWTRANSFORMANDLIGHT (0x10000) ...
+[d3d9] GetDeviceCaps: device type is not D3DDEVTYPE_HAL
+[messagebox] Failed to initialize renderer.
+[guest] ExitProcess(0) from 0069107d
+```
+
+Both flags (caps-probe block runs first, then caps-only overrides shader skip to 0):
+
+```text
+[probe] probe flags present: HW T&L + SM3 gate + shader skip (measurement only, not shippable)
+[probe] caps-only flag: HW T&L advertised, shader-skip probe OFF (measurement only)
+[sm3-probe] MEASUREMENT ONLY: 0x00c6e23b 7D 0A -> EB 0A; caps unchanged; not shippable
+```
+
+There are **0** `shader-skip probe active` lines with both flags, so the
+effective `TESV_D3D9_SHADER_SKIP_PROBE` is 0. The caps-only CIA itself is not
+the cause of the regression; the caps-probe flag’s SM3 gate patch
+(`0x00c6e23b`) is what passes the renderer gate.
+
+Runner for the 1200 s run (screenshot-free, stops when the engine writes
+`Skyrim_N3DS_tesv.log`):
+
+```powershell
+tools\run_azahar_engine.ps1 -App "<installed>\content\26b94e31.app" `
+  -SdRoot "$env:APPDATA\Azahar\sdmc" -TimeoutSec 1200
+```
+
+The 300 s matrix used the same runner with `-TimeoutSec 300`.
+
+### 1200 s loose+trim run (both flags)
+
+Start 13:34:45, fault logs written 13:54:35 (≈19 m 50 s). The runner stopped at
+13:54:37 when `Skyrim_N3DS_tesv.log` appeared.
+
+```text
+[probe] probe flags present: HW T&L + SM3 gate + shader skip (measurement only, not shippable)
+[probe] caps-only flag: HW T&L advertised, shader-skip probe OFF (measurement only)
+[sm3-probe] MEASUREMENT ONLY: 0x00c6e23b 7D 0A -> EB 0A; caps unchanged; not shippable
+[d3d9] MEASUREMENT ONLY: GetDeviceCaps reports D3DDEVCAPS_HWTRANSFORMANDLIGHT (0x10000) ...
+[d3d9] GetDeviceCaps: device type is not D3DDEVTYPE_HAL
+[cvb] MEASUREMENT ONLY len=786432 usage=520 fvf=00000000 pool=0 rc=0 dev=50002020
+[menu]   name=1007fb0c len=25 "Interface/LoadingMenu.swf"
+Guest fault at 0094a9ce: IR: block does not fit the decode cache
+run rc=1
+guest_used=60144747 steps=2000000000
+app_region=178 MiB free=51 MiB
+```
+
+`[menu] enter 00876f60` count = **0**; `[d3d9] Present` lines = **0**.
+The engine reached the real loading menu (`LoadingMenu.swf`, after
+`fonts_console.swf`/`fonts_en.swf`) and then the IR decoder rejected a block
+before StartMenu or any draw.
+
+### What changed against earlier runs
+
+| run | renderer gate | StartMenu | Present/draw | first fault/exit |
+|---|---|---|---|---|
+| memgate, no caps | fail (`Hardware T&L`) | 0 | 0 | `0069107d` at ~11 m |
+| dec01, `tesv_caps_probe.flag` | **pass** | 0 | 550 lines, last frame 54,700, draws=0 | none within 1200 s |
+| caps-only alone | **fail** | 0 | 0 | `0069107d` at ~52 s |
+| both flags + fast loose/trim | **pass** | 0 | 0 | `Guest fault at 0094a9ce: IR: block does not fit the decode cache` at ~19 m 50 s |
+
+dec01’s 0 draws were not a plain startup miss: the caps-probe flag also enabled
+the shader-skip probe, which created a non-executable
+`menu.generic.vs: missing declaration color0` and refused draws. The both-flags
+run turns shader skip off; the remaining stop is the IR decode cache, not a
+shader rejection.
+
+### Remaining blocker
+
+The immediate blocker is the IR decode-cache block at `0094a9ce` while loading
+`Interface/LoadingMenu.swf`. The run used the repo `Skyrim_N3DS.cfg`, which has
+no `N3DS_IR_CACHE_MB` override; the live diagnostic cfg previously used
+`N3DS_IR_CACHE_MB=6`. The next measurement should raise the IR decode-cache
+block budget (or fix the decoder path) and re-run the same fast tree. The
+renderer gate is passable with both flags; no StartMenu or draw is claimed.
+
+## Earlier limitation: renderer gate without caps (memgate run)
+
+For the old no-caps memgate run, the renderer gate was the blocker. This is
+superseded by the December 2026 section above; the gate is passable with the
+both-flags measurement configuration. The honest default
 `DevCaps = 0x00082000` does not provide `HWTRANSFORMANDLIGHT`; the engine
 refuses the renderer and exits at `0x0069107d`:
 
@@ -208,26 +312,36 @@ Hardware T&L required but not supported by Adapter.
 The host reaches the real StartMenu (`00876f60 → 00876fc0 → 00876b90`) only
 with the measurement-only `TESV_D3D9_CAPS_PROBE`/`tesv_caps_probe.flag`, which
 reports HW T&L without implementing lighting. That flag is deliberately absent
-from this package and its result is not a device menu claim. The next real work
-is the HW T&L/fixed-function lighting implementation (or an honest
-engine-compatible renderer path), not another packaging change. No menu frame is
-claimed unless the engine log shows `[menu] enter 00876f60` and/or
-`[d3d9] Present: frame=N draws=M` with `M>0`.
+from this package and its result is not a device menu claim. The December 2026
+section shows that a both-flags measurement configuration passes the gate; the
+immediate blocker there is the IR decode cache, not the renderer. The shippable
+fix is still a real HW T&L/fixed-function lighting implementation (or an honest
+engine-compatible renderer path). No menu frame is claimed unless the engine log
+shows `[menu] enter 00876f60` and/or `[d3d9] Present: frame=N draws=M` with
+`M>0`.
 
 ## Revert the host SD state
 
-The run repointed the Azahar virtual SD `Skyrim` junction to the package and
-replaced `sdmc:/Skyrim_N3DS.cfg` with the repo cfg. The previous cfg is at
-`%APPDATA%\Azahar\sdmc\Skyrim_N3DS.cfg.bak-20261201-093133`. The host was
-restored after the run (junction back to `E:\azahar_sd\Skyrim`, previous cfg
-back); the commands below reproduce that restoration. The evidence folder is
-`build_azahar/20261201-093139-tesv_prod_96x24/`.
+The runs repointed the Azahar virtual SD `Skyrim` junction to the measurement
+trees and replaced `sdmc:/Skyrim_N3DS.cfg`. The latest cfg backup is
+`%APPDATA%\Azahar\sdmc\Skyrim_N3DS.cfg.bak-dec01-20261201-123728`. The host was
+restored after the fast run (junction back to `E:\azahar_sd\Skyrim`, previous
+cfg back); the fast tree remains at `E:\Skyrim_N3DS_fast_sd`. To re-run the fast
+tree, point the junction at `E:\Skyrim_N3DS_fast_sd\Skyrim` and copy its
+`Skyrim_N3DS.cfg` to the SD root.
+
+Evidence folders:
+
+- `build_azahar/20261201-123736-tesv_dec01_caps` (dec01, 1200 s)
+- `build_azahar/20261201-130509-tesv_capsonly_full` (caps-only alone, gate fail)
+- `build_azahar/20261201-132907-matrix_both_flags` (both flags, 300 s)
+- `build_azahar/20261201-133445-fast_both_flags` (loose+trim, 1200 s, IR fault)
 
 ```powershell
 $link = Join-Path $env:APPDATA 'Azahar\sdmc\Skyrim'
 if (Test-Path $link) { [IO.Directory]::Delete($link, $false) }
 New-Item -ItemType Junction -Path $link -Target 'E:\azahar_sd\Skyrim'
-Copy-Item (Join-Path $env:APPDATA 'Azahar\sdmc\Skyrim_N3DS.cfg.bak-20261201-093133') `
+Copy-Item (Join-Path $env:APPDATA 'Azahar\sdmc\Skyrim_N3DS.cfg.bak-dec01-20261201-123728') `
   (Join-Path $env:APPDATA 'Azahar\sdmc\Skyrim_N3DS.cfg') -Force
 ```
 
