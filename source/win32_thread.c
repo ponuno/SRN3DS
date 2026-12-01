@@ -1298,11 +1298,19 @@ static void s_CreateThread(CPU *c) {
     if (tid_out && !guest_ptr(mem, tid_out, 4)) FAIL(ERR_INVALID_PARAMETER, 0, 6);
     if (!stack) stack = WIN32_THREAD_DEFAULT_STACK;
     if (stack < 0x10000u) stack = 0x10000u;
-    if (stack > WIN32_THREAD_MAX_STACK) FAIL(ERR_NOT_ENOUGH_MEMORY, 0, 6);
+    if (stack > WIN32_THREAD_MAX_STACK) {
+        fprintf(stderr,"[thread] CreateThread FAILED start=%08x stack=%u reason=stack-too-large caller=%08x\n",
+                (unsigned)start,(unsigned)stack,(unsigned)M32(c->r[4]));
+        FAIL(ERR_NOT_ENOUGH_MEMORY, 0, 6);
+    }
     stack = (stack + 0xfff) & ~0xfffu;
     unsigned slot;
     for (slot = 0; slot < MAX_THREADS; ++slot) if (threads[slot].state == ST_FREE) break;
-    if (slot == MAX_THREADS) FAIL(ERR_NOT_ENOUGH_MEMORY, 0, 6);
+    if (slot == MAX_THREADS) {
+        fprintf(stderr,"[thread] CreateThread FAILED start=%08x reason=no-slot (max %u) caller=%08x\n",
+                (unsigned)start,(unsigned)MAX_THREADS,(unsigned)M32(c->r[4]));
+        FAIL(ERR_NOT_ENOUGH_MEMORY, 0, 6);
+    }
     W32Thread *t = &threads[slot];
     memset(t, 0, sizeof *t);
     t->slot = slot;
@@ -1315,6 +1323,8 @@ static void s_CreateThread(CPU *c) {
     ready_stamp(t); /* a concrete FIFO sequence, even while still suspended */
     t->suspends = (flags & CREATE_SUSPENDED) ? 1 : 0;
     if (build_thread_memory(t, stack)) {
+        fprintf(stderr,"[thread] CreateThread FAILED start=%08x stack=%u reason=guest-stack-teb caller=%08x\n",
+                (unsigned)start,(unsigned)stack,(unsigned)M32(c->r[4]));
         memset(t, 0, sizeof *t);
         FAIL(ERR_NOT_ENOUGH_MEMORY, 0, 6);
     }
@@ -1322,6 +1332,8 @@ static void s_CreateThread(CPU *c) {
     t->cpu.thread = t;
     n3ds_lift_thread_state_init(&t->rt);
     if (win32_hostctx_create(&t->ctx, thread_trampoline, t, WIN32_THREAD_HOST_STACK)) {
+        fprintf(stderr,"[thread] CreateThread FAILED start=%08x reason=host-context caller=%08x\n",
+                (unsigned)start,(unsigned)M32(c->r[4]));
         if (t->region_base) guest_unmap(mem, t->region_base);
         memset(t, 0, sizeof *t);
         FAIL(ERR_NOT_ENOUGH_MEMORY, 0, 6);
