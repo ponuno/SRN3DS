@@ -157,6 +157,26 @@ eviction yet (`out=0`).  The applied lever is to make the swap evict earlier
 (`N3DS_GUEST_TARGET_MB=16`, `N3DS_SWAP_BUDGET_MB=24`, IR 8) so the flush has
 room; that run is in progress.
 
+### Device milestone: with swap eviction the engine reaches Present (16:1x)
+
+With the swap keys finally effective (`dec01f`, cfg IR 8 MiB,
+`N3DS_GUEST_TARGET_MB=16`, `N3DS_SWAP_BUDGET_MB=24`):
+
+* `[swap] enabled: compressed_budget=24 MiB resident_target=16 MiB` (the
+  control line that proves the cfg is applied);
+* the previous early-flush and guest-backing faults **do not occur**;
+* the engine enters a Present loop: `[d3d9] Present: frame=21600 draws=0
+  refused=0 tries=0 rc=0x0`, `io≈26.7 MiB`, no fault;
+* `[cellprobe] frame=21500 holder=00000000 cell=00000000 ws=00000000
+  singleton=00000000 view=00000000 inload=1`: still loading, player holder not
+  created, no world;
+* the last movies are `Interface/fonts_en.swf` and `Interface/LoadingMenu.swf`.
+
+`draws=0 refused=0 tries=0` means the engine issues **no draw at all** - not
+that draws are refused.  So this run proves the device can present frames with
+the new memory profile, but it is still the loading screen with no renderer
+work, not the main menu.
+
 ### Device bug found: the swap cfg keys were ignored (16:0x)
 
 The first target-16/12 runs changed nothing because the cfg keys never
