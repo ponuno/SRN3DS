@@ -130,6 +130,13 @@ next layer.  Measured chain on the host trimmed-master + loose-data path:
     returns 0 and pops the return address.  This is the last
     container-independent way to keep the layout alive; a real GFx fix still
     needs the provider created correctly.
+  - milestone (measured): with `N3DS_NULL_VTABLE` + fake provider page + 1 s
+    wait cap the run is **fault-free** for 900 s wall: `Present: frame=600`,
+    `draws=0 refused=1787` (the runner's shader-skip probe refuses every draw),
+    loading screen oscillates `prog=77..86 inload=0`, guest `t=53.7 s`, zero
+    `Guest fault`.  The 1 s wait cap costs a large slowdown (~17x wall:guest);
+    a 50 ms cap is being measured next so the same path can run long enough
+    to finish the load.
   - `TESV_AUTO_ENTER_MS` gained `TESV_AUTO_ENTER_EVERY_MS` (periodic real
     VK_RETURN through `g.down[]`/DirectInput, `source/win32_input.c`) for the
     case where the loading screen does poll input and a dialog must be
