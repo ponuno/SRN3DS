@@ -294,11 +294,11 @@ menu_trace(CPU *c,uint32_t addr){
     if(addr==0x00a4bad0u){
         /* Virtual init callback: print object/vtable/slot 1 so we can see which
          * method the device actually calls (the host calls 0x699960). */
-        uint32_t esi=menu_rd32(c->r[6]);
-        uint32_t vt=esi?menu_rd32(esi):0;
+        uint32_t obj=menu_rd32(c->r[1]);      /* ecx = this at entry */
+        uint32_t vt=obj?menu_rd32(obj):0;
         uint32_t target=vt?menu_rd32(vt+4u):0;
-        fprintf(stderr,"[menu]   init-helper esi=%08x vtable=%08x slot1=%08x\n",
-                (unsigned)esi,(unsigned)vt,(unsigned)target);
+        fprintf(stderr,"[menu]   init-helper this=%08x vtable=%08x slot1=%08x esi=%08x\n",
+                (unsigned)obj,(unsigned)vt,(unsigned)target,(unsigned)menu_rd32(c->r[6]));
     }
     if(addr==0x00f500f0u||addr==0x0069db7cu){
         /* The conditional renderer spawn: the string at 0x1272b38 decides
