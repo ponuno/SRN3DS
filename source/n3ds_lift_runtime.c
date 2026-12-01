@@ -215,6 +215,10 @@ static void menu_trace(CPU *c,uint32_t addr){
         0x006f3f00u,0x006f3f80u,0x0069cbd0u,0x004352d0u,0x00696810u,
         0x00699b20u,0x00691410u,0x00898430u,0x00892da0u,0x006f44a0u,0x006f44d0u,
         0x00a5d370u,0x0068c8e0u,0x006e3e30u,0x00649820u,0x0078a0a0u,0x006dc680u,
+        /* Renderer spawn + the two loader handshakes: on the host the engine
+         * creates its render thread (start 0xf4f240) from 0xf500f0, called
+         * conditionally at 0x69db7c; the device never does. */
+        0x00f500f0u,0x00f4f240u,0x00b9f760u,0x00b9a9d0u,0x0069db7cu,
         0x00690f90u,0x008e1950u,0x00431b00u,0x00a4b470u,0x00a4b500u,0x00a4b5c0u,
         0x00876f60u,0x00876fc0u,0x00876b90u,0x00a60c80u,0x00a60c10u,
         0x00a5eaa0u,0x00a5ed20u,0x008779d0u,0x00877a50u,0x008765f0u,0x00876bf0u,
@@ -254,6 +258,20 @@ static void menu_trace(CPU *c,uint32_t addr){
             (unsigned)sing,(unsigned)(flag94&0xffu),
             (unsigned)a0,(unsigned)a1,(unsigned)c->r[1]);
     if(addr==0x006982c0u)menu_gate_trace();
+    if(addr==0x00f500f0u||addr==0x0069db7cu){
+        /* The conditional renderer spawn: the string at 0x1272b38 decides
+         * whether 0xf500f0 is called at all (empty/null skips it). */
+        uint32_t sp=menu_rd32(0x1272b38u);
+        char text[41];unsigned k=0;
+        if(sp)for(;k<40;++k){
+            uint32_t ch=0;guest_read32(memory,sp+k,&ch);
+            unsigned char b=(unsigned char)ch;
+            if(!b)break;
+            text[k]=(b>=0x20&&b<0x7f)?(char)b:'.';
+        }
+        text[k]=0;
+        fprintf(stderr,"[menu]   str1272b38=%08x \"%s\"\n",(unsigned)sp,text);
+    }
     if(addr==0x009d6980u||addr==0x009d8df0u){
         unsigned sn=menu_strlen(a0);
         char text[61];unsigned k=0;
