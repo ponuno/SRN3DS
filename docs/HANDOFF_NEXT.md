@@ -107,6 +107,23 @@ heap=... linear=... arena=...KiB linear_free=...KiB`; dec02f measures the
 granted region and linear free space to decide whether the unused part of the
 178 MiB region can back a second guest page pool.
 
+### Fastcrt is inert on the device (measured dec02e)
+
+Same trace points, same units (`ms` of virtual clock):
+
+```
+dec01z: 00649820 t=506.859ms -> 0078a0a0 t=4738.945ms   (4232.086 ms)
+dec02e: 00649820 t=462.485ms -> 0078a0a0 t=4692.461ms   (4229.976 ms)
+```
+
+The host fast-path experiment dropped the same delta from ~167 ms to ~104 ms,
+but the device delta is unchanged.  The device executes this phase through the
+IR container/AOT path, whose inline call cache never re-enters
+`n3ds_rt_dispatch`, so the native `memset`/`memcpy` hooks do not run there.
+A device-side speed-up needs the hook at the AOT/container level (or a host
+thunk the container calls), not at the function entry.  The page-chunked
+`zero_guest()` in the Win32 heap shims still applies on device.
+
 ### Next lever if dec02c still runs out: the archive list
 
 The device `Skyrim.ini` mounts nine archives:
