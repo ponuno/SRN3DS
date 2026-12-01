@@ -174,6 +174,13 @@ loading state.  One concrete difference from every host run that got further:
 missed worker wakeup into `WAIT_TIMEOUT` so the engine re-checks; the device
 cfg never set it.  A run with that key (cfg only, no rebuild) is next.
 
+The first attempt proved the key was not allowlisted: the device log said
+`[cfg] ignored 1 line(s): unknown key, malformed, or over the 48-entry
+capacity (applied 9)`.  `N3DS_SYNC_TIMEOUT_MS` and
+`N3DS_SYNC_DEADLOCK_RECOVER` are now in `source/n3ds_env_cfg.c`
+`supported_keys` (`5822ce2`, with a `device_cfg` assertion), so a rebuilt CIA
+can apply the same workaround the host runs used.
+
 ### Device: rectangle depth clears were refused every frame (16:2x)
 
 The device console showed an endless stream of
