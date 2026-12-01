@@ -2317,16 +2317,24 @@ static void present_cell_probe(unsigned frame){
     static uint32_t last_cell = 0xffffffffu, last_sing = 0xffffffffu;
     if(on<0){const char *v=getenv("TESV_CELL_PROBE");on=(v&&*v&&strcmp(v,"0"))?1:0;}
     if(!on||!g.mem)return;
-    uint32_t holder=0,cell=0,sing=0,inload=0;
+    uint32_t holder=0,cell=0,sing=0,inload=0,view=0,ws=0,grid=0,latch=0;
     (void)guest_read32(g.mem,0x1b2e864u,&holder);
-    if(holder)(void)guest_read32(g.mem,holder+0x6cu,&cell);
+    if(holder){
+        (void)guest_read32(g.mem,holder+0x6cu,&cell);
+        (void)guest_read32(g.mem,holder+0xbcu,&ws);
+        (void)guest_read32(g.mem,holder+0x40u,&grid);
+    }
     (void)guest_read32(g.mem,0x1b3fc98u,&sing);
+    if(sing)(void)guest_read32(g.mem,sing+8u,&view);
     (void)guest_read32(g.mem,0x12e3561u,&inload);
-    if(cell!=last_cell||(sing!=0)!=(last_sing!=0)){
+    (void)guest_read32(g.mem,0x12e3560u,&latch);
+    if(cell!=last_cell||(sing!=0)!=(last_sing!=0)||(frame%500u)==0u){
         last_cell=cell;last_sing=sing;
-        fprintf(stderr,"[cellprobe] frame=%u holder=%08x cell=%08x singleton=%08x inload=%u\n",
-                frame,(unsigned)holder,(unsigned)cell,(unsigned)sing,
-                (unsigned)(inload&0xffu));
+        fprintf(stderr,"[cellprobe] frame=%u holder=%08x cell=%08x ws=%08x grid=%08x "
+                "singleton=%08x view=%08x inload=%u latch=%u\n",
+                frame,(unsigned)holder,(unsigned)cell,(unsigned)ws,(unsigned)grid,
+                (unsigned)sing,(unsigned)view,(unsigned)(inload&0xffu),
+                (unsigned)(latch&0xffu));
         fflush(stderr);
     }
 }
