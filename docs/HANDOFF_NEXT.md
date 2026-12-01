@@ -19,6 +19,13 @@ Read this first, then `docs/HANDOFF.md` (current-state section),
   `Failed to initialize renderer` -> `ExitProcess(0)` at ~52 s.  A flag matrix
   (caps_probe + caps_only, then caps_probe only) is running to isolate which
   combination passes the gate while keeping shader-skip off.
+* Matrix result (measured): **the gate needs the SM3 gate probe**.  Caps-only
+  alone fails as above; with **both flags** the log shows the SM3 patch
+  `[sm3-probe] 0x00c6e23b 7D 0A -> EB 0A`, no renderer failure, the engine
+  stays alive through a 300 s budget, and `shader-skip probe active = 0` (the
+  caps-only block overrides the shader-skip probe to 0).  0 StartMenu/Present
+  in 300 s (startup time).  The 1200 s fast-tree run uses this flag
+  combination.
 * Fast tree for the next Azahar run: loose `Data` (73,489 files, 7.54 GB) +
   7,324,358 B trimmed master + empty `[Archive]` + no `sStartingCell`; host
   measurements say this reaches the menu ~6x faster than the full master.
