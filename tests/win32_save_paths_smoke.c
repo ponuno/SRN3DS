@@ -332,6 +332,34 @@ int main(void) {
     }
 
     win32_shutdown();
+
+    /* Absolute paths under the configured root are inside the sandbox.  TESV
+     * builds master paths from the current directory in the normal start-up
+     * path ("<root>\DATA\Skyrim.esm"); rejecting them for their drive letter
+     * left that path without any game data. */
+    {
+        char cwd[512], abs_root[512];
+#ifdef _WIN32
+        char *got = _getcwd(cwd, sizeof cwd);
+#else
+        char *got = getcwd(cwd, sizeof cwd);
+#endif
+        if (got) {
+            snprintf(abs_root, sizeof abs_root, "%s\\save_paths_root", cwd);
+            if (win32_init(&m, 0x100000u, abs_root) == 0) {
+                char guest[600], expected[700];
+                snprintf(guest, sizeof guest, "%s\\DATA\\Skyrim.esm", abs_root);
+                snprintf(expected, sizeof expected, "%s/DATA/Skyrim.esm", abs_root);
+                expect_map(guest, expected);
+                /* A path with the same prefix text but outside the root stays
+                 * an escape attempt and is rejected. */
+                snprintf(guest, sizeof guest, "%s_evil\\DATA\\Skyrim.esm", abs_root);
+                CHECK(win32_guest_path(guest, (char[600]){0}, 600) ==
+                      WIN32_GUEST_PATH_OUTSIDE);
+                win32_shutdown();
+            }
+        }
+    }
     if (!failures) puts("PASS: win32_save_paths smoke");
 done:
     guest_destroy(&m);

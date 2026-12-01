@@ -1646,6 +1646,32 @@ static int path_for_impl(const char *name,char *out,size_t cap) {
         }
     }
     if(!relative || !*relative || *relative=='/' || *relative=='\\')return -1;
+    /* An absolute path that already names a location under the configured
+     * sandbox root is inside the sandbox; resolve it relative to the root
+     * instead of rejecting it for its drive letter.  TESV builds master paths
+     * like "<root>\\DATA\\Skyrim.esm" from the current directory in the normal
+     * start-up path (the C:\\Skyrim virtual root is used on the cell-start
+     * path), and rejecting them left the menu path without any game data. */
+    if(name && name[1]==':' && root[0]){
+        size_t rl=strlen(root);
+        int root_sep=rl&&(root[rl-1]=='/'||root[rl-1]=='\\');
+        size_t cmp_len=root_sep?rl-1:rl;
+        size_t i=0;
+        for(;i<cmp_len;++i){
+            char a=name[i],b=root[i];
+            if(a>='A'&&a<='Z')a=(char)(a+('a'-'A'));
+            if(b>='A'&&b<='Z')b=(char)(b+('a'-'A'));
+            if(a!=b)break;
+        }
+        if(i==cmp_len && (root_sep||name[i]==0||name[i]=='/'||name[i]=='\\')){
+            const char *p=name+rl;
+            while(*p=='/'||*p=='\\')++p;
+            relative=*p?p:".";
+            base=root;
+            virtual_root=1;
+        }
+    }
+    if(!relative || !*relative || *relative=='/' || *relative=='\\')return -1;
     if(name && name[1]==':') {
         static unsigned logged;
         if(logged<20u){++logged;fprintf(stderr,"[path] relative='%s' base='%s' delta=%ld bytes=%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",relative,base,(long)(relative-name),(unsigned char)name[0],(unsigned char)name[1],(unsigned char)name[2],(unsigned char)name[3],(unsigned char)name[4],(unsigned char)name[5],(unsigned char)name[6],(unsigned char)name[7],(unsigned char)name[8],(unsigned char)name[9],(unsigned char)name[10],(unsigned char)name[11]);}
