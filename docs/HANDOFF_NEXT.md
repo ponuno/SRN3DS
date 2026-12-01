@@ -76,10 +76,20 @@ produced a **byte-identical exheader** to dec02b
 The 65.1 MiB figure is the `96x24` split inside the OS heap area
 (0x08000000..0x0E000000, 96 MiB): the 24 MiB linear heap is carved out of the
 same 96 MiB, leaving ~68 MiB for newlib (measured).
-So the next lever is the memory **profile**, not the exheader:
-`-MemProfile 96x8` should leave ~88 MiB, and `136x8` is the profile the build
-script documents as the one that "leaves guest headroom (132 MiB)" for the
-host-measured 129.4 MiB guest peak (at the cost of an 8 MiB linear heap).
+So the next lever is the memory **profile**, not the exheader.  `136x8` is not
+CIA-buildable: `tesv_slice_main.c` rejects `TESV_HEAP_MIB > 96` with
+"libctru OS_HEAP_AREA is 0x08000000..0x0E000000 = 96 MiB; a larger
+__ctru_heap_size fails svcControlMemory in __system_allocateHeaps before main".
+The heap is therefore hard-capped at 96 MiB, and the only remaining profile
+move is `-MemProfile 96x8` (linear heap 24 -> 8), which should lift the arena
+from 68.3 to ~84 MiB.  The build script's 128x16/132x12/136x8 profiles are for
+other routes, not the CIA.
+
+Remaining host-heap levers after 96x8: the texture CPU copies (`t->pixels`,
+host `calloc`, capped by `N3DS_TEX_GUEST_LIMIT=16M`; 8M is the next test) and
+the IR decode cache (`N3DS_IR_CACHE_MB=8`, which must stay 8: 4 MiB previously
+produced `IR: block does not fit the decode cache`).  The BSA indexes are only
+1.4 MiB total and are not a memory lever.
 
 ### Next lever if dec02c still runs out: the archive list
 
