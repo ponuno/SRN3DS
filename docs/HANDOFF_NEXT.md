@@ -157,6 +157,22 @@ eviction yet (`out=0`).  The applied lever is to make the swap evict earlier
 (`N3DS_GUEST_TARGET_MB=16`, `N3DS_SWAP_BUDGET_MB=24`, IR 8) so the flush has
 room; that run is in progress.
 
+### Device bug found: the swap cfg keys were ignored (16:0x)
+
+The first target-16/12 runs changed nothing because the cfg keys never
+reached the swap: the log showed `[cfg] N3DS_GUEST_TARGET_MB=12` next to
+`[swap] enabled: compressed_budget=32 MiB resident_target=32 MiB`.  Root
+cause: on the device `N3DS_SWAP` is unset, so `guest_swap_configure()`
+returned "not requested" **before** parsing the two keys, and `swap_start()`
+fell back to a hard-coded 32/32.
+
+Fixed in `d7867d2`: `guest_swap_configure_ex(m, default_on)` treats an unset
+`N3DS_SWAP` as enabled on the device and still parses
+`N3DS_SWAP_BUDGET_MB`/`N3DS_GUEST_TARGET_MB`; `tests/guest_swap_smoke.c` now
+asserts 16 MiB budget / 24 MiB target from the keys with `N3DS_SWAP` unset
+(the host `guest_swap_configure()` still returns "not requested").  A rebuild
+(`dec01f`) is required, because the installed title predates the fix.
+
 ### Device: the loose tree starves in directory enumeration (15:0x)
 
 Measured on the `dec01b` run (fast loose tree, both flags, IR 8 MiB) from
@@ -211,6 +227,25 @@ measurement-only, default off): `qi=0`, the textures settle at refcount **2**
 QueryInterface reference is not the keeper - the engine's own `AddRef` is.
 Releases reaching zero rose from 242 to 420, but the render-target growth
 continued.  The switch stays as an opt-in diagnostic only.
+
+### Host device-profile run: no Present after half an hour (16:0x)
+
+With the device values (`TESV_D3D9_BUDGET_MB=32`, `N3DS_TARGET_VRAM_LIMIT=4352K`,
+shader-skip probe off) the cell path ran for ~28 minutes:
+
+* `Guest fault` 0, `render-target table exhausted` 0 (the target table is not
+  the wall in this profile);
+* ~45,000 `CreateTexture: budget trim … no rehydratable candidates` refusals
+  (the engine's `NiRenderedTexture` creations, tolerated);
+* `[menu]` traces stop at host `t=44.9 s`, `prog=86`; `frames=0` - **Present
+  was never called**, so the loading screen is not rendering at all;
+* the last non-budget lines are `[sync] set/release` traffic from threads
+  1/9/13/14 (including `release h=536 REFUSED ... max=1` and wakes on
+  `h=52d/535`).
+
+So the cell load is not merely slow: the engine never reaches a Present, and
+it keeps asking for rendered textures.  This profile's log grows by ~4 MB/min,
+which is why the per-method diagnostic cap was added for the device.
 
 ### Measurement hygiene: the cell runner had the shader-skip probe ON (15:5x)
 
