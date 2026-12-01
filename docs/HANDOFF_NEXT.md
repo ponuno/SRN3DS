@@ -184,6 +184,18 @@ QueryInterface reference is not the keeper - the engine's own `AddRef` is.
 Releases reaching zero rose from 242 to 420, but the render-target growth
 continued.  The switch stays as an opt-in diagnostic only.
 
+### Measurement hygiene: the cell runner had the shader-skip probe ON (15:5x)
+
+`E:\Skyrim_N3DS_build\run_cell_probe_big.ps1` (used for every host cell run so
+far) sets `TESV_D3D9_SHADER_SKIP_PROBE=1`.  That probe refuses any draw whose
+shader has no executable code, so those runs can say nothing about rendering:
+`draws/refused` there is the probe, not the renderer (the same mistake the
+menu runs already documented).  A device-like runner
+(`run_cell_probe_devlike.ps1`) now uses the device values:
+`TESV_D3D9_SHADER_SKIP_PROBE=0`, `TESV_D3D9_BUDGET_MB=32`,
+`N3DS_TARGET_VRAM_LIMIT=4352K`.  Any earlier cell-run draw figure must be read
+as "with the skip probe on".
+
 ### Who creates the render-target textures: Gamebryo rendered textures (15:4x)
 
 A per-call-site histogram (`[rt-site]`) shows **one** caller for every
