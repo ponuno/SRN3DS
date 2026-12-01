@@ -194,6 +194,34 @@ removed again.  The next device measurement is a thread dump
 (`TESV_DUMP_AFTER_MS=300000`) to see what the loading threads are blocked on
 instead of guessing.
 
+### Device thread dump: a GFx worker waits forever on semaphore 0x504 (16:5x)
+
+With the sync cap removed and `TESV_DUMP_AFTER_MS=300000`, the dump fired:
+
+```text
+[hang] current=9 last_call=00f52483 ir_ip=00f524ab live_threads=9
+[hang] thread id=1 ... note=Wait caller=00b9f1ba a0=0000050c a1=00000001 ms=4294967295
+[hang] thread id=8 state=blocked handle=606 start=00a5ac30 ... wait=504
+       note=Wait caller=00a5ac42 a0=00000504 a1=00000001 ms=4294967295
+[hang] thread id=9 state=running ... note=Sleep caller=00401755
+[hang] sync 0x504 semaphore count=0 max=1
+```
+
+Progress samples: `io` 26.2 -> 27.3 -> 28.4 MiB, blocks 102M -> 281M -> 443M
+(so the guest is **not** frozen), `frames` 211 -> 12,921 -> 24,440, but
+`draws/tries` stay 0 and `[cellprobe]` stays `inload=1` with zero cell.
+
+Disassembly of the waiter at `0xa5ac30`: `WaitForSingleObject([ebx+8], INFINITE)`
+then `ReleaseMutex([ebx+0xc])` then a loop releasing `n` objects - a
+container/queue teardown helper.  A binary semaphore (count 0, max 1) is held
+by someone who never releases it, so this thread never reaches the release
+loop.
+
+`source/win32_sync.c` now keeps a bounded history of semaphore create/acquire/
+release events and prints the history of any semaphore that blocks an INFINITE
+wait at count 0 (`d307fac`), naming the threads and guest callers of the last
+operations.  That is the next device run.
+
 ### Device: rectangle depth clears were refused every frame (16:2x)
 
 The device console showed an endless stream of
