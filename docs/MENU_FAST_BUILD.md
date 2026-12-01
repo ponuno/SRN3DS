@@ -7,13 +7,14 @@ is built with `tools/build.ps1 -Mode tesv -MemProfile 96x24`: it boots the real
 `TESV.exe` under the lifted x86 runtime and runs the engine's own startup,
 menu and cell-load code. The SD tree follows `docs/CIA_INSTALL.md` section 4.
 
-**Measured status (2026-12-01 14:16):** the caps-probe + caps-only flag
-combination passes the renderer gate. The completed 4 MiB fast-tree run reached
-`Interface/LoadingMenu.swf`, then faulted at `0094a9ce` with
-`IR: block does not fit the decode cache` before StartMenu or any draw.
-The caps-only flag **alone** regresses the gate; the caps-probe flag (SM3 gate)
-is required. The 8 MiB retry was **closed manually at 14:16:20** and is
-inconclusive; the 16 MiB retry was not started. See "December 2026" below.
+**Measured status (2026-12-01 15:27):** the `dec01c` CIA on the BSA tree with
+`N3DS_IR_CACHE_MB=12` (and `dec01b` at 16 MiB) removes the IR block fault
+(`evicted=0`), but the engine then stops at a guest memory backing failure:
+`41c8a000` at 12 MiB / `41c92000` at 16 MiB, `guest_used≈55.8 MB`,
+`app_region=178 MiB free=51 MiB`, watchdog `io=23.2/23.3 MiB`. StartMenu and
+Present remain 0; the cell-probe flag is active but no Present occurs. The
+loose tree was aborted for `FindNextFileA`/`io=0.0MiB`. No menu/frame is
+claimed. See "December 2026" below.
 
 **This is NOT the `menu_frame`/PICA diagnostic harness.** The artifact formerly
 called "fast menu" (`Skyrim_N3DS_menu_frame_fastmenu*.3dsx`/CIA) is
@@ -204,6 +205,7 @@ unresolved-import list), not a menu frame. The harness result is not used here.
 | dec01 (caps probe) | 1,795,008 B, SHA-256 `9b9ba3ec163caaca24cb39f6c0699725e9f471c49074bd4b161e5f4a4495e84a` | `1a0d62fe.app`, 1,765,376 B, SHA-256 `ac33416f13727660dfc2ef3c6c3928ade41ea148c3d4f685ddbb54f08e553441` | ELF 14,657,656 B, SHA-256 `49f35b6466b8ebf4fc88c887fe7a93ce182976760ea81e364e88055f71ef5e84`; built 12:34:48; source `ccbb0224…` |
 | caps-only | 1,795,520 B, SHA-256 `48fb23651448bdc89a2c011e0d95b4dcbb1c46b2caec493d92d7701d439ff665` | `26b94e31.app`, 1,765,888 B, SHA-256 `f0fa976a87734cff04b3523b8bf03b3b203825e70e188361b9e19fc4a988ac54` | ELF 14,662,456 B, SHA-256 `6ca95f829d79df4c3f9c2075a46d7357c524478e3935c106307f77d339d1c97d`; built 12:40:21; source `431e3fd4…` |
 | dec01b (current source) | 1,797,568 B, SHA-256 `47a1a0f24ddf8c096b42bb2270c3824de3dc5f25f29430248ad2a5a31127eb68` | `24bd3eed.app`, 1,767,936 B, SHA-256 `1b7d1b1d541a828e22764b5ff7b3bd00dd42671073425aa916122fc05e525b44` | ELF 14,672,008 B, SHA-256 `42071aa97c99b38044521ac1f37ad1b113310c0a7ff250dfc0025426d74fb32b`; built 14:43:16; source `e2c0f7d4…` |
+| dec01c (current HEAD 742d7dc) | 1,799,616 B, SHA-256 `18bc32584204b3b0bfc40d4d62313d9be8b579ce1f225cab97641c7574c572bb` | `7f0c5f7b.app`, 1,769,984 B, SHA-256 `a2307dc0b25da390f68e0d0dd47a91fb5ca1067b2df593dc5bea73c84326ac51` | ELF 14,683,752 B, SHA-256 `7b2ade79b00868a9e462f6707519611d1013b030ab5e0d5a13410886639c11da`; built 15:24:44; source `2903e337…` |
 | fast tree | — | same `26b94e31.app` (no reinstall) | Data: 73,489 files, 7,543,692,767 B; `Skyrim.esm` 7,324,358 B, SHA-256 `f7b6025a720475013bce4f2e521948035ceb3b05516037e58e936afe707d0084` |
 
 The fast tree uses the loose `E:\harness_loose_ok2\Data` copy, the trimmed
@@ -319,6 +321,80 @@ watchdog's 64-bit `host`/`stall` fields are known-garbled; the wall time above i
 from the runner. The loose tree is a host-side convenience and is not used for
 further device runs.
 
+### BSA tree, dec01b, 8 MiB (engine fault)
+
+The BSA tree was verified before use: `Data\Skyrim.esm` 249,371,467 B, all
+`Skyrim - *.bsa`/`Update.bsa`/DLC BSAs present, `ir\tesv.irc` 65,688,624 B.
+Run 15:03:09–15:05:04 on `24bd3eed.app`, both caps flags, `N3DS_IR_CACHE_MB=8`:
+
+```text
+[cfg] N3DS_IR_CACHE_MB=8
+[menu]   name=1007fb0c len=25 "Interface/LoadingMenu.swf"
+Guest fault at 009ca6e0: IR: block does not fit the decode cache
+run rc=1
+guest_used=60128363 steps=2000000000
+app_region=178 MiB free=51 MiB
+IR cache: blocks=62366 bytes=8380480 hits=89033172 misses=62367 evicted=8380480 gap_entries=37353
+```
+
+`[menu] enter 00876f60` = 0; `[d3d9] Present` = 0. The watchdog tail is
+`io=26.1MiB frames=0 draws=0 refused=0 tries=0` with
+`inside=CloseHandle`/`CreateFileA`/`GetFileAttributesExA`: the BSA tree was
+loading files normally, not enumerating the loose tree. The `IR cache:` line
+above is the cache statistics line; the separate
+`IR cache: 8 MiB arena (N3DS_IR_CACHE_MB)` stdout line was not captured before
+the fault. No menu/frame is claimed.
+
+### BSA tree, dec01b, 16 MiB (guest OOM)
+
+Run 15:14:21–15:15:31 on `24bd3eed.app`, both caps flags,
+`N3DS_IR_CACHE_MB=16`:
+
+```text
+[cfg] N3DS_IR_CACHE_MB=16
+Guest fault at 41c92000: guest memory backing failed: out of memory
+run rc=1
+guest_used=55802987 steps=2000000000
+app_region=178 MiB free=51 MiB
+IR cache: blocks=53852 bytes=7078800 hits=48195171 misses=53852 evicted=0 gap_entries=9844
+```
+
+`[menu] enter 00876f60` = 0; `[d3d9] Present` = 0. The watchdog tail is
+`io=23.3MiB frames=0 draws=0 refused=0 tries=0 ip=00f52e8a last_call=00f52e30`.
+The IR block fault did **not** recur; `evicted=0` and the cache stats show the
+16 MiB arena was effective. No `[menu] name=`, `[file] ESM`, or
+`[mapping] create master` line was captured in this run. The separate
+`IR cache: 16 MiB arena (N3DS_IR_CACHE_MB)` stdout line was not captured; the
+`[cfg]` line and the cache stats are the captured evidence. 32 MiB was not run
+because the failure changed from the IR block to guest memory backing; a larger
+IR cache would not address a guest OOM. No new CIA was built.
+
+### BSA tree, dec01c, 12 MiB (guest OOM; no IR fault)
+
+Run 15:26:24–15:27:34 on `7f0c5f7b.app`, both caps flags plus the cell-probe
+flag, `N3DS_IR_CACHE_MB=12`:
+
+```text
+[cfg] N3DS_IR_CACHE_MB=12
+[probe] cell probe flag present: presenter reads the cell tuple
+Guest fault at 41c8a000: guest memory backing failed: out of memory
+run rc=1
+guest_used=55770219 steps=2000000000
+app_region=178 MiB free=51 MiB
+IR cache: blocks=53852 bytes=7078800 hits=48121610 misses=53852 evicted=0 gap_entries=9816
+[mem] va: 8969 calls, 844412 KiB requested, 103040 KiB promise live, 45156 KiB backed
+[mem] va reserved: 660736 KiB live (9 reservations, 660736 KiB total requested)
+[mem] pages: first-touch 11307 (anon 7317, file 3990), ... failures 1
+```
+
+`[menu] enter 00876f60` = 0; `[d3d9] Present` = 0; no `[cellprobe]` line
+(the flag is active, but no Present occurs). No `[ir] decode failed:` line: the
+IR block fault did **not** recur at 12 MiB (`evicted=0`). No `[menu] name=`,
+`[file] ESM`, `[mapping]`, `render-target table exhausted`, or `budget trim`
+line was captured. Watchdog tail: `io=23.2MiB frames=0 draws=0 ip=00f52e8a
+last_call=00f52e30`. 32 MiB was not run, per instruction; the stop is guest
+memory backing, not the IR cache.
+
 ### What changed against earlier runs
 
 | run | renderer gate | StartMenu | Present/draw | first fault/exit |
@@ -327,6 +403,9 @@ further device runs.
 | dec01, `tesv_caps_probe.flag` | **pass** | 0 | 550 lines, last frame 54,700, draws=0 | none within 1200 s |
 | caps-only alone | **fail** | 0 | 0 | `0069107d` at ~52 s |
 | both flags + fast loose/trim | **pass** | 0 | 0 | `Guest fault at 0094a9ce: IR: block does not fit the decode cache` at ~19 m 50 s |
+| dec01b + BSA tree, IR8 | **pass** | 0 | 0 | `Guest fault at 009ca6e0: IR: block does not fit the decode cache` at ~2 m; io=26.1 MiB |
+| dec01b + BSA tree, IR16 | **pass** | 0 | 0 | `Guest fault at 41c92000: guest memory backing failed: out of memory` at ~1 m 10 s; io=23.3 MiB |
+| dec01c + BSA tree, IR12 | **pass** | 0 | 0 | `Guest fault at 41c8a000: guest memory backing failed: out of memory` at ~1 m 10 s; io=23.2 MiB |
 
 dec01’s 0 draws were not a plain startup miss: the caps-probe flag also enabled
 the shader-skip probe, which created a non-executable
@@ -336,14 +415,21 @@ shader rejection.
 
 ### Remaining blocker
 
-The immediate blocker in the completed 4 MiB run is the IR decode-cache block at
-`0094a9ce` while loading `Interface/LoadingMenu.swf`. The completed run used the
-repo `Skyrim_N3DS.cfg`, which has no `N3DS_IR_CACHE_MB` override; the live
-diagnostic cfg previously used `N3DS_IR_CACHE_MB=6`. The 8 MiB retry was
-attempted and manually closed at 14:16:20, so it is not evidence; the 16 MiB
-retry was not started. The next measurement should raise the IR decode-cache
-block budget (or fix the decoder path) and let the run reach its own exit/fault.
-The renderer gate is passable with both flags; no StartMenu or draw is claimed.
+The IR block fault is fixed at 12/16 MiB (`evicted=0`). The current blocker is
+a guest memory backing failure:
+
+- `dec01b`, IR16: `Guest fault at 41c92000: guest memory backing failed: out of
+  memory`, `guest_used=55,802,987`, io=23.3 MiB.
+- `dec01c`, IR12: `Guest fault at 41c8a000: guest memory backing failed: out of
+  memory`, `guest_used=55,770,219`, io=23.2 MiB; `[mem] va backed 45,156 KiB`,
+  `va reserved 660,736 KiB (9 reservations)`, `pages ... failures 1`.
+
+The loose tree is unusable on device (`FindNextFileA`, ~1 s/entry,
+`io=0.0MiB`); that run was aborted. 32 MiB was not run, per instruction; a larger
+IR cache does not address guest backing. No new CIA was built. The next lever is
+guest memory/backing (allocation size/limit), not the IR cache. The cell-probe
+flag is active (`[probe] cell probe flag present`) but no Present occurs, and no
+StartMenu or draw is claimed.
 
 ## Earlier limitation: renderer gate without caps (memgate run)
 
@@ -373,15 +459,15 @@ shows `[menu] enter 00876f60` and/or `[d3d9] Present: frame=N draws=M` with
 ## Revert the host SD state
 
 Current resumable state (deliberately not restored): the Azahar `Skyrim`
-junction points at `E:\Skyrim_N3DS_fast_sd\Skyrim`; `sdmc:/Skyrim_N3DS.cfg` is
-the repo 96x24 cfg plus `N3DS_IR_CACHE_MB=8`; the installed title is
-`26b94e31.app` (caps-only, SHA-256 `f0fa976a87734cff04b3523b8bf03b3b203825e70e188361b9e19fc4a988ac54`); the tree has both
-`tesv_caps_probe.flag` and `tesv_caps_only.flag`. No reinstall is needed to
-resume. The pre-IR8 cfg backup is
-`%APPDATA%\Azahar\sdmc\Skyrim_N3DS.cfg.bak-ir8-20261201-135928`. An Azahar
-process (PID 17312) was running at the time of this report; no new run was
-started. To retry with 16 MiB, change `N3DS_IR_CACHE_MB=8` to `=16` and run the
-same installed title/tree.
+junction points at `E:\azahar_sd\Skyrim` (BSA tree, full
+`Data\Skyrim.esm` 249,371,467 B); `sdmc:/Skyrim_N3DS.cfg` is the repo 96x24 cfg
+plus `N3DS_IR_CACHE_MB=12`; the installed title is `7f0c5f7b.app` (dec01c,
+SHA-256 `a2307dc0b25da390f68e0d0dd47a91fb5ca1067b2df593dc5bea73c84326ac51`); the
+tree has `tesv_caps_probe.flag`, `tesv_caps_only.flag` and
+`tesv_cell_probe.flag`. No reinstall is needed to resume. The pre-IR8 cfg backup
+is `%APPDATA%\Azahar\sdmc\Skyrim_N3DS.cfg.bak-ir8-20261201-135928`. The 12 MiB
+runner has completed; no Azahar process was left running. 32 MiB was not
+launched, per instruction; the stop is guest memory backing, not the IR cache.
 
 To restore the previous host state, point the junction back and restore the
 backup:
@@ -393,6 +479,10 @@ Evidence folders:
 - `build_azahar/20261201-132907-matrix_both_flags` (both flags, 300 s)
 - `build_azahar/20261201-133445-fast_both_flags` (loose+trim, 1200 s, IR fault)
 - `build_azahar/20261201-135933-fast_ir8` (manually closed 14:16:20; inconclusive)
+- `build_azahar/20261201-144403-fast_dec01b_ir8` (loose tree; aborted in FindNextFileA)
+- `build_azahar/20261201-150309-bsa_dec01b_ir8` (BSA tree; IR block at 009ca6e0)
+- `build_azahar/20261201-151421-bsa_dec01b_ir16` (BSA tree; IR block gone, guest OOM 41c92000)
+- `build_azahar/20261201-152624-bsa_dec01c_ir12` (dec01c BSA tree; IR block gone, guest OOM 41c8a000)
 
 ```powershell
 $link = Join-Path $env:APPDATA 'Azahar\sdmc\Skyrim'

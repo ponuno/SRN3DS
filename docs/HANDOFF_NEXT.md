@@ -118,6 +118,17 @@ process memory for the guest backing.  12 MiB is the next compromise to test;
 the source build also carries the IR failure diagnostic and the
 `tesv_cell_probe.flag` for the first Present.
 
+Result with `dec01c` at `N3DS_IR_CACHE_MB=12` (measured): the IR fault does
+not recur (`evicted=0`, no `[ir] decode failed:` line), and the stop is
+`Guest fault at 41c8a000: guest memory backing failed: out of memory` after
+`io=23.2 MiB`, `frames=0 draws=0`, `guest_used=55,770,219`.  The exit stats
+show the swap one failure: `[swap] ... resident=7320 target=8192
+fail(nomem=1 ...)` and `[mem] pages ... failures 1`; `va backed` is 45,156 KiB
+with 660,736 KiB reserved.  So the wall is a single host backing allocation at
+the 178 MiB process region, not the guest budget (92 MiB) and not the IR cache.
+The diagnostic value of IR 8 is that it is the only configuration that prints
+the real decode-cache failure reason; that run is next.
+
 ### Device: the loose tree starves in directory enumeration (15:0x)
 
 Measured on the `dec01b` run (fast loose tree, both flags, IR 8 MiB) from
@@ -165,6 +176,13 @@ is consistent with an engine wrapper that holds both the texture and base
 texture interfaces for the duration of the load, not with a leak in one of our
 Get* returns.  Whether those references are dropped when the loading screen
 finishes cannot be observed until the load completes.
+
+Counter-test with `TESV_D3D9_QI_WEAK=1` (QueryInterface does not AddRef;
+measurement-only, default off): `qi=0`, the textures settle at refcount **2**
+(`view + AddRef`, 571 of them) and the live target count stays at 569, so the
+QueryInterface reference is not the keeper - the engine's own `AddRef` is.
+Releases reaching zero rose from 242 to 420, but the render-target growth
+continued.  The switch stays as an opt-in diagnostic only.
 
 ### Reference counts at the 512-target wall (measured)
 

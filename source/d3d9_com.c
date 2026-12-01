@@ -633,7 +633,15 @@ static void query(CPU *c){Obj *o=obj(A(0),0);const void *iid=ptr(A(1),16);uint32
     M32(out)=0;if(memcmp(iid,guids[0],16)&&memcmp(iid,concrete,16)&&
         !((o->kind>=VB&&o->kind<=TEX||o->kind==SURFACE||o->kind==CUBE||o->kind==VOLUME)&&!memcmp(iid,guids[10],16))&&
         !((o->kind==TEX||o->kind==CUBE||o->kind==VOLUME)&&!memcmp(iid,guids[11],16)))RET(NOINTERFACE,3);
-    retain_site(o,2);M32(out)=o->guest;RET(OK,3);}
+    /* Measurement-only switch: skip the AddRef QueryInterface normally takes.
+     * If the engine treats QI results as borrowed aliases, the extra reference
+     * is what keeps every render-target texture alive during the load. */
+    {
+        static int weak=-1;
+        if(weak<0){const char *v=getenv("TESV_D3D9_QI_WEAK");weak=(v&&*v&&strcmp(v,"0"))?1:0;}
+        if(!weak)retain_site(o,2);
+    }
+    M32(out)=o->guest;RET(OK,3);}
 static void adapter_count(CPU *c){
     if(!obj(A(0),FACTORY)){d3d_log("GetAdapterCount","invalid factory object");RET(0,1);}
     RET(D9_ADAPTER_COUNT,1);
