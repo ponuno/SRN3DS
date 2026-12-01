@@ -2397,7 +2397,35 @@ static void clear(CPU *c){if(!obj(A(0),DEVICE)||g.phase==2){d3d_log("Clear","Cle
     trace_detail("Flags=0x%lx Color=0x%08lx Rects=%lu",(unsigned long)flags,(unsigned long)g.clear,(unsigned long)count);
     RET(OK,7);
 }
-static void begin_scene(CPU *c){if(!obj(A(0),DEVICE)||g.phase)RET(INVALID,1);
+/* Measurement-only D3D9 conformance switch: real D3D9 accepts shader-constant
+ * updates after EndScene and draws outside BeginScene/EndScene.  TESV issues
+ * both (host cell run: 722k PS-constant updates after EndScene, 2 refused
+ * draws per frame), so the strict phase gate rejects work a real device would
+ * accept.  Off by default until the change is measured. */
+static int late_state_enabled(void){
+    static int v=-1;
+    if(v<0){const char *s=getenv("TESV_D3D9_LATE_STATE");v=(s&&*s&&strcmp(s,"0"))?1:0;}
+    return v;
+}
+static int g_implicit_scene;
+static int ensure_scene(void){
+    if(!g.device)return D9_INVALID;
+    if(g.phase==1)return D9_OK;
+    if(d9_begin_scene_ex(g.device,0,0))return D9_BACKEND;
+    g.phase=1;g_implicit_scene=1;
+    return D9_OK;
+}
+/* A draw is legal outside BeginScene/EndScene on a real D3D9 device.  Under
+ * TESV_D3D9_LATE_STATE the scene is opened implicitly instead of refusing. */
+static int draw_phase_ok(void){
+    if(g.phase==1)return 1;
+    if(!late_state_enabled())return 0;
+    return ensure_scene()==D9_OK;
+}
+static void begin_scene(CPU *c){if(!obj(A(0),DEVICE))RET(INVALID,1);    /* An implicit scene opened by a draw outside BeginScene takes the
+     * engine's BeginScene as ownership of the open frame, not as an error. */
+    if(g.phase==1&&g_implicit_scene){g_implicit_scene=0;RET(OK,1);}
+    if(g.phase)RET(INVALID,1);
     int queued=g.clear_pending;if(!queued)g.frame_clear=0;
     unsigned rect_count=g.clear_rect_count;
     /* A full clear keeps the historical path.  A rectangle list suppresses the
@@ -2433,7 +2461,7 @@ static void begin_scene(CPU *c){if(!obj(A(0),DEVICE)||g.phase)RET(INVALID,1);
     }
     release_clear_rects();
     RET(hr(rc),1);}
-static void end_scene(CPU *c){if(!obj(A(0),DEVICE)||g.phase!=1)RET(INVALID,1);g.phase=2;RET(OK,1);}
+static void end_scene(CPU *c){if(!obj(A(0),DEVICE)||g.phase!=1)RET(INVALID,1);g.phase=2;g_implicit_scene=0;RET(OK,1);}
 /* Device and implicit-swap-chain Present share the exact same scene state
  * machine and presentation flags; only the COM `this` object differs. */
 /* Menu/load state at a real Present.  Reads the same guest fields the [menu]
@@ -2487,6 +2515,12 @@ static void present_menu_state(unsigned frame){
     fflush(stderr);
 }
 static uint32_t present_common(CPU *c){
+    /* A frame opened implicitly by a draw outside BeginScene is closed here so
+     * Present keeps its "requires EndScene" contract for the engine's own
+     * frames. */
+    if(g.phase==1&&g_implicit_scene&&g.device){
+        if(!d9_end_scene(g.device)){g.phase=2;g_implicit_scene=0;}
+    }
     if(g.phase!=2){d3d_fail("Present","Present requires EndScene",INVALID);return INVALID;}
     if(A(1)||A(2)||A(3)||A(4))return INVALID;
     n3ds_hang_watchdog_arm();
@@ -3931,7 +3965,7 @@ static uint32_t ps_const_setup(CPU *c,const char *method,unsigned limit,size_t u
     unsigned start=A(1),n=A(3);uint32_t p=A(2);
     if(!obj(A(0),DEVICE))return INVALID;
     uint32_t range=ps_const_range(method,start,n,limit);if(range!=OK)return range;
-    if(g.phase==2){d3d_fail(method,"cannot set pixel-shader constants after EndScene",INVALID);return INVALID;}
+    if(g.phase==2&&!late_state_enabled()){d3d_fail(method,"cannot set pixel-shader constants after EndScene",INVALID);return INVALID;}
     *data=n?ptr(p,(size_t)n*unit):NULL;
     if(n&&!*data){d3d_fail(method,"constant data is not readable guest memory",INVALID);return INVALID;}
     return OK;
@@ -3996,7 +4030,7 @@ static uint32_t vs_const_setup(CPU *c,const char *method,unsigned limit,size_t u
     unsigned start=A(1),n=A(3);uint32_t p=A(2);
     if(!obj(A(0),DEVICE))return INVALID;
     uint32_t range=vs_const_range(method,start,n,limit);if(range!=OK)return range;
-    if(g.phase==2){d3d_fail(method,"cannot set vertex-shader constants after EndScene",INVALID);return INVALID;}
+    if(g.phase==2&&!late_state_enabled()){d3d_fail(method,"cannot set vertex-shader constants after EndScene",INVALID);return INVALID;}
     *data=n?ptr(p,(size_t)n*unit):NULL;
     if(n&&!*data){d3d_fail(method,"constant data is not readable guest memory",INVALID);return INVALID;}
     return OK;
@@ -4438,7 +4472,7 @@ static const D9ShaderPlan *multi_pass_plan(void){
     return g.ps&&g.ps->plan&&g.ps->plan->pass_count>1?g.ps->plan:NULL;
 }
 static void draw_primitive(CPU *c){draw_probe(c,"DrawPrimitive");++g.draw_attempts;
-    if(!obj(A(0),DEVICE)||g.phase!=1||(!g.declaration&&!g.fvf)){
+    if(!obj(A(0),DEVICE)||!draw_phase_ok()||(!g.declaration&&!g.fvf)){
         ++g.draw_refusals;RET(INVALID,4);}
     uint32_t gate=shader_gate("DrawPrimitive");if(gate!=OK)RET(gate,4);
     const D9ShaderPlan *plan=multi_pass_plan();
@@ -4478,7 +4512,7 @@ static void draw_args_trace(const char *method,const char *where,
 static void draw_indexed(CPU *c){draw_probe(c,"DrawIndexedPrimitive");++g.draw_attempts;
     unsigned a1=A(1),a2=A(2),a3=A(3),a4=A(4),a5=A(5),a6=A(6);
     draw_args_trace("DrawIndexedPrimitive","pre",a1,a2,a3,a4,a5,a6);
-    if(!obj(A(0),DEVICE)||g.phase!=1||(!g.declaration&&!g.fvf)||!g.ib||g.ib->lock_guest||!a4){
+    if(!obj(A(0),DEVICE)||!draw_phase_ok()||(!g.declaration&&!g.fvf)||!g.ib||g.ib->lock_guest||!a4){
         const char *why="no device or the draw is outside BeginScene/EndScene";
         if(!g.declaration&&!g.fvf)why="no FVF or vertex declaration is bound";
         else if(!g.ib)why="no index buffer is bound";
@@ -4518,7 +4552,7 @@ static int indexed_up_geometry(unsigned type,unsigned primitives,unsigned *verti
  * index buffer, transforms, texture or render state. */
 static void draw_primitive_up(CPU *c){draw_probe(c,"DrawPrimitiveUP");++g.draw_attempts;
     unsigned type=A(1),primitives=A(2),stride=A(4),vertices=0;
-    if(!obj(A(0),DEVICE)||g.phase!=1||(!g.declaration&&!g.fvf)||
+    if(!obj(A(0),DEVICE)||!draw_phase_ok()||(!g.declaration&&!g.fvf)||
        up_geometry(type,primitives,&vertices)||!stride||stride>4096u){
         d3d_log("DrawPrimitiveUP","invalid scene, vertex format, primitive type/count or vertex stride");
         ++g.draw_refusals;RET(INVALID,5);
@@ -4538,7 +4572,7 @@ static void draw_primitive_up(CPU *c){draw_probe(c,"DrawPrimitiveUP");++g.draw_a
 static void draw_indexed_up(CPU *c){draw_probe(c,"DrawIndexedPrimitiveUP");++g.draw_attempts;
     unsigned type=A(1),min=A(2),count=A(3),primitives=A(4),fmt=A(6),stride=A(8),indices=0,used,isize;
     draw_args_trace("DrawIndexedPrimitiveUP","pre",type,min,count,primitives,fmt,stride);
-    if(!obj(A(0),DEVICE)||g.phase!=1||(!g.declaration&&!g.fvf)||
+    if(!obj(A(0),DEVICE)||!draw_phase_ok()||(!g.declaration&&!g.fvf)||
        indexed_up_geometry(type,primitives,&indices)||!count||min>UINT32_MAX-count||
        (fmt!=D9_INDEX16&&fmt!=D9_INDEX32)||!stride||stride>4096u){
         const char *why="invalid scene, vertex format, index format/range, primitive count or vertex stride";
