@@ -292,6 +292,33 @@ path, which does render: the same create/post call sites (`0xa5b071` create,
 `0xa5984b` post) must appear there, naming the submission that never happens on
 the device.
 
+Measured on the host cell path (180 s, late-state, device profile):
+
+* the pool semaphores are created at the same sites (`h=504` @ `0xa5b071`,
+  `h=505` @ `0xa5b0b3`) and the workers block on `h=505` at `0xa5aeac`, exactly
+  as on the device;
+* **the host posts `h=504`**: `[sync] release h=504 count=1 thread=12
+  caller=00a59851` - the pool's own post (instruction after the
+  `ReleaseSemaphore` call in `0xa59840`), executed by a *worker* thread;
+* `h=50c` is released by thread 10 at `0xb9da1c` (the loader completion);
+* `h=505` is not released in the same window (workers take work from the queue
+  posted on `0x504`).
+
+The only direct caller of the pool post `0xa59840` is `0x699212` (start-up
+initialisation), so on the device the start-up path (or the worker that should
+reach it) never gets there while main waits on `0x50c`.
+
+### Sync bug: closing one handle freed a named object (17:5x)
+
+The engine opens the same named object more than once; our `win32_sync_close()`
+freed the slot on the first close, so another open handle (or a thread waiting
+on that handle) could see the slot reused (`sem create h=50c` appears twice in
+one device run).  `SyncObject.handles` now refcounts create-by-name and open,
+and the object is freed only when the last handle closes (`be7da9f`); the
+`sync` test asserts the Windows semantics (3 handles: close one, the name stays
+openable, last close frees).  A `dec01l` run tests whether this changes the
+loading stall.
+
 ### Device: rectangle depth clears were refused every frame (16:2x)
 
 The device console showed an endless stream of
