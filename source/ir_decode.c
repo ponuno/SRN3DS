@@ -1147,13 +1147,38 @@ static const IrBlockHeader *cache_decode(CPU *c, uint32_t start, uint32_t func_e
             }
         }
     }
+    {
+        static unsigned tail_logged;
+        if (tail_logged < 8u) {
+            ++tail_logged;
+            fprintf(stderr,
+                    "[ir] decode failed after retries: idx_full=%u used=%zu cap=%zu "
+                    "blocks=%llu live=%llu evicted=%llu misses=%llu (%08lx)\n",
+                    idx_full_seen, g_used, g_cap,
+                    (unsigned long long)g_stats.blocks,
+                    (unsigned long long)n3ds_ir_blocks_live(),
+                    (unsigned long long)g_stats.evicted,
+                    (unsigned long long)g_stats.misses,
+                    (unsigned long)start);
+            fflush(stderr);
+        }
+    }
     return NULL;
 }
 
 int n3ds_ir_fetch_block(CPU *c, uint32_t start, uint32_t func_end, IrExecBlock *out) {
     if (n3ds_ir_blocks_live() == 0 && g_retired_n) retired_free_all();
     if (!g_arena) {
-        if (n3ds_ir_cache_init(0)) return -1;
+        if (n3ds_ir_cache_init(0)) {
+            static unsigned init_logged;
+            if (init_logged < 8u) {
+                ++init_logged;
+                fprintf(stderr, "[ir] fetch refused: cache init failed start=%08lx\n",
+                        (unsigned long)start);
+                fflush(stderr);
+            }
+            return -1;
+        }
     }
     uint32_t words = 0;
     const IrBlockHeader *h = NULL;
@@ -1177,7 +1202,20 @@ int n3ds_ir_fetch_block(CPU *c, uint32_t start, uint32_t func_end, IrExecBlock *
             g_bcache[ci].bytes = bytes;
         } else {
             g_stats.misses++;
-            if (!func_end) return -1;
+            if (!func_end) {
+                static unsigned nf_logged;
+                if (nf_logged < 8u) {
+                    ++nf_logged;
+                    fprintf(stderr, "[ir] fetch refused: func_end=0 start=%08lx "
+                            "blocks=%llu misses=%llu used=%zu cap=%zu\n",
+                            (unsigned long)start,
+                            (unsigned long long)g_stats.blocks,
+                            (unsigned long long)g_stats.misses,
+                            g_used, g_cap);
+                    fflush(stderr);
+                }
+                return -1;
+            }
             h = cache_decode(c, start, func_end, &words);
             if (!h) return -1;
             off = (uint32_t)((const uint8_t *)h - g_arena) + 1u;

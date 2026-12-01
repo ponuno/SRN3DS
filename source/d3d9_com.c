@@ -341,6 +341,9 @@ static void release(Obj *o);
 /* Measurement-only counters for the render-target table probe. */
 static unsigned long long rel_tex_seen,rel_tex_zero,tex_destroy_seen;
 static unsigned long long cnt_rt_surface,cnt_container_tex,cnt_get_texture,cnt_get_rt,cnt_get_ds;
+/* Render-target CreateTexture call sites (measurement only). */
+static struct { uint32_t caller; unsigned hits; } g_rt_sites[32];
+static unsigned g_rt_nsites, g_rt_dumped;
 static void private_data_clear(Obj *o){
     if(!o)return;
     for(unsigned i=0;i<o->private_data_count;++i){
@@ -453,6 +456,20 @@ static void rt_leak_probe(const char *where){
     fprintf(stderr,"[rt-leak]   calls: GetSurfaceLevel(RT)=%llu GetContainer(TEX)=%llu "
             "GetTexture=%llu GetRenderTarget=%llu GetDepthStencil=%llu\n",
             cnt_rt_surface,cnt_container_tex,cnt_get_texture,cnt_get_rt,cnt_get_ds);
+    {
+        unsigned a=0,b=0,c2=0,ia=0,ib=0,ic=0;
+        for(unsigned i=0;i<g_rt_nsites;++i){
+            unsigned h=g_rt_sites[i].hits;
+            if(h>a){c2=b;ic=ib;b=a;ib=ia;a=h;ia=i;}
+            else if(h>b){c2=a;ic=ia;b=h;ib=i;}
+            else if(h>c2){c2=h;ic=i;}
+        }
+        fprintf(stderr,"[rt-leak]   RT CreateTexture sites=%u top: %08x:%u %08x:%u %08x:%u\n",
+                g_rt_nsites,
+                g_rt_nsites?g_rt_sites[ia].caller:0u,a,
+                g_rt_nsites>1?g_rt_sites[ib].caller:0u,b,
+                g_rt_nsites>2?g_rt_sites[ic].caller:0u,c2);
+    }
     fprintf(stderr,"[rt-leak]   retain sites: view=%llu bind=%llu qi=%llu addref=%llu "
             "gettex=%llu stateblock=%llu container=%llu other=%llu\n",
             ref_site_totals[0],ref_site_totals[1],ref_site_totals[2],ref_site_totals[3],
@@ -1642,6 +1659,18 @@ static void create_tex(CPU *c){uint32_t out=A(7);if(!obj(A(0),DEVICE)||!ptr(out,
     if(A(8))RET(INVALID,9);
     if(A(4)==1u){
         unsigned w=A(1),height=A(2),levels=A(3),format=A(5),pool=A(6);
+        /* Measurement-only: which call site asks for render-target textures.
+         * One site with hundreds of hits is a loop; many sites is per-asset
+         * creation.  Also dumps the first eight calls' parameters. */
+        {
+            uint32_t caller=M32(c->r[4]);
+            unsigned i;
+            for(i=0;i<g_rt_nsites;++i)if(g_rt_sites[i].caller==caller){++g_rt_sites[i].hits;break;}
+            if(i==g_rt_nsites&&g_rt_nsites<32u){g_rt_sites[g_rt_nsites].caller=caller;g_rt_sites[g_rt_nsites].hits=1;++g_rt_nsites;}
+            if(g_rt_dumped<8u){++g_rt_dumped;
+                fprintf(stderr,"[rt-site] #%u w=%u h=%u levels=%u fmt=0x%x pool=%u caller=%08x\n",
+                        g_rt_dumped,w,height,levels,format,pool,(unsigned)caller);}
+        }
         const char *rtt=getenv("TESV_D3D9_RT_TRACE");
         int rt_trace=rtt&&*rtt&&strcmp(rtt,"0")!=0;
         if(rt_trace)
