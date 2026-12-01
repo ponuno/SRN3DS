@@ -5,6 +5,38 @@ Read this first, then `docs/HANDOFF.md` (current-state section),
 
 ## Continuation 2026-12-01 (night): the post-gate NULL is vertex-buffer creation
 
+### Azahar menu attempt status (2026-12-01 13:2x)
+
+* Build: fresh 96x24 CIA from the current source (`..._dec01.cia`, SHA-256
+  `9b9ba3ec...`; caps-only variant `48fb2365...` with
+  `sdmc:/Skyrim/tesv_caps_only.flag` = HW T&L on, shader-skip off).
+* `dec01` (tesv_caps_probe.flag) passed the gate but never reached the
+  renderer: `Present: frame=6800 draws=0 refused=0 tries=0`,
+  `menustate frame=27600 singleton=0 inload=1`, StartMenu 0 - a startup-time
+  problem, not a shader rejection.
+* The caps-only flag alone **regressed the gate**:
+  `GetDeviceCaps: device type is not D3DDEVTYPE_HAL` ->
+  `Failed to initialize renderer` -> `ExitProcess(0)` at ~52 s.  A flag matrix
+  (caps_probe + caps_only, then caps_probe only) is running to isolate which
+  combination passes the gate while keeping shader-skip off.
+* Fast tree for the next Azahar run: loose `Data` (73,489 files, 7.54 GB) +
+  7,324,358 B trimmed master + empty `[Archive]` + no `sStartingCell`; host
+  measurements say this reaches the menu ~6x faster than the full master.
+
+### Host cell-side facts (2026-12-01 13:2x)
+
+* Cell path (`sStartingCell`): the engine opens the master through the virtual
+  path `C:\Skyrim\DATA\Skyrim.esm` -> `E:\harness_fast2/DATA/Skyrim.esm`
+  (`rc=0`); the absolute host path is rejected first, then retried virtually.
+  No `.esm` mapping was created in the observed window and the `REFR
+  0x00013419` body watch saw 0 reads before the loading screen stalled
+  (`t~47 s`, `prog=86`).
+* Menu path (no `sStartingCell`): the master is **not opened/read/mapped** at
+  all; the menu (singleton/view nonzero) is GFx-only and its current cell via
+  the player holder is 0.  With the shader-skip probe off the host menu draws
+  437k primitives, so the renderer works; there is simply no world data in
+  this path.
+
 ### Review fixes (2026-12-01 12:xx): scheduler semantics and compressed references
 
 External review of `27c3e89..c004b7fa` found two defects that made earlier
