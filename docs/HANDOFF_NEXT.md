@@ -37,6 +37,39 @@ Read this first, then `docs/HANDOFF.md` (current-state section),
   7,324,358 B trimmed master + empty `[Archive]` + no `sStartingCell`; host
   measurements say this reaches the menu ~6x faster than the full master.
 
+### Host cell path: the render-target table fills because no texture is freed (14:2x)
+
+Instrumented the create/destroy path (`N3DS_RT_TRACE=1`, plus a `[rt-leak]`
+probe on the first eight refused `CreateTexture` calls):
+
+* the 128 targets are reached quickly; afterwards every
+  `CreateTexture(D3DUSAGE_RENDERTARGET)` is refused
+  (`render-target table exhausted`) - 12,438 refusals in a 600 s window;
+* at that moment the COM layer holds **398 live TEXTURE objects, 121 of them
+  render-target textures**;
+* the guest did call `IUnknown::Release` on textures **167 times**, but the
+  measured refcount never reached zero (`to-zero=0`, `destroyed=0`), so no
+  texture (and therefore no target slot) is ever freed.
+
+One leak candidate was fixed and covered: `Release` of a texture, cube, volume,
+render target or depth surface inside `BeginScene/EndScene` used to return
+`D9_INVALID`, and the COM wrapper destroyed the object anyway, orphaning the
+resource.  All four paths now return `D9_RELEASE_FAILED` so the COM layer
+defers them to `Present`; `tests/d3d9_scene_release_smoke.c` pins the contract
+(200 in-scene create/release cycles fit the 128-slot table).  That fix does
+**not** explain this stall: the measured releases never reach refcount zero in
+the first place, so the deferred path is not even entered.
+
+`MAX_TARGETS` was then raised 128 -> 512 as a one-variable measurement (D3D9
+has no such table limit; on the device the 4.25 MiB target-VRAM budget is the
+real guard).  Result pending.
+
+### Host cell path: which numbers are host time, not guest time
+
+`[menu] t=` in the trace is host elapsed milliseconds since the first menu
+trace, not guest time.  Earlier notes that read it as guest time (for example
+"deadlock at guest t=57.2 s") are corrected above.
+
 ### Host cell-side facts (2026-12-01 13:2x)
 
 * Cell path (`sStartingCell`): the engine opens the master through the virtual

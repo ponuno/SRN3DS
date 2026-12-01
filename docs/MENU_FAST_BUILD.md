@@ -7,12 +7,13 @@ is built with `tools/build.ps1 -Mode tesv -MemProfile 96x24`: it boots the real
 `TESV.exe` under the lifted x86 runtime and runs the engine's own startup,
 menu and cell-load code. The SD tree follows `docs/CIA_INSTALL.md` section 4.
 
-**Measured status (2026-12-01 13:54):** the caps-probe + caps-only flag
-combination passes the renderer gate. The loose+trim fast tree reaches
-`Interface/LoadingMenu.swf`, then faults at `0094a9ce` with
+**Measured status (2026-12-01 14:16):** the caps-probe + caps-only flag
+combination passes the renderer gate. The completed 4 MiB fast-tree run reached
+`Interface/LoadingMenu.swf`, then faulted at `0094a9ce` with
 `IR: block does not fit the decode cache` before StartMenu or any draw.
 The caps-only flag **alone** regresses the gate; the caps-probe flag (SM3 gate)
-is required. See "December 2026: dec01 / caps-only / fast loose+trim" below.
+is required. The 8 MiB retry was **closed manually at 14:16:20** and is
+inconclusive; the 16 MiB retry was not started. See "December 2026" below.
 
 **This is NOT the `menu_frame`/PICA diagnostic harness.** The artifact formerly
 called "fast menu" (`Skyrim_N3DS_menu_frame_fastmenu*.3dsx`/CIA) is
@@ -271,6 +272,32 @@ The engine reached the real loading menu (`LoadingMenu.swf`, after
 `fonts_console.swf`/`fonts_en.swf`) and then the IR decoder rejected a block
 before StartMenu or any draw.
 
+### IR8 retry (manually closed, inconclusive)
+
+The `N3DS_IR_CACHE_MB=8` run started 13:59:33 and was **closed manually by the
+user at 14:16:20**. It is not a completed-budget measurement; anything below is
+only what was captured before the close.
+
+```text
+[cfg] N3DS_IR_CACHE_MB=8
+[menu] t=31786ms enter 006ebc10 from=00a403c8 mode=0/0 prog=0 inload=0 lstate=0 phase=0 singleton=00000000 flag94=0 a0=1007f0e0 a1=1007f8eb ecx=01b417a8
+```
+
+- `IR cache: 8 MiB arena (N3DS_IR_CACHE_MB)` was **not captured**: it is a
+  guest-stdout line and no `Skyrim_N3DS.log`/`Skyrim_N3DS_tesv.log` was flushed
+  before the manual close. The `[cfg] N3DS_IR_CACHE_MB=8` line is the captured
+  proof that the value was applied.
+- `[menu] enter 00876f60` count captured: **0**.
+- `[d3d9] Present` lines captured: **0**.
+- No `IR: block` or `Guest fault` line appears in the captured stderr. This is
+  **inconclusive**: the run was killed manually, so “no fault” is not a result.
+- The last `[menu]` line is the `006ebc10` entry above; no `[menu] name=` line
+  was captured. The watchdog tail shows the engine was inside
+  `kernel32.dll!FindNextFileA`/`GetFileAttributesExA` with `frames=0 draws=0`
+  (loose-tree file scanning) when the emulator was closed. The watchdog log is
+  append-only; older `ExitProcess` beats in it are from earlier runs, not IR8.
+- The 16 MiB retry was **not started**, per instruction.
+
 ### What changed against earlier runs
 
 | run | renderer gate | StartMenu | Present/draw | first fault/exit |
@@ -288,12 +315,14 @@ shader rejection.
 
 ### Remaining blocker
 
-The immediate blocker is the IR decode-cache block at `0094a9ce` while loading
-`Interface/LoadingMenu.swf`. The run used the repo `Skyrim_N3DS.cfg`, which has
-no `N3DS_IR_CACHE_MB` override; the live diagnostic cfg previously used
-`N3DS_IR_CACHE_MB=6`. The next measurement should raise the IR decode-cache
-block budget (or fix the decoder path) and re-run the same fast tree. The
-renderer gate is passable with both flags; no StartMenu or draw is claimed.
+The immediate blocker in the completed 4 MiB run is the IR decode-cache block at
+`0094a9ce` while loading `Interface/LoadingMenu.swf`. The completed run used the
+repo `Skyrim_N3DS.cfg`, which has no `N3DS_IR_CACHE_MB` override; the live
+diagnostic cfg previously used `N3DS_IR_CACHE_MB=6`. The 8 MiB retry was
+attempted and manually closed at 14:16:20, so it is not evidence; the 16 MiB
+retry was not started. The next measurement should raise the IR decode-cache
+block budget (or fix the decoder path) and let the run reach its own exit/fault.
+The renderer gate is passable with both flags; no StartMenu or draw is claimed.
 
 ## Earlier limitation: renderer gate without caps (memgate run)
 
@@ -322,13 +351,19 @@ shows `[menu] enter 00876f60` and/or `[d3d9] Present: frame=N draws=M` with
 
 ## Revert the host SD state
 
-The runs repointed the Azahar virtual SD `Skyrim` junction to the measurement
-trees and replaced `sdmc:/Skyrim_N3DS.cfg`. The latest cfg backup is
-`%APPDATA%\Azahar\sdmc\Skyrim_N3DS.cfg.bak-dec01-20261201-123728`. The host was
-restored after the fast run (junction back to `E:\azahar_sd\Skyrim`, previous
-cfg back); the fast tree remains at `E:\Skyrim_N3DS_fast_sd`. To re-run the fast
-tree, point the junction at `E:\Skyrim_N3DS_fast_sd\Skyrim` and copy its
-`Skyrim_N3DS.cfg` to the SD root.
+Current resumable state (deliberately not restored): the Azahar `Skyrim`
+junction points at `E:\Skyrim_N3DS_fast_sd\Skyrim`; `sdmc:/Skyrim_N3DS.cfg` is
+the repo 96x24 cfg plus `N3DS_IR_CACHE_MB=8`; the installed title is
+`26b94e31.app` (caps-only, SHA-256 `f0fa976a87734cff04b3523b8bf03b3b203825e70e188361b9e19fc4a988ac54`); the tree has both
+`tesv_caps_probe.flag` and `tesv_caps_only.flag`. No reinstall is needed to
+resume. The pre-IR8 cfg backup is
+`%APPDATA%\Azahar\sdmc\Skyrim_N3DS.cfg.bak-ir8-20261201-135928`. An Azahar
+process (PID 17312) was running at the time of this report; no new run was
+started. To retry with 16 MiB, change `N3DS_IR_CACHE_MB=8` to `=16` and run the
+same installed title/tree.
+
+To restore the previous host state, point the junction back and restore the
+backup:
 
 Evidence folders:
 
@@ -336,12 +371,13 @@ Evidence folders:
 - `build_azahar/20261201-130509-tesv_capsonly_full` (caps-only alone, gate fail)
 - `build_azahar/20261201-132907-matrix_both_flags` (both flags, 300 s)
 - `build_azahar/20261201-133445-fast_both_flags` (loose+trim, 1200 s, IR fault)
+- `build_azahar/20261201-135933-fast_ir8` (manually closed 14:16:20; inconclusive)
 
 ```powershell
 $link = Join-Path $env:APPDATA 'Azahar\sdmc\Skyrim'
 if (Test-Path $link) { [IO.Directory]::Delete($link, $false) }
 New-Item -ItemType Junction -Path $link -Target 'E:\azahar_sd\Skyrim'
-Copy-Item (Join-Path $env:APPDATA 'Azahar\sdmc\Skyrim_N3DS.cfg.bak-dec01-20261201-123728') `
+Copy-Item (Join-Path $env:APPDATA 'Azahar\sdmc\Skyrim_N3DS.cfg.bak-ir8-20261201-135928') `
   (Join-Path $env:APPDATA 'Azahar\sdmc\Skyrim_N3DS.cfg') -Force
 ```
 

@@ -45,7 +45,7 @@ $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $ev = Join-Path $root "build_azahar\$stamp-$Name"
 New-Item -ItemType Directory -Force -Path $ev | Out-Null
 $logNames = @("Skyrim_N3DS.log", "Skyrim_N3DS_stderr.log", "Skyrim_N3DS_mem.log",
-              "Skyrim_N3DS_pilot.log", "Skyrim_N3DS_tesv.log")
+              "Skyrim_N3DS_pilot.log", "Skyrim_N3DS_tesv.log", "Skyrim_N3DS_wd.log")
 foreach ($f in $logNames) {
     $p = Join-Path $SdRoot $f
     if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force }
@@ -76,6 +76,10 @@ $proc.Refresh()
 foreach ($f in $logNames) {
     $src = Join-Path $SdRoot $f
     if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $ev $f) -Force }
+}
+$emuLog = Join-Path $env:APPDATA "Azahar\log\azahar_log.txt"
+if (Test-Path -LiteralPath $emuLog) {
+    Copy-Item -LiteralPath $emuLog -Destination (Join-Path $ev "azahar_log.txt") -Force
 }
 $stderr = Join-Path $ev "Skyrim_N3DS_stderr.log"
 $tesv = Join-Path $ev "Skyrim_N3DS_tesv.log"

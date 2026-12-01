@@ -329,6 +329,8 @@ static Obj *new_obj(unsigned kind){
 }
 static void retain(Obj *o){if(o)++o->refs;}
 static void release(Obj *o);
+/* Measurement-only counters for the render-target table probe. */
+static unsigned long long rel_tex_seen,rel_tex_zero,tex_destroy_seen;
 static void private_data_clear(Obj *o){
     if(!o)return;
     for(unsigned i=0;i<o->private_data_count;++i){
@@ -342,6 +344,7 @@ static void destroy_obj(Obj *o){
     private_data_clear(o);
     if(o->kind==VB||o->kind==IB){d9_release_buffer(g.device,o->handle);parent=g.dev;}
     else if(o->kind==TEX){
+        ++tex_destroy_seen;
         int rc=d9_release_texture(g.device,o->handle);
         if(rc==D9_RELEASE_FAILED){o->refs=1;o->deferred=1;return;}
         parent=g.dev;
@@ -363,7 +366,7 @@ static void destroy_obj(Obj *o){
     else if(o->kind==SURFACE){
         if(o->is_depth){
             if(g.depth==o){g.depth=NULL;if(g.device)(void)d9_set_depth_surface(g.device,0);}
-            (void)d9_release_depth_surface(g.device,o->depth);
+            if(d9_release_depth_surface(g.device,o->depth)!=D9_OK){o->refs=1;o->deferred=1;return;}
             free(o->pixels);o->pixels=NULL;g.surface_bytes-=o->bytes;o->bytes=0;
             o->depth=0;o->is_depth=0;parent=g.dev;
         }
@@ -376,7 +379,7 @@ static void destroy_obj(Obj *o){
         }
         else if(o->handle){
             if(g.rt==o)g.rt=g.back;
-            (void)d9_release_render_target(g.device,o->handle);
+            if(d9_release_render_target(g.device,o->handle)!=D9_OK){o->refs=1;o->deferred=1;return;}
             parent=g.dev;
         }else{free(o->pixels);o->pixels=NULL;g.surface_bytes-=o->bytes;parent=g.dev;}
     }
@@ -407,7 +410,19 @@ static void destroy_obj(Obj *o){
     o->deferred=0;guest_write32(g.mem,o->guest,0);if(parent)release(parent);
 }
 static void release(Obj *o){if(!o||!o->refs)return;if(--o->refs)return;if(g.phase){o->deferred=1;return;}destroy_obj(o);}
-static void collect(void){for(unsigned i=0;i<g.next;++i)if(g.o[i].deferred)destroy_obj(&g.o[i]);}
+static void rt_leak_probe(const char *where){
+    unsigned live_tex=0,live_rt=0;
+    for(unsigned i=0;i<g.next;++i){
+        Obj *o=&g.o[i];
+        if(!o->refs||o->kind!=TEX)continue;
+        ++live_tex;
+        if(o->handle&&g.device&&d9_texture_is_render_target(g.device,o->handle))++live_rt;
+    }
+    fprintf(stderr,"[rt-leak] %s: live TEX objs=%u render-target ones=%u "
+            "guest releases=%llu to-zero=%llu destroyed=%llu\n",
+            where,live_tex,live_rt,rel_tex_seen,rel_tex_zero,tex_destroy_seen);
+    fflush(stderr);
+}static void collect(void){for(unsigned i=0;i<g.next;++i)if(g.o[i].deferred)destroy_obj(&g.o[i]);}
 static void bind(Obj **slot,Obj *o){if(*slot==o)return;retain(o);Obj *old=*slot;*slot=o;release(old);}
 /* IDirect3DResource9 private data.  Only the six resource kinds that really
  * inherit IDirect3DResource9 expose slots 4..6; shader/state-block/query and
@@ -492,7 +507,9 @@ static void direct_create(CPU *c){trace_enter("Direct3DCreate9",0,UINT_MAX,c);tr
 static void addref(CPU *c){Obj *o=obj(A(0),0);if(!o)RET(0,1);retain(o);RET(o->refs,1);}
 static void release_fn(CPU *c){Obj *o=obj(A(0),0);if(!o)RET(0,1);
     if(o->refs==1&&o->lock_guest)rt_unimpl(c,A(0),"last Release while resource locked");
-    unsigned n=o->refs-1;release(o);RET(n,1);}
+    unsigned n=o->refs-1;
+    if(o->kind==TEX){++rel_tex_seen;if(!n)++rel_tex_zero;}
+    release(o);RET(n,1);}
 /* Host-ABI entry points used by the D3DX texture shims.  They share the
  * validated COM resource path: the same usage/pool/layout checks, D9Device
  * texture creation and lock/upload/unlock sequencing. */
@@ -1594,6 +1611,8 @@ static void create_tex(CPU *c){uint32_t out=A(7);if(!obj(A(0),DEVICE)||!ptr(out,
             trace_detail("MEASUREMENT ONLY: HDR target %ux%u format 0x%x stored as A8R8G8B8",w,height,format);
         if(OBJ_LIMIT_HIT())RET(OUTMEM,9);D9Handle h;int rc=d9_create_render_texture(g.device,w,height,storage,pool,1u,&h);
         if(rc){
+            static unsigned leak_shown;
+            if(leak_shown<8u){++leak_shown;rt_leak_probe("CreateTexture(RT) refused");}
             trace_detail("CreateTexture: render-target creation rc=%d",rc);
             const char *why=d9_last_draw_diagnostic(g.device);
             if((rc==D9_UNSUPPORTED||rc==D9_BACKEND)&&why&&*why)d3d_fail("CreateTexture",why,UNAVAILABLE);

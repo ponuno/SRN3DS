@@ -12,7 +12,7 @@
 
 enum {MAX_BUFFERS=1024,MAX_TEXTURES=1024,MAX_CUBES=32,MAX_VOLUMES=32,
       MAX_TEX_ENTRIES=MAX_TEXTURES+MAX_CUBES+MAX_VOLUMES,
-      MAX_TARGETS=128,MAX_DEPTHS=32,MAX_DRAW_VERTICES=4096,MAX_LEVELS=11,
+      MAX_TARGETS=512,MAX_DEPTHS=32,MAX_DRAW_VERTICES=4096,MAX_LEVELS=11,
       /* Indexed menu draws are not expanded into MAX_DRAW_VERTICES; the
        * backend receives the compact vertex stream plus 16-bit indices. */
       MAX_INDEXED_MENU_VERTICES=65536,MAX_INDEXED_MENU_INDICES=262144};
@@ -645,6 +645,10 @@ D9Device *d9_create_device(const D9Backend *ops,void *ctx,size_t limit){
 }
 static Buffer *buffer(D9Device *d,D9Handle id){if(id)for(unsigned i=0;i<MAX_BUFFERS;++i)if(d->buffers[i].id==id)return &d->buffers[i];return NULL;}
 static Texture *texture(D9Device *d,D9Handle id){if(id)for(unsigned i=0;i<MAX_TEXTURES;++i)if(d->textures[i].id==id)return &d->textures[i];return NULL;}
+int d9_texture_is_render_target(D9Device *d,D9Handle h){
+    Texture *t=d?texture(d,h):NULL;
+    return t&&t->rt_target?1:0;
+}
 D9Handle d9_texture_render_target(const D9Device *d,D9Handle h){
     if(!d||!h)return 0;
     for(unsigned i=0;i<MAX_TEXTURES;++i)if(d->textures[i].id==h)return d->textures[i].rt_target;
@@ -1373,7 +1377,13 @@ int d9_texture_unlock_level(D9Device *d,D9Handle h,unsigned level){Texture *t=d?
 int d9_texture_lock(D9Device *d,D9Handle h,void **ptr,size_t *pitch){return d9_texture_lock_level(d,h,0,ptr,pitch);}
 int d9_texture_unlock(D9Device *d,D9Handle h){return d9_texture_unlock_level(d,h,0);}
 int d9_texture_unlock_readonly(D9Device *d,D9Handle h,unsigned level){Texture *t=d?texture(d,h):NULL;return finish_texture_unlock(d,t,level,1);}
-int d9_release_texture(D9Device *d,D9Handle h){Texture *t=d?texture(d,h):NULL;if(!t||d->scene||d->teardown||t->locked)return D9_INVALID;
+int d9_release_texture(D9Device *d,D9Handle h){Texture *t=d?texture(d,h):NULL;if(!t||d->teardown||t->locked)return D9_INVALID;    /* D3D9 allows Release inside BeginScene/EndScene.  Destroying a resource
+     * whose draw is still queued is unsafe, so report "retry" instead of
+     * silently orphaning the slot: the COM layer keeps the object deferred and
+     * destroy_obj runs it again after Present closed the frame.  Returning
+     * D9_INVALID here leaked every render-target texture the loading screen
+     * released in-scene (128 targets = table full). */
+    if(d->scene)return D9_RELEASE_FAILED;
     if(t->lost){D9Handle tgt=t->rt_target;memset(t,0,sizeof *t);if(tgt)(void)d9_release_render_target(d,tgt);return D9_OK;}
     if(t->rt_target){
         D9Handle tgt=t->rt_target;
@@ -1586,7 +1596,8 @@ int d9_cube_face_unlocked(D9Device *d,D9Handle h,unsigned face,unsigned level){
 }
 int d9_release_cube_texture(D9Device *d,D9Handle h){
     CubeTexture *c=cube_texture(d,h);
-    if(!c||d->scene||d->teardown)return D9_INVALID;
+    if(!c||d->teardown)return D9_INVALID;
+    if(d->scene)return D9_RELEASE_FAILED;
     if(c->lost){
         if(d->cube_texture==h)d->cube_texture=0;
         if(d->cube_texture1==h)d->cube_texture1=0;
@@ -1924,7 +1935,8 @@ int d9_volume_level_unlocked(D9Device *d,D9Handle h,unsigned level){
 }
 int d9_release_volume_texture(D9Device *d,D9Handle h){
     VolumeTexture *v=volume_texture(d,h);
-    if(!v||d->scene||d->teardown)return D9_INVALID;
+    if(!v||d->teardown)return D9_INVALID;
+    if(d->scene)return D9_RELEASE_FAILED;
     if(v->lost){
         if(d->volume_texture==h)d->volume_texture=0;
         if(d->volume_texture1==h)d->volume_texture1=0;
@@ -2749,7 +2761,10 @@ int d9_render_target_write(D9Device *d,D9Handle h,const void *src,size_t src_pit
     if(t->is_cube_face)cube_face_mark_ready(d,t->cube,t->cube_face,t->cube_level);
     return D9_OK;
 }
-int d9_release_render_target(D9Device *d,D9Handle h){Target *t=target(d,h);if(!t||!d||d->scene||d->teardown||h==d->back_target||t->is_cube_face)return D9_INVALID;
+int d9_release_render_target(D9Device *d,D9Handle h){Target *t=target(d,h);if(!t||!d||d->teardown||h==d->back_target||t->is_cube_face)return D9_INVALID;
+    /* Same deferral as d9_release_texture: the COM SURFACE wrapper retries
+     * after Present when the frame is closed. */
+    if(d->scene)return D9_RELEASE_FAILED;
     /* D3D9 refcounts the device's current target.  The guest's Release drops
      * its reference but the device keeps the surface current (and its logical
      * size valid for SetDepthStencilSurface) until SetRenderTarget replaces
@@ -5396,7 +5411,8 @@ int d9_create_depth_surface(D9Device *d,unsigned w,unsigned h,unsigned format,
 }
 int d9_release_depth_surface(D9Device *d,D9Handle h){
     Depth *s=depth_slot(d,h);
-    if(!s||!d||d->scene||d->teardown)return D9_INVALID;
+    if(!s||!d||d->teardown)return D9_INVALID;
+    if(d->scene)return D9_RELEASE_FAILED;
     if(d->depth==h)d->depth=0;
     memset(s,0,sizeof *s);return D9_OK;
 }

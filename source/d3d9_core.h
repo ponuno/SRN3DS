@@ -571,6 +571,9 @@ int d9_texture_lock_level_ex(D9Device *d,D9Handle h,unsigned level,void **ptr,
 int d9_texture_unlock_level(D9Device *d,D9Handle h,unsigned level);
 int d9_texture_unlock_readonly(D9Device *d,D9Handle h,unsigned level);
 int d9_release_texture(D9Device *d,D9Handle h);
+/* Diagnostic: 1 when the texture was created through the render-target path
+ * (it owns a target slot).  Used by the COM layer's table-exhaustion probe. */
+int d9_texture_is_render_target(D9Device *d,D9Handle h);
 /* D3DUSAGE_RENDERTARGET texture: a Texture handle backed by a Target's colour
  * buffer.  Only pool DEFAULT, one level and a pow2 8..1024 X8R8G8B8/A8R8G8B8
  * format are accepted.  The texture carries no guest copy; GetSurfaceLevel(0)
