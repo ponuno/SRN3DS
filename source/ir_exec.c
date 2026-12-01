@@ -1737,6 +1737,35 @@ void n3ds_ir_run(CPU *c, uint32_t addr, uint32_t func_end) {
                         (unsigned)c->r[1], (unsigned)c->r[2], (unsigned)c->r[6],
                         (unsigned)c->r[7], (unsigned)c->r[5], (unsigned)c->r[4],
                         (unsigned)bret);
+                /* Optional follow-up: N3DS_BLOCK_DEREF=<off> prints
+                 * [ecx+off] and the first 8 dwords of that object. */
+                {
+                    static int dd_state = -1;
+                    static uint32_t dd_off;
+                    if (dd_state < 0) {
+                        dd_state = 0;
+                        const char *d = getenv("N3DS_BLOCK_DEREF");
+                        if (d && *d) { dd_off = (uint32_t)strtoul(d, NULL, 0); dd_state = 1; }
+                    }
+                    if (dd_state == 1) {
+                        uint32_t base = c->r[1] + dd_off;
+                        const uint8_t *pb = n3ds_lift_peek(base, 4);
+                        uint32_t p = 0;
+                        if (pb) p = (uint32_t)pb[0] | ((uint32_t)pb[1] << 8) |
+                                    ((uint32_t)pb[2] << 16) | ((uint32_t)pb[3] << 24);
+                        fprintf(stderr, "[bderef] this=%08x [this+%x]=%08x:",
+                                (unsigned)c->r[1], (unsigned)dd_off, (unsigned)p);
+                        const uint8_t *ob = p ? n3ds_lift_peek(p, 32) : NULL;
+                        if (ob) for (unsigned k = 0; k < 8; ++k)
+                            fprintf(stderr, " %08x",
+                                    (unsigned)((uint32_t)ob[4*k] |
+                                               ((uint32_t)ob[4*k+1] << 8) |
+                                               ((uint32_t)ob[4*k+2] << 16) |
+                                               ((uint32_t)ob[4*k+3] << 24)));
+                        else fprintf(stderr, " unreadable");
+                        fputc('\n', stderr);
+                    }
+                }
                 fflush(stderr);
             }
         }
