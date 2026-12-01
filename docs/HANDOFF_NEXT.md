@@ -142,6 +142,21 @@ allocates a **second** arena of the same size when another thread is executing
 a block; with 8 MiB that transient allocation is exactly what the memory
 headroom cannot provide.  The new early-flush log names that path.
 
+Verbatim, `dec01e`:
+
+```text
+[ir] decode failed: early arena_flush rc=-1 used=8380424 cap=8388608 blocks=62373 live=73 evicted=8380424 (009f5a56)
+Guest fault at 009f5a56: IR: block does not fit the decode cache
+[guest] backing nomem: swap_block used=55774315 limit=96468992 slab_backed=46243840 base=40000000 page=7307 swap=1
+Guest fault at 41c8b000: guest memory backing failed: out of memory
+```
+
+Both are host allocation failures: the first needs a second 8 MiB arena with
+73 blocks live; the second needs 4 KiB with 7,321 resident pages and no
+eviction yet (`out=0`).  The applied lever is to make the swap evict earlier
+(`N3DS_GUEST_TARGET_MB=16`, `N3DS_SWAP_BUDGET_MB=24`, IR 8) so the flush has
+room; that run is in progress.
+
 ### Device: the loose tree starves in directory enumeration (15:0x)
 
 Measured on the `dec01b` run (fast loose tree, both flags, IR 8 MiB) from
