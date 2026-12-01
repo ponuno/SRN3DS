@@ -157,6 +157,23 @@ eviction yet (`out=0`).  The applied lever is to make the swap evict earlier
 (`N3DS_GUEST_TARGET_MB=16`, `N3DS_SWAP_BUDGET_MB=24`, IR 8) so the flush has
 room; that run is in progress.
 
+### Device: Clear fix works, but no draws; the sync cap was never set (16:3x)
+
+`dec01g` on the BSA tree (IR 8, target 16, budget 24), ~5 minutes:
+
+* `[swap] enabled: compressed_budget=24 MiB resident_target=16 MiB`;
+* `Clear:` refusal lines **0** (the full-surface fallback works), no fault;
+* `Present` runs at ~48 fps, but every line is `draws=0 refused=0 tries=0`;
+* `[cellprobe]` 26 lines, all `holder=0 cell=0 ws=0 singleton=0 view=0
+  inload=1`; last movie `Interface/LoadingMenu.swf`; `io≈27.3 MiB` and growing
+  only ~0.2 MiB/min.
+
+So the engine presents frames but issues no renderer work and stays in the
+loading state.  One concrete difference from every host run that got further:
+**the host cell runner sets `N3DS_SYNC_TIMEOUT_MS=50`**, the cap that turns a
+missed worker wakeup into `WAIT_TIMEOUT` so the engine re-checks; the device
+cfg never set it.  A run with that key (cfg only, no rebuild) is next.
+
 ### Device: rectangle depth clears were refused every frame (16:2x)
 
 The device console showed an endless stream of
