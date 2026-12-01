@@ -397,6 +397,25 @@ Still `draws=0 refused=0 tries=0`, `holder=0 inload=1`, StartMenu 0.  So the
 `CreateThread` hypothesis is disproven; the next question is what the engine
 does after the intro's `release h=539` and why it never issues a draw.
 
+Traced ordering with the startup functions added (`dec01o`, 700 s):
+
+```text
+t=24301ms   enter 0069d1d0 from=00f56836      (init function)
+t=308930ms  enter 00b9a9d0 / 00b9f760         (loader handshake)
+t=469931ms  enter 00f500f0 a0=010cd560        (logo spawn)
+t=…underflow enter ffffffff from=00000002     (bad dispatch)
+t=…underflow enter 00a4e31e / 006f4045 from=00000002
+00699100 = 0                                   (pool-post startup function never entered)
+release h=504 = 0, release h=505 = 0
+```
+
+So the pool post site `0x699100` is never reached, and the only event between
+the completed intro and that missing function is a **dispatch to 0xffffffff** -
+a thread body returning without `ExitThread` - after which menu-code entries run
+with `from=00000002` (a stack word, not a return address).  `ad33948` prints the
+stack at that dispatch (`[menu] BAD-DISPATCH -1 esp=… d0..d7`) to identify which
+thread returned without exiting.
+
 ### Device: rectangle depth clears were refused every frame (16:2x)
 
 The device console showed an endless stream of
