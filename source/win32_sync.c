@@ -271,6 +271,12 @@ static uint32_t wait_common_raw(CPU *c, const uint32_t *h, unsigned n, int all,
                          (cap_state == 1 && ms == INFINITE_MS) ? cap_ms : ms);
         if (rc == 1) return WAIT_TIMEOUT;
         if (rc == 2) {
+            static int recover = -1;
+            if (recover < 0) {
+                const char *v = getenv("N3DS_SYNC_DEADLOCK_RECOVER");
+                recover = (v && *v && strcmp(v, "0")) ? 1 : 0;
+            }
+            if (recover) return WAIT_TIMEOUT; /* one waiter breaks the cycle */
             const char *why = blocker_text ? blocker_text() : "all guest threads blocked";
             rt_unimpl(c, h[0], why);
         }

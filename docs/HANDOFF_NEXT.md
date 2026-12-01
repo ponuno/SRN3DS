@@ -156,6 +156,12 @@ next layer.  Measured chain on the host trimmed-master + loose-data path:
     because every `INFINITE` wait is polled.  The cap is a diagnostic
     workaround; a real deadlock recovery (only when no thread is runnable)
     is required before any device run can be timed.
+  - scheduler fix (measured next): `idle_until_deadline()` now returns 0 when
+    no guest thread is runnable and the earliest timer is more than 250 ms
+    away, and `N3DS_SYNC_DEADLOCK_RECOVER=1` turns the resulting "all guest
+    threads blocked" into a **single `WAIT_TIMEOUT` for the current waiter**
+    instead of aborting.  This breaks the cycle once, without polling every
+    wait; a run with it (no `N3DS_SYNC_TIMEOUT_MS`) is in progress.
   - `TESV_AUTO_ENTER_MS` gained `TESV_AUTO_ENTER_EVERY_MS` (periodic real
     VK_RETURN through `g.down[]`/DirectInput, `source/win32_input.c`) for the
     case where the loading screen does poll input and a dialog must be
