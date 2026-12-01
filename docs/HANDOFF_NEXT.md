@@ -54,28 +54,32 @@ no fault, fast path active.  The `0x64070000` slab now shows 39 backed pages in
 37 single-page allocations plus one 2-page allocation - the 663-page bridge is
 gone.
 
-### dec02b (bridge fix + guest map): the real ceiling is the exheader region
+### dec02b/dec02c: the arena ceiling is the 96 MiB OS heap area, not the exheader
 
-The dec02b device run produced the decisive memory measurement two minutes in,
-before any fault:
+Both device runs measure the same newlib ceiling, two minutes in, before any
+fault:
 
 ```
 [guest] map used=33557611 limit=96468992 ... resident=1877 target=3072
 [guest] newlib arena=68304896 used=68243776 free=61120
 ```
 
-So newlib's arena is 68,304,896 B (65.1 MiB), not 96 MiB, and it is already
-full at 32 MiB of guest pages.  `tools/cia/template.rsf` declared
-`SystemMode: 96MB` and **no** `SystemModeExt`, so the exheader requested a
-96 MiB application region; heap 96 + linear 24 + 34 non-heap cannot fit in it
-(96 - 24 linear - ~7 code/data = ~65 MiB, matching the measurement exactly).
+First hypothesis is retracted: the exheader **already** requests the New3DS
+178 MiB region.  `tools/cia/template.rsf` has `SystemModeExt : 178MB`
+(line 87, "New3DS Exclusive Process Settings") and `build_cia.ps1` refuses an
+RSF without it.  Adding a duplicate line made makerom fail
+(`Item 'SystemModeExt' is already set`); the deduplicated rebuild (dec02c)
+produced a **byte-identical exheader** to dec02b
+(SHA-256 `e4dcbd36...`, flags `00 03 00 00 00 00 10 00`) and the same
+68,304,896 B arena.
 
-Fix in `49bf4b2`: `SystemModeExt : 178MB` (makerom accepts
-Legacy/124MB/178MB).  Azahar is configured `is_new_3ds=true`, so the app can
-request the New3DS 178 MiB region, which is what the 96x24 profile and
-`MEM_STATS_REGION_MIB 178` already assumed.  dec02c rebuilds with this and must
-show `[guest] newlib arena` near 96 MiB; otherwise the 178 MiB request was not
-granted.
+The 65.1 MiB figure is the `96x24` split inside the OS heap area
+(0x08000000..0x0E000000, 96 MiB): the 24 MiB linear heap is carved out of the
+same 96 MiB, leaving ~68 MiB for newlib (measured).
+So the next lever is the memory **profile**, not the exheader:
+`-MemProfile 96x8` should leave ~88 MiB, and `136x8` is the profile the build
+script documents as the one that "leaves guest headroom (132 MiB)" for the
+host-measured 129.4 MiB guest peak (at the cost of an 8 MiB linear heap).
 
 ### Next lever if dec02c still runs out: the archive list
 
