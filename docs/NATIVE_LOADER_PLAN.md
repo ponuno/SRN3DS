@@ -262,6 +262,28 @@ added in `create_file()` and is being run on the cell path.  If the master open
 fails there too, the loading-screen MessageBox is likely the engine's own
 "master missing" dialog.
 
+### Correction (2026-12-01 14:3x): the rejection was ours, not the engine's
+
+`path_for()` accepted only the `C:\Skyrim`/`F:\Skyrim` virtual roots, so the
+normal start-up path's `<sandbox root>\DATA\Skyrim.esm` was rejected for its
+drive letter.  Absolute paths that resolve inside the configured root are now
+accepted (outside-root and `..` stay rejected; `win32_save_paths` covers both
+cases).  Measured after the change, menu path on `E:\harness_menu_full` (full
+master) with a 500 s window:
+
+* the four ESM open attempts resolve (`rc=0`), including the virtual-root
+  alias and the double-`DATA` probe;
+* still **0** `.esm` mappings and **0** page-fill hits for the `MainMenuCell`
+  body (offset 51,080,763) in that window;
+* the run no longer settles into a pure GFx menu: it sits in loader activity
+  (`inload=1`, `mode=2/2`) at host `t~57 s` when the window ends.
+
+So path resolution is fixed, but whether the full master really loads (and
+whether `MainMenuCell` is read) needs a window measured in hours on this host,
+or the device.  The next cheap test is the trim master with `MainMenuCell`
+(`E:\harness_menu_trim\DATA\Skyrim.esm`, 7,324,358 B, record body at 1,623,845)
+with the same read watch.
+
 ## 8. First test: `MainMenuCell` (measured 2026-12-01)
 
 The engine uses a dedicated cell while the main menu is shown.  Measured with
