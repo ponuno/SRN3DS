@@ -5133,6 +5133,17 @@ static int draw(D9Device *d,unsigned type,int32_t base,unsigned start,unsigned p
         }
     }
     if(n>MAX_DRAW_VERTICES){
+        static unsigned idx_logged;
+        if (idx_logged < 8u) {
+            ++idx_logged;
+            fprintf(stderr, "[d3d9] indexed refusal: indexed=%d type=%d cube=%d "
+                    "lit=%d compact_ready=%d text_menu=%d ops=%d up=%p isz=%u "
+                    "count=%u n=%zu prims=%u\n",
+                    indexed, (int)type, cube_mode, lit, compact_ready, text_menu,
+                    d->ops.draw_menu_indexed ? 1 : 0, (void *)up,
+                    up ? (unsigned)up->index_size : 0u, (unsigned)count, n,
+                    (unsigned)primitives);
+        }
         set_diagnosis(d,"indexed draw exceeds the expanded 4,096-vertex limit; "
                         "a 16-bit menu-indexed backend is required");
         return D9_UNSUPPORTED;
@@ -5291,6 +5302,18 @@ static int draw(D9Device *d,unsigned type,int32_t base,unsigned start,unsigned p
         if(d->ops.draw_menu(d->ctx,d->color_scratch,n,&clip,
                             t?t->native:NULL,second?second->native:NULL,
                             &menu_state,(const float (*)[4])d->tev_constants)){
+            static unsigned menu_logged;
+            if (menu_logged < 8u) {
+                ++menu_logged;
+                fprintf(stderr, "[d3d9] menu TEV refusal: n=%zu has_color=%d "
+                        "plan_ver=0x%08x stages=%u textures=%u flags=0x%x tex=%p "
+                        "native=%p second=%p\n", n, has_color,
+                        (unsigned)menu_plan->version,
+                        (unsigned)menu_plan->stages,
+                        (unsigned)menu_plan->textures,
+                        (unsigned)menu_plan->backend_flags, (void *)t,
+                        t ? t->native : NULL, (void *)second);
+            }
             set_diagnosis(d,"menu TEV draw rejected by the backend");
             return D9_BACKEND;
         }

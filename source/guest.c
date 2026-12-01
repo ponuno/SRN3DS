@@ -910,6 +910,17 @@ static int slab_prepare(GuestMemory *m, GuestSlab *s, uint32_t addr, size_t n, u
             if (s->page[p+1] != s->page[p] + GUEST_PAGE_SIZE) { contiguous = 0; break; }
         if (!contiguous) {
             uint32_t count = last - first + 1;
+            if (count > 32u) {
+                static unsigned bridge_logged;
+                if (bridge_logged < 8u) {
+                    ++bridge_logged;
+                    fprintf(stderr, "[guest] bridge %u pages (%u KiB) at %08x "
+                                    "access=%zu bytes\n", count,
+                            (unsigned)(count * GUEST_PAGE_SIZE >> 10),
+                            (unsigned)addr, n);
+                    fflush(stderr);
+                }
+            }
             uint8_t *bridge = (uint8_t *)calloc(count, GUEST_PAGE_SIZE);
             if (!bridge) { m->last_fault = GUEST_FAULT_NO_MEMORY; ++m->backing_failures; return -1; }
             for (uint32_t p=first; p<=last; ++p)

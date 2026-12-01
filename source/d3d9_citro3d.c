@@ -1047,25 +1047,49 @@ static int draw_cube(void *ctx,const D9ColorVertex *vertices,size_t count,
 /* Menu TEV plans: the colour vertex program carries color0, the plan can bind
  * two texture units, and external stage constants come from the c0..c8 bank.
  * c8 is the internal ambient+emissive fold, not a D3D9 cap. */
+/* Bounded diagnostic: name the first menu draws the citro backend refuses.
+ * The device log currently only says "menu TEV draw rejected by the backend",
+ * which cannot distinguish an empty frame arena from a TEV plan failure. */
+#define MENU_REFUSE(...) do { \
+        static unsigned menu_refusals; \
+        if (menu_refusals < 8u) { ++menu_refusals; \
+            fprintf(stderr, "[d3d9-citro] menu draw refused: " __VA_ARGS__); \
+            fprintf(stderr, "\n"); } \
+        return -1; \
+    } while (0)
 static int draw_menu_ex(void *ctx,const D9ColorVertex *vertices,size_t count,
                         const D9Matrix *clip,void *texture0,void *texture1,
                         const D9DrawState *state,const float (*constants)[4],
                         const uint16_t *indices,size_t index_count){
     D9Citro *c=ctx;
     if(!c||!c->scene||!c->program_color_ready||!vertices||!clip||!state||
-       !state->pixel_shader||!count)return -1;
-    if(indices?(!index_count||index_count%3):(!count||count%3))return -1;
-    if(indices)for(size_t i=0;i<index_count;++i)if(indices[i]>=count)return -1;
+       !state->pixel_shader||!count)
+        MENU_REFUSE("guard ctx=%p scene=%d program=%d verts=%p clip=%p state=%p "
+                    "plan=%p count=%zu", (void*)c, c?c->scene?1:0:-1,
+                    c?c->program_color_ready:0, (void*)vertices, (void*)clip,
+                    (void*)state, state?(void*)state->pixel_shader:NULL, count);
+    if(indices?(!index_count||index_count%3):(!count||count%3))
+        MENU_REFUSE("count %zu indices=%zu (not a triangle multiple)",
+                    count, index_count);
+    if(indices)for(size_t i=0;i<index_count;++i)if(indices[i]>=count)
+        MENU_REFUSE("index %zu = %u >= count %zu", i, (unsigned)indices[i], count);
     int text_plan=(state->pixel_shader->backend_flags&D9TEV_PLAN_MENU_TEXT)!=0;
     NativeTex *native0=texture0,*native1=texture1;
     if(text_plan&&
        (state->pixel_shader->stages!=1||state->pixel_shader->textures!=1||
         !native0||native1||native0->format!=D9_A8)){
         fprintf(stderr,"[d3d9-citro] draw_menu: text TEV plan requires an A8 texture unit\n");
-        return -1;
+        MENU_REFUSE("text plan stages=%u textures=%u native0=%p native1=%p fmt=0x%x",
+                    (unsigned)state->pixel_shader->stages,
+                    (unsigned)state->pixel_shader->textures, (void*)native0,
+                    (void*)native1, native0?(unsigned)native0->format:0);
     }
-    if(count>FRAME_MENU_VERTICES-c->cursor_color)return -1;
-    if(indices&&index_count>FRAME_INDICES-c->cursor_index)return -1;
+    if(count>FRAME_MENU_VERTICES-c->cursor_color)
+        MENU_REFUSE("frame vertex arena count=%zu used=%zu cap=%u", count,
+                    c->cursor_color, (unsigned)FRAME_MENU_VERTICES);
+    if(indices&&index_count>FRAME_INDICES-c->cursor_index)
+        MENU_REFUSE("frame index arena count=%zu used=%zu cap=%u", index_count,
+                    c->cursor_index, (unsigned)FRAME_INDICES);
     if(c->sr_redirect)++c->sr_draws;
     static int menu_clip_logged;
     if(!menu_clip_logged){
@@ -1094,7 +1118,9 @@ static int draw_menu_ex(void *ctx,const D9ColorVertex *vertices,size_t count,
     C3D_Mtx m;for(unsigned i=0;i<4;++i)m.r[i]=FVec4_New(mtx.m[i][0],mtx.m[i][1],mtx.m[i][2],mtx.m[i][3]);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,c->uniform_color,&m);
     apply_state(c,&draw_state,1);
-    if(apply_shader_alpha_test(&draw_state))return -1;
+    if(apply_shader_alpha_test(&draw_state))
+        MENU_REFUSE("alpha test rejected (func=%u ref=%u)",
+                    (unsigned)draw_state.alpha_func,(unsigned)draw_state.alpha_ref);
     if(texture0)configure_native_texture(texture0,&draw_state);
     if(texture1)configure_native_texture(texture1,&draw_state);
     /* The generic draw path binds its unit explicitly; the menu path used to
@@ -1106,6 +1132,16 @@ static int draw_menu_ex(void *ctx,const D9ColorVertex *vertices,size_t count,
                                     native0?&native0->tex:NULL,
                                     native1?&native1->tex:NULL,
                                     constants,D9_TEV_CONSTANT_ROWS,NULL,0)){
+        static unsigned tev_logged;
+        if(tev_logged<8u){++tev_logged;
+            fprintf(stderr,"[d3d9-citro] menu draw refused: TEV apply "
+                           "plan_ver=0x%08x stages=%u textures=%u flags=0x%x "
+                           "tex0=%p tex1=%p\n",
+                    (unsigned)state->pixel_shader->version,
+                    (unsigned)state->pixel_shader->stages,
+                    (unsigned)state->pixel_shader->textures,
+                    (unsigned)state->pixel_shader->backend_flags,
+                    (void*)native0,(void*)native1);}
         d9_pica_citro3d_restore_tev();
         prepare_draw(c);
         return -1;
