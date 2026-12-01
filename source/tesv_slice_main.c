@@ -308,6 +308,47 @@ static int force_menu_patch(GuestMemory *m) {
     return 0;
 }
 
+/* TESV_MSGBOX_GUARD=1: measurement-only null guard for the loading-screen
+ * message box.  The engine's loading update at 0x69b000 calls helpers with the
+ * message-box pointer; when that box is NULL (0xc92330 -> 0xc91ba0 returns 0
+ * on this port) the helpers dereference [ecx+0x30]/[ecx+0x38] and fault at
+ * 0x30/0x38.  Replacing the three calls with `xor eax,eax` is exactly what a
+ * null-safe helper returns (0) and lets the cell load continue.  Not a fix. */
+static int msgbox_guard_patch(GuestMemory *m) {
+    const char *e = getenv("TESV_MSGBOX_GUARD");
+    if (!e || !*e || !strcmp(e, "0")) return 0;
+    static const struct { uint32_t at, target; } sites[] = {
+        {0x0069b11fu, 0x00c8fc90u},
+        {0x0069b129u, 0x00c8fc90u},
+        {0x0069b144u, 0x00c8fcc0u},
+    };
+    for (unsigned i = 0; i < sizeof sites / sizeof sites[0]; ++i) {
+        uint8_t cur[5] = {0};
+        if (!m || guest_read(m, sites[i].at, cur, 5) || cur[0] != 0xE8u) {
+            fprintf(stderr, "[msgbox-guard] REFUSED: %08x is not a call\n",
+                    sites[i].at);
+            return -1;
+        }
+        int32_t rel = 0;
+        memcpy(&rel, cur + 1, 4);
+        uint32_t tgt = sites[i].at + 5u + (uint32_t)rel;
+        if (tgt != sites[i].target) {
+            fprintf(stderr, "[msgbox-guard] REFUSED: %08x targets %08x\n",
+                    sites[i].at, tgt);
+            return -1;
+        }
+    }
+    static const uint8_t stub[5] = {0x31u, 0xC0u, 0x90u, 0x90u, 0x90u};
+    for (unsigned i = 0; i < sizeof sites / sizeof sites[0]; ++i)
+        if (guest_write(m, sites[i].at, stub, 5)) {
+            fprintf(stderr, "[msgbox-guard] REFUSED: write %08x\n", sites[i].at);
+            return -1;
+        }
+    fprintf(stderr, "[msgbox-guard] MEASUREMENT ONLY: message-box helpers return "
+                    "0 instead of dereferencing a NULL box\n");
+    return 0;
+}
+
 #ifdef __3DS__
 /* OS-thread heartbeat: prints a [beat] wd line every 3 s regardless of what the
  * guest is doing (see win32_device_watchdog_beat). */
@@ -423,6 +464,22 @@ static int run(const char *exe, const char *root, uint64_t steps, size_t budget,
         printf("prepare: %s\n", b.message);
         goto out;
     }
+    /* Measurement-only: map a zero-filled page at 0 so a guest NULL object
+     * dereference (e.g. `or [eax+0x98], flags`) becomes a harmless scratch
+     * write instead of killing the process.  This does NOT make the game
+     * correct; it lets a diagnostic run reveal the next layer. */
+    {
+        const char *np = getenv("N3DS_NULL_PAGE");
+        if (np && *np && strcmp(np, "0")) {
+            unsigned long sz = strtoul(np, NULL, 0);
+            if (sz < 0x1000ul || sz > 0x100000ul) sz = 0x1000ul;
+            if (!guest_map(&b.memory, 0, (uint32_t)sz))
+                fprintf(stderr, "[guest] MEASUREMENT ONLY null page 0..%lx mapped\n",
+                        sz);
+            else
+                fprintf(stderr, "[guest] null page map refused\n");
+        }
+    }
     if (tesv_sm3_gate_probe(&b.memory)) {
         printf("sm3 probe: refused; guest run not started\n");
         goto out;
@@ -450,6 +507,10 @@ static int run(const char *exe, const char *root, uint64_t steps, size_t budget,
     }
     if (force_menu_patch(&b.memory)) {
         printf("force-menu patch: refused; guest run not started\n");
+        goto out;
+    }
+    if (msgbox_guard_patch(&b.memory)) {
+        printf("msgbox-guard patch: refused; guest run not started\n");
         goto out;
     }
     /* Name the unresolved-import traps while the binding order is still

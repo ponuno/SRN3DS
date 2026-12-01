@@ -3,6 +3,63 @@
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
+## Continuation 2026-12-01 (night): the post-gate NULL is vertex-buffer creation
+
+The long-standing `Guest fault at 00000000` after `gate s0` is solved to the
+next layer.  Measured chain on the host trimmed-master + loose-data path:
+
+* `0xce45d0` is not a file-stream reader.  Its "block" is a D3D9 buffer
+  descriptor: engine `0xceecb0` (renderer vtable `0x0115abd4` slot `+0x10`)
+  computes `size = file->array[0] * stride` and calls
+  `IDirect3DDevice9::CreateVertexBuffer(len, usage=8, fvf=[file+0xc],
+  pool=1, &out, 0)`; the result is stored at descriptor `+8`, size at `+0x14`.
+  `0xce45d0` then calls `0xceb2c0`, which is
+  `IDirect3DVertexBuffer9::Lock` (vtable slot `+0x2c`).  A NULL `out` makes
+  `Lock` fault at 0.  The earlier "NiTriShapeData RTTI type confusion" reading
+  was a misparse; `0x01118c0c` is the renderer's buffer-factory vtable.
+* Root cause 1: the bridge's vertex/index buffer table was **32 slots**
+  (`MAX_BUFFERS=32` in `source/d3d9_core.c`).  The cell load keeps far more
+  than 32 buffers alive because COM releases are deferred to `Present`, so
+  `create_buffer()` returned `D9_MEMORY` and the guest locked a NULL buffer.
+  Fixed: `MAX_BUFFERS=1024`.
+* Root cause 2: `create_vb`/`create_ib` (`source/d3d9_com.c`) and
+  `create_buffer()` (`source/d3d9_core.c`) refused to run inside
+  `BeginScene/EndScene`.  D3D9 permits resource creation there (the engine
+  streams cell geometry mid-frame); both guards removed (same rule the
+  texture path already documented).
+* After those two fixes the 0-fault moves past `HUDMenu.gfx` and several more
+  buffers (`len=432/792/3204/2232`).  Next gate is the device budget:
+  `[buf] used=96468656 limit=96468992 bytes=700 scene=0` with
+  `TESV_D3D9_BUDGET_MB=92` (the probe runner's value).  Host runs for
+  diagnosis now use 400 MiB; `MAX_BUFFERS`/budget refusals are logged by a
+  rate-limited `[buf]` probe.
+* Next fault (0x98) was **a missing loose mesh**:
+  `0x7482e4: or dword [eax+0x98], 0x200000` with `eax=0`, where `eax` is the
+  file handle returned by the `GetFile`-style helper `0xaf5820`.  Its lookup
+  key is the static string at `0x010aa198`:
+  `Actors\Character\_1stPerson\Skeleton.NIF` (the helper prefixes `meshes\`
+  from `0x107c2a8`).  That file was absent from the loose set.  Extracting it
+  from the Meshes BSA removed the 0x98 fault entirely.
+* With the skeleton present the engine reaches the **loading screen** at
+  `t~74 s`: it creates `Interface/MessageBox.swf` (the loading/tip box) and
+  `0xc92330 -> 0xc91ba0` returns NULL; `0xc8fc90` is then called with
+  `ecx=0` and faults at `+0x30`.  A measurement-only null page
+  (`N3DS_NULL_PAGE=1` in `source/tesv_slice_main.c`) gets past that instance
+  and then dies on a null indirect call, so the NULL object itself is the
+  problem, not the `[+0x30]` read.
+  A second measurement-only patch (`TESV_MSGBOX_GUARD=1`, same file) rewrites
+  the three `0x69b11f/0x69b129/0x69b144` helper calls to `xor eax,eax` so a
+  null message box yields 0 instead of a fault; the goal is to see whether the
+  cell load then completes to the world.  It verifies the original `E8 rel32`
+  bytes and refuses otherwise.
+* Loose-data repair (measured): the all-NIF-replacement experiment had
+  hard-linked 1,023 `meshes\*.nif` files to one farmhouse door.  All were
+  re-extracted from the Meshes BSA.  The loose set still holds only ~1,034
+  NIFs (all textures, few meshes), so more missing-mesh NULLs are expected;
+  a full `--prefix meshes\` extraction is the next data task.
+* Note: `E:\harness_loose_all`/`_all2`/`_ok` are the **pre-fix** extraction
+  (NIFs start with zlib bytes, `clouds.nif` absent) - do not use them.
+
 ## Continuation 2026-11-30 (night, later): gate passes, post-gate NULL is a port bug
 
 The INI cache fix (previous section) makes `sStartingCell` resolve from the

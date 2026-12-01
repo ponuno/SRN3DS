@@ -37,6 +37,7 @@ __attribute__((weak)) void n3ds_mem_fault_sample(void) {}
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <ctype.h>
 #include <time.h>
 #include <setjmp.h>
 #ifdef __3DS__
@@ -1048,6 +1049,11 @@ void *n3ds_guest_ptr(uint32_t addr,size_t bytes) {
                                         memcpy(&value, dump + 4u * k, 4);
                                         fprintf(stderr, " %08x", value);
                                     }
+                                    fputc(' ', stderr);
+                                    for (unsigned k = 0; k < 64; ++k) {
+                                        uint8_t ch = dump[k];
+                                        fputc(ch >= 32 && ch < 127 ? ch : '.', stderr);
+                                    }
                                     fputc('\n', stderr);
                                 } else {
                                     fprintf(stderr, "[guest] dump@%08lx: unreadable\n",
@@ -1100,6 +1106,54 @@ void *n3ds_guest_ptr(uint32_t addr,size_t bytes) {
                                         (unsigned long)memory->used);
                             }
                             fputc('\n',stderr);
+                            /* Measurement-only string scan: an engine error
+                             * message ("missing file", "failed ...") lives in
+                             * the guest heap right before the dialog path
+                             * faults.  Print matches only when asked. */
+                            {
+                                const char *sc=getenv("N3DS_FAULT_SCAN");
+                                if(sc&&*sc&&strcmp(sc,"0")){
+                                    unsigned hits=0;
+                                    static const char *kw[]={"fail","error","missing",
+                                        "not found","unable","could not","cannot",
+                                        "invalid","corrupt",NULL};
+                                    for(size_t ri=0;ri<memory->count&&hits<24;++ri){
+                                        GuestRegion *r=&memory->regions[ri];
+                                        if(!r->data||!r->size)continue;
+                                        uint32_t i=0;
+                                        while(i<r->size&&hits<24){
+                                            uint8_t ch=r->data[i];
+                                            if(ch<32||ch>126){++i;continue;}
+                                            uint32_t s=i;
+                                            while(i<r->size&&r->data[i]>=32&&
+                                                  r->data[i]<=126)++i;
+                                            uint32_t n=i-s;
+                                            if(n>=12&&n<400){
+                                                int hit=0;
+                                                for(unsigned k=0;kw[k]&&!hit;++k){
+                                                    unsigned pl=(unsigned)strlen(kw[k]);
+                                                    for(uint32_t j=0;j+pl<=n&&!hit;++j){
+                                                        unsigned q=0;
+                                                        for(;q<pl;++q){
+                                                            int a=tolower((unsigned char)r->data[s+j+q]);
+                                                            int b=tolower((unsigned char)kw[k][q]);
+                                                            if(a!=b)break;
+                                                        }
+                                                        if(q==pl)hit=1;
+                                                    }
+                                                }
+                                                if(hit){
+                                                    fprintf(stderr,"[scan] %08x: %.*s\n",
+                                                            (unsigned)(r->base+s),(int)n,
+                                                            (const char*)r->data+s);
+                                                    ++hits;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    fprintf(stderr,"[scan] done hits=%u\n",hits);
+                                }
+                            }
                         }
                         /* zlib inflate_table (0x91dd30) / inflate (0x91a7c0):
                          * the state pointer and the frame slots that decide the
