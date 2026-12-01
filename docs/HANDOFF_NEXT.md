@@ -181,6 +181,19 @@ capacity (applied 9)`.  `N3DS_SYNC_TIMEOUT_MS` and
 `supported_keys` (`5822ce2`, with a `device_cfg` assertion), so a rebuilt CIA
 can apply the same workaround the host runs used.
 
+Measured with `dec01h` and the key applied (`[cfg] N3DS_SYNC_TIMEOUT_MS=50`):
+
+* **no** `WAIT_TIMEOUT` in 830 `[sync]` lines; the logged GFx wait still shows
+  `ms=4294967295` (the cap does not reach that wait);
+* the run is far slower (io 0.2 MiB and 32M blocks in 50 s, against 27.8 MiB and
+  Present frames at 5 minutes without the key) and then faults at
+  `00000000: unmapped guest memory`.
+
+So the host workaround is not applicable to the device as-is; the cfg key was
+removed again.  The next device measurement is a thread dump
+(`TESV_DUMP_AFTER_MS=300000`) to see what the loading threads are blocked on
+instead of guessing.
+
 ### Device: rectangle depth clears were refused every frame (16:2x)
 
 The device console showed an endless stream of
