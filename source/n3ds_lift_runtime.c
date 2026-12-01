@@ -58,6 +58,43 @@ extern const unsigned g_ir_count __attribute__((weak));
  * inside the caller's frame, and a fault unwinds only to the innermost one. */
 typedef struct InvokeFrame { jmp_buf jb; struct InvokeFrame *prev; } InvokeFrame;
 static InvokeFrame *active;
+/* Measurement-only: print printable guest strings that mention a failure.
+ * Used by the fault handler behind N3DS_FAULT_SCAN to recover an engine error
+ * message that only exists in the guest heap at the moment of the crash. */
+static unsigned fault_scan_strings(const uint8_t *data,size_t size,
+                                   uint32_t base,unsigned budget){
+    static const char *kw[]={"fail","error","missing","not found","unable",
+        "could not","cannot","invalid","corrupt",NULL};
+    unsigned hits=0;
+    uint32_t i=0;
+    while(i<size&&hits<budget){
+        uint8_t ch=data[i];
+        if(ch<32||ch>126){++i;continue;}
+        uint32_t s=i;
+        while(i<size&&data[i]>=32&&data[i]<=126)++i;
+        uint32_t n=i-s;
+        if(n<12||n>=400)continue;
+        int hit=0;
+        for(unsigned k=0;kw[k]&&!hit;++k){
+            unsigned pl=(unsigned)strlen(kw[k]);
+            for(uint32_t j=0;j+pl<=n&&!hit;++j){
+                unsigned q=0;
+                for(;q<pl;++q){
+                    int a=tolower((unsigned char)data[s+j+q]);
+                    int b=tolower((unsigned char)kw[k][q]);
+                    if(a!=b)break;
+                }
+                if(q==pl)hit=1;
+            }
+        }
+        if(hit){
+            fprintf(stderr,"[scan] %08x: %.*s\n",(unsigned)(base+s),(int)n,
+                    (const char*)data+s);
+            ++hits;
+        }
+    }
+    return hits;
+}
 static uint32_t exit_code;
 static char fault[256];
 /* Diagnostic only: last guest function the dispatcher entered. */
@@ -1114,41 +1151,23 @@ void *n3ds_guest_ptr(uint32_t addr,size_t bytes) {
                                 const char *sc=getenv("N3DS_FAULT_SCAN");
                                 if(sc&&*sc&&strcmp(sc,"0")){
                                     unsigned hits=0;
-                                    static const char *kw[]={"fail","error","missing",
-                                        "not found","unable","could not","cannot",
-                                        "invalid","corrupt",NULL};
                                     for(size_t ri=0;ri<memory->count&&hits<24;++ri){
                                         GuestRegion *r=&memory->regions[ri];
                                         if(!r->data||!r->size)continue;
-                                        uint32_t i=0;
-                                        while(i<r->size&&hits<24){
-                                            uint8_t ch=r->data[i];
-                                            if(ch<32||ch>126){++i;continue;}
-                                            uint32_t s=i;
-                                            while(i<r->size&&r->data[i]>=32&&
-                                                  r->data[i]<=126)++i;
-                                            uint32_t n=i-s;
-                                            if(n>=12&&n<400){
-                                                int hit=0;
-                                                for(unsigned k=0;kw[k]&&!hit;++k){
-                                                    unsigned pl=(unsigned)strlen(kw[k]);
-                                                    for(uint32_t j=0;j+pl<=n&&!hit;++j){
-                                                        unsigned q=0;
-                                                        for(;q<pl;++q){
-                                                            int a=tolower((unsigned char)r->data[s+j+q]);
-                                                            int b=tolower((unsigned char)kw[k][q]);
-                                                            if(a!=b)break;
-                                                        }
-                                                        if(q==pl)hit=1;
-                                                    }
-                                                }
-                                                if(hit){
-                                                    fprintf(stderr,"[scan] %08x: %.*s\n",
-                                                            (unsigned)(r->base+s),(int)n,
-                                                            (const char*)r->data+s);
-                                                    ++hits;
-                                                }
-                                            }
+                                        hits+=fault_scan_strings(r->data,r->size,
+                                                                 r->base,24-hits);
+                                    }
+                                    /* Slab-backed heap pages are not in
+                                     * regions[]; the engine message usually
+                                     * lives there. */
+                                    for(unsigned si=0;si<GUEST_MAX_SLABS&&hits<24;++si){
+                                        GuestSlab *s=&memory->slabs[si];
+                                        if(!s->state||!s->page)continue;
+                                        for(uint32_t p=0;p<s->pages&&hits<24;++p){
+                                            if(!s->state[p]||!s->page[p])continue;
+                                            hits+=fault_scan_strings(s->page[p],
+                                                GUEST_PAGE_SIZE,
+                                                s->base+p*GUEST_PAGE_SIZE,24-hits);
                                         }
                                     }
                                     fprintf(stderr,"[scan] done hits=%u\n",hits);
