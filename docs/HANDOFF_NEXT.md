@@ -639,6 +639,13 @@ enters `n3ds_rt_dispatch`.  To affect that traffic the hook has to sit at the
 call site/AOT level (or the container must call a host thunk), not at the
 function entry.
 
+Correction to that last point: `IR_OP_CALL` always goes through `dispatch()`,
+and the measured effect is real - the same init dropped from **167 s to 104 s**
+(`00649820 t=11.7 ms -> 0078a0a0 t=115.3 ms`) with the guarded fast path.  The
+remaining hot pages are not CRT: `0xa51c00` (43M blocks, a hash/string lookup
+helper), `0x8c0600`, `0xa43e00`, `0xa50a00`, `0xa3ce00` - the next optimization
+target.
+
 ### Runtime fix: a thread body returning to -1 now exits the thread (18:5x)
 
 `n3ds_rt_dispatch()` was executing `0xffffffff` as guest code.  The clean-room
