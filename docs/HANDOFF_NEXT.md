@@ -532,6 +532,20 @@ blocks at `0x649820` too, the device stall is the same scheduler issue and the
 remaining work is a workaround that does not break the pool start (the plain
 50 ms cap made the pool starter exit prematurely, `dec01k`).
 
+Correction (no-cap host run): it is **not** a stall at all.  The same sub-init
+takes a very long time and then returns:
+
+```text
+with cap:     00649820 t=13.989 ms -> 0078a0a0 t=127.179 ms   (~113 s)
+without cap:  00649820 t=18.520 ms -> 0078a0a0 t=185.286 ms   (~167 s)
+```
+
+So `0x649820`/`0x644e50` alone costs 2-3 minutes on the host; at the device's
+~16x rate that is ~30-45 minutes, and every device window so far (700 s) ended
+before it finished.  The device is **not stuck** there; the run was too short.
+A 3600 s device run is the next measurement.  (The 2-3 minute host cost for this
+single init is itself the dominant startup delay and a separate target.)
+
 ### Runtime fix: a thread body returning to -1 now exits the thread (18:5x)
 
 `n3ds_rt_dispatch()` was executing `0xffffffff` as guest code.  The clean-room
