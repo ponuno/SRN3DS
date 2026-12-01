@@ -365,3 +365,27 @@ no string/FormID constant for it in the image, so it must be reached through a
 scene/menu object that we have not identified.  The next cell-side target is
 that scene object, not the player holder.
 * The next AOT batch is on hold until M1/M2 answer the boundary question.
+
+### Device memory wall (2026-12-01 late night) - contiguous bridge, not the guest budget
+
+Measured on the device (dec01z, HEAD `29235db`, cfg target 12 / swap 32):
+
+* `Guest fault at 64070040` is page 4 of the 5 MiB commit at `0x64070000`.
+* The log has **no** `[guest] backing nomem` line, so the failure was not
+  `page_back()` (limit/no-evict/calloc) - all of those log.  It was the
+  contiguous host `calloc` that `slab_prepare()` makes for a multi-page range
+  (the "bridge").
+* The same slab on the host (`N3DS_GUEST_MAP=1`, 92 MiB budget) is backed as
+  one 663-page (2.7 MiB) allocation; that is the shape being refused on device.
+* The host with the same 92 MiB budget but without the device texture/VRAM
+  envelope reaches the pool with no fault, so the 92 MiB guest budget alone is
+  not the wall; host heap pressure/fragmentation is.
+* Anonymous resident was 7.2 MiB, below the 12 MiB swap target, so swap never
+  ran (`[swap] ... out=0`) - not a swap failure.
+
+Fix under test (HEAD `5be1002`): HEAP_ZERO_MEMORY paths (`HeapAlloc`,
+`HeapReAlloc`, `LocalAlloc`) and the native `memset`/`memcpy` fast path zero or
+copy one page at a time, so no multi-MiB contiguous bridge is requested.  The
+guest-visible result is unchanged.  `N3DS_GUEST_MAP=1` dumps the per-slab map
+every 8 MiB plus newlib `arena/used/free` at the first fault, which separates
+"guest budget full" from "host heap full" in the dec02b run.
