@@ -546,6 +546,13 @@ before it finished.  The device is **not stuck** there; the run was too short.
 A 3600 s device run is the next measurement.  (The 2-3 minute host cost for this
 single init is itself the dominant startup delay and a separate target.)
 
+What that host time consists of: during the `0x649820` window the engine
+presents the loading screen and advances `Present frame` 1 -> 600 (~3.6 fps),
+with only ~157 log lines (39 `[io]` 64 KiB reads, 78 d3d9 lines, a few
+`[cellprobe]`/`[menupresent]`).  So the cost is guest execution while a worker
+loads, not host-call latency; the BSA overlays themselves are parsed once per
+archive (`ov_archive_open` caches `state`).
+
 ### Runtime fix: a thread body returning to -1 now exits the thread (18:5x)
 
 `n3ds_rt_dispatch()` was executing `0xffffffff` as guest code.  The clean-room
