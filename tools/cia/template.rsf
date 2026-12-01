@@ -68,6 +68,12 @@ AccessControlInfo:
   # Process Settings
   MemoryType                    : Application # Application/System/Base
   SystemMode                    : 96MB # 64MB(Default)/96MB/80MB/72MB/32MB
+  # Without this the exheader says Legacy and the loader gives the app a
+  # 96 MiB application region.  The 96x24 memory profile (heap 96 + linear 24 +
+  # 34 non-heap) only fits the New3DS 178 MiB region, and the measured device
+  # run confirms the mismatch: newlib arena was 68,304,896 B (65.1 MiB) and
+  # full at 32 MiB of guest pages.  makerom accepts Legacy/124MB/178MB here.
+  SystemModeExt                 : 178MB
   IdealProcessor                : 0
   AffinityMask                  : 1
   Priority                      : 16
