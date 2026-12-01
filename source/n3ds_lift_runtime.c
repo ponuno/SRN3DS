@@ -223,8 +223,9 @@ static void menu_trace(CPU *c,uint32_t addr){
          * 0x699100 posts the first BSTaskManager task (call at 0x699212);
          * 0x69d1d0 is the init function that conditionally plays the intro. */
         0x00699100u,0x0069d1d0u,
-        /* Caller of the pool-post function (call site 0x699974). */
-        0x00699530u,
+        /* 0x699960 is the virtual init callback that calls the pool-post
+         * function 0x699100 (call site 0x69996f, return 0x699974). */
+        0x00699960u,
         0x00690f90u,0x008e1950u,0x00431b00u,0x00a4b470u,0x00a4b500u,0x00a4b5c0u,
         0x00876f60u,0x00876fc0u,0x00876b90u,0x00a60c80u,0x00a60c10u,
         0x00a5eaa0u,0x00a5ed20u,0x008779d0u,0x00877a50u,0x008765f0u,0x00876bf0u,
