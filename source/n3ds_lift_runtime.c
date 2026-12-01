@@ -219,6 +219,10 @@ static void menu_trace(CPU *c,uint32_t addr){
          * creates its render thread (start 0xf4f240) from 0xf500f0, called
          * conditionally at 0x69db7c; the device never does. */
         0x00f500f0u,0x00f4f240u,0x00b9f760u,0x00b9a9d0u,0x0069db7cu,
+        /* The two start-up functions that matter for the missing pool post:
+         * 0x699100 posts the first BSTaskManager task (call at 0x699212);
+         * 0x69d1d0 is the init function that conditionally plays the intro. */
+        0x00699100u,0x0069d1d0u,
         0x00690f90u,0x008e1950u,0x00431b00u,0x00a4b470u,0x00a4b500u,0x00a4b5c0u,
         0x00876f60u,0x00876fc0u,0x00876b90u,0x00a60c80u,0x00a60c10u,
         0x00a5eaa0u,0x00a5ed20u,0x008779d0u,0x00877a50u,0x008765f0u,0x00876bf0u,
