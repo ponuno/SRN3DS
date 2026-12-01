@@ -5157,11 +5157,18 @@ static int draw(D9Device *d,unsigned type,int32_t base,unsigned start,unsigned p
             ++idx_logged;
             fprintf(stderr, "[d3d9] indexed refusal: indexed=%d type=%d cube=%d "
                     "lit=%d compact_ready=%d text_menu=%d ops=%d up=%p isz=%u "
-                    "count=%u n=%zu prims=%u\n",
+                    "count=%u n=%zu prims=%u | c=%u/%u/%u a=%u/%u/%u uv=%u "
+                    "decl=%d fmt=0x%x t=%p second=%u\n",
                     indexed, (int)type, cube_mode, lit, compact_ready, text_menu,
                     d->ops.draw_menu_indexed ? 1 : 0, (void *)up,
                     up ? (unsigned)up->index_size : 0u, (unsigned)count, n,
-                    (unsigned)primitives);
+                    (unsigned)primitives,
+                    (unsigned)state.stage_colorop, (unsigned)state.stage_colorarg1,
+                    (unsigned)state.stage_colorarg2, (unsigned)state.stage_alphaop,
+                    (unsigned)state.stage_alphaarg1, (unsigned)state.stage_alphaarg2,
+                    (unsigned)state.stage_texcoordindex, d->decl_active ? 1 : 0,
+                    t ? (unsigned)t->format : 0u, (void *)t,
+                    (unsigned)d->second.stage_colorop);
         }
         set_diagnosis(d,"indexed draw exceeds the expanded 4,096-vertex limit; "
                         "a 16-bit menu-indexed backend is required");
