@@ -345,6 +345,22 @@ is exactly the post the device never gets.  So the divergence is upstream of the
 renderer: the start-up path that creates the `0xf4f240` thread is not reached
 while main waits on its loader completion (`0x50c`).
 
+Correction (trace `d75c8cf`): the `0xf4f240` thread is **not** a renderer.  The
+host trace shows the conditional string at `0x1272b38` is `"BGS_LOGO.BIK"`, and
+`0xf500f0` spawns a thread that plays the intro logo video and waits for it
+(`WaitForSingleObject([esi+0x28], INFINITE)`).  Host ordering (measured):
+
+```text
+t=19084ms enter 00b9a9d0 / 00b9f760   (loader handshake)
+t=22.8s   enter 00f500f0 / 00f4f240   (Bink logo thread, str="BGS_LOGO.BIK")
+t=23.1s   enter 00b9a9d0 / 00b9f760   again
+```
+
+A device that skips the logo is fine; the trace points were added to `dec01m`
+to see whether the device's loader handshake returns and whether the logo string
+is empty.  The pool post (`release h=504`) still comes from *some* thread on the
+host (thread 12) and never on the device.
+
 ### Device: rectangle depth clears were refused every frame (16:2x)
 
 The device console showed an endless stream of
