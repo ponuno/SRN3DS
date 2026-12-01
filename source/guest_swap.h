@@ -53,6 +53,9 @@ void guest_swap_disable(struct GuestMemory *m);
 /* Reads N3DS_SWAP / N3DS_SWAP_BUDGET_MB / N3DS_GUEST_TARGET_MB.  Returns 0 when
  * enabled, 1 when off, -1 on a bad value. */
 int guest_swap_configure(struct GuestMemory *m);
+/* Same, but treats "N3DS_SWAP unset" as enabled (the device default), so the
+ * budget/target keys are honoured without also setting N3DS_SWAP=1. */
+int guest_swap_configure_ex(struct GuestMemory *m, int default_on);
 int guest_swap_active(const struct GuestMemory *m);
 
 /* The only eviction point: between IR/AOT blocks, no raw guest pointer live. */

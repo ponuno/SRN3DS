@@ -202,6 +202,31 @@ int main(void) {
     CHECK(st.fail_no_memory > 0);
     guest_destroy(&n);
 
+    /* ---- cfg keys are honoured when the default-on path runs ------------ */
+    /* Before this, the device (where N3DS_SWAP is normally unset) always ran
+     * 32/32: guest_swap_configure() returned "not requested" before parsing
+     * N3DS_SWAP_BUDGET_MB / N3DS_GUEST_TARGET_MB. */
+    {
+        GuestMemory c;
+        CHECK(slab_setup(&c, PAGES, 64u << 20) == 0);
+#ifdef _WIN32
+        _putenv_s("N3DS_SWAP", "");
+        _putenv_s("N3DS_SWAP_BUDGET_MB", "16");
+        _putenv_s("N3DS_GUEST_TARGET_MB", "24");
+#else
+        unsetenv("N3DS_SWAP");
+        setenv("N3DS_SWAP_BUDGET_MB", "16", 1);
+        setenv("N3DS_GUEST_TARGET_MB", "24", 1);
+#endif
+        CHECK(guest_swap_configure(&c) == 1);        /* host default: off */
+        CHECK(guest_swap_configure_ex(&c, 1) == 0);  /* device default: on */
+        guest_swap_stats(&c, &st);
+        CHECK(st.budget_bytes == (16u << 20));
+        CHECK(st.target_pages == (24u << 20) / PSIZE);
+        guest_swap_disable(&c);
+        guest_destroy(&c);
+    }
+
     printf("guest_swap_smoke: PASS\n");
     return 0;
 }

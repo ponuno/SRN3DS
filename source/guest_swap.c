@@ -198,10 +198,10 @@ void guest_swap_disable(GuestMemory *m) {
     m->swap = NULL;
 }
 
-int guest_swap_configure(GuestMemory *m) {
+int guest_swap_configure_ex(GuestMemory *m, int default_on) {
     const char *on = getenv("N3DS_SWAP");
-    if (!on || !*on) return 1;
-    if (on[0] == '0' && on[1] == '\0') return 1;
+    if ((!on || !*on) && !default_on) return 1;
+    if (on && on[0] == '0' && on[1] == '\0') return 1;
     size_t budget = (size_t)32u << 20;
     size_t target = (size_t)32u << 20;
     const char *b = getenv("N3DS_SWAP_BUDGET_MB");
@@ -220,6 +220,8 @@ int guest_swap_configure(GuestMemory *m) {
     }
     return guest_swap_enable(m, budget, target) == 0 ? 0 : -1;
 }
+
+int guest_swap_configure(GuestMemory *m) { return guest_swap_configure_ex(m, 0); }
 
 /* ---- block supply --------------------------------------------------------- */
 /* A block is popped from the pool and pushed back exactly once.  Keeping the

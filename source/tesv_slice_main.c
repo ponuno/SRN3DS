@@ -251,18 +251,15 @@ static void mem_refresh(void *ctx) {
  * device it is on by default because the 178 MiB region cannot hold the
  * engine's anonymous working set.  N3DS_SWAP=0 turns it off for A/B runs. */
 static void swap_start(GuestMemory *m) {
-    const char *on = getenv("N3DS_SWAP");
-    int rc = guest_swap_configure(m);
-    if (rc == 1) {
 #ifdef __3DS__
-        /* Device default is on; an explicit N3DS_SWAP=0 in the cfg stays off
-         * so an A/B run is possible. */
-        if (!on || !*on) {
-            rc = guest_swap_enable(m, (size_t)32u << 20, (size_t)32u << 20);
-            if (rc) rc = -1; else rc = 0;
-        }
+    /* Device default is on; an explicit N3DS_SWAP=0 in the cfg stays off so an
+     * A/B run is possible.  default_on also makes N3DS_SWAP_BUDGET_MB and
+     * N3DS_GUEST_TARGET_MB effective when N3DS_SWAP itself is unset - before
+     * this, the device silently ran 32/32 regardless of the cfg keys. */
+    int rc = guest_swap_configure_ex(m, 1);
+#else
+    int rc = guest_swap_configure(m);
 #endif
-    }
     if (rc == 0) {
         GuestSwapStats st;
         guest_swap_stats(m, &st);
