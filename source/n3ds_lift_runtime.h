@@ -84,6 +84,8 @@ void n3ds_cube_desc_probe(uint32_t arg, uint32_t index, uint32_t base, uint32_t 
  * 1: skip the original lookup and keep the real ebx+0x14/[esp+0x14] value. */
 int n3ds_cecdc0_source_fill(uint32_t frame, uint32_t index, uint32_t ebx);
 void n3ds_lift_exit(uint32_t code) __attribute__((noreturn));
+/* 1 while a guest call frame is active (a dispatch to 0xffffffff can unwind). */
+int n3ds_lift_exit_available(void);
 int n3ds_lift_self_test(void);
 
 /* ---- cooperative guest-thread runtime state -------------------------------

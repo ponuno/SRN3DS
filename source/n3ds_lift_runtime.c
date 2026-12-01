@@ -1415,6 +1415,7 @@ void rt_unimpl(CPU *c,uint32_t addr,const char *what) {
     fprintf(stderr,"%s\n",fault);if(active)longjmp(active->jb,1);abort();
 }
 void n3ds_lift_exit(uint32_t code){exit_code=code;if(active)longjmp(active->jb,2);abort();}
+int n3ds_lift_exit_available(void){return active!=NULL;}
 
 /* ---- per-thread runtime state ------------------------------------------ */
 void n3ds_lift_thread_state_init(N3dsThreadRtState *s) {
@@ -1519,6 +1520,14 @@ static int forces_container(uint32_t addr) {
 
 int n3ds_rt_dispatch(CPU *c,uint32_t addr) {
     call_trace_enter(c, addr);
+    if (addr == 0xffffffffu) {
+        /* The clean-room thread stub returns to -1 when a guest thread body
+         * finishes.  Unwind it as ExitThread(0).  Without this the dispatcher
+         * kept executing at -1 with a consumed stack (measured on the device
+         * after the intro video: `[menu] BAD-DISPATCH -1`, then menu entries
+         * with from=00000002). */
+        if (n3ds_lift_exit_available()) n3ds_lift_exit(0);
+    }
     mem_sample_dispatch();
     /* Fake provider object/vtable addresses (see N3DS_NULL_VTABLE in
      * tesv_slice_main.c).  Some paths call the provider address directly
