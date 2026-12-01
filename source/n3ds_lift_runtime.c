@@ -275,8 +275,14 @@ menu_trace(CPU *c,uint32_t addr){
     static uint64_t menu_t0;
     uint64_t menu_now = host_now_ms ? host_now_ms() : 0;
     if (!menu_t0) menu_t0 = menu_now;
-    fprintf(stderr,"[menu] t=%llums enter %08x from=%08x mode=%u/%u prog=%u inload=%u lstate=%u phase=%u singleton=%08x flag94=%u a0=%08x a1=%08x ecx=%08x\n",
-            (unsigned long long)(menu_now ? menu_now - menu_t0 : 0ull),
+    /* All-32-bit varargs on purpose: a 4-mod-8 caller frame corrupts every
+     * argument after a 64-bit one under AAPCS (measured: a valid dispatch
+     * printed as `enter ffffffff` with garbage t/from/flags).  GNU
+     * force_align_arg_pointer is x86-only and did not change the ARM code. */
+    unsigned long t_ms = (unsigned long)(menu_now ? menu_now - menu_t0 : 0ull);
+    unsigned long t_sec = t_ms / 1000ul;
+    fprintf(stderr,"[menu] t=%lu.%03lums enter %08x from=%08x mode=%u/%u prog=%u inload=%u lstate=%u phase=%u singleton=%08x flag94=%u a0=%08x a1=%08x ecx=%08x\n",
+            t_sec, t_ms % 1000ul,
             (unsigned)addr,(unsigned)from,(unsigned)mode20,(unsigned)mode24,(unsigned)prog,
             (unsigned)(inload&0xffu),(unsigned)(lstate&0xffu),(unsigned)phase,
             (unsigned)sing,(unsigned)(flag94&0xffu),
