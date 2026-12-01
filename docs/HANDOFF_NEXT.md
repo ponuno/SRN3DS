@@ -157,6 +157,53 @@ eviction yet (`out=0`).  The applied lever is to make the swap evict earlier
 (`N3DS_GUEST_TARGET_MB=16`, `N3DS_SWAP_BUDGET_MB=24`, IR 8) so the flush has
 room; that run is in progress.
 
+### Device: rectangle depth clears were refused every frame (16:2x)
+
+The device console showed an endless stream of
+
+```text
+[d3d9] Clear: rectangle depth/stencil clear requires a scissored depth/stencil clear;
+       this backend does not provide a scissored depth/stencil clear
+```
+
+`d9_clear_rects()` required `ops.depth_clear_rect`, which the PICA backend does
+not implement, so every engine depth clear with an explicit rectangle list was
+refused - and logged (an SD write each time).
+
+Fixed:
+
+* a single rectangle that clips to the whole surface now takes the plain
+  full-surface depth clear (identical pixels); a smaller rectangle keeps the
+  named refusal; the colour path does the same via `ops.target_clear`;
+* `Clear` joined the per-method diagnostic cap (64 lines).
+
+New regression case in `tests/d3d9_clear_rect_smoke.c`: a backend with
+`depth_clear_rect == NULL` accepts the full-surface rectangle (and performs one
+full depth clear) and refuses a half-surface one.
+
+### Renderer: the phase gate refused work real D3D9 accepts (16:2x)
+
+Measured on the host cell path with the shader-skip probe off:
+
+* `DrawIndexedPrimitive: no device or the draw is outside BeginScene/EndScene`
+  - the engine issues about **2 draws per frame outside** Begin/EndScene;
+* `SetPixelShaderConstantF: cannot set pixel-shader constants after EndScene`
+  **722,102** times and 400k+ vertex-constant refusals in one run.
+
+Real D3D9 accepts both.  `TESV_D3D9_LATE_STATE=1` now (a) accepts shader
+constants in any phase and (b) opens an implicit scene for draws outside one,
+closing it at Present.  Measured effect on the same run: `outside BeginScene`
+dropped to 5 lines and `after EndScene` to 0, the log fell from ~50-120 MB to
+11 MB, while `draws` stayed at 1/frame and `refused` at ~2/frame - the
+remaining refusals are capability gaps, not phase errors:
+
+* `pixel plan ui.ps.…: pass 0 texture stage 0 is not bound`
+* `indexed draw exceeds the expanded 4,096-vertex limit; a 16-bit menu-indexed backend is required`
+* `menu TEV plan requires per-vertex COLOR0; the declaration has no color`
+
+On the device the switch is on by default; on the host it stays opt-in so the
+existing phase-refusal tests keep their contract.
+
 ### Device milestone: with swap eviction the engine reaches Present (16:1x)
 
 With the swap keys finally effective (`dec01f`, cfg IR 8 MiB,
