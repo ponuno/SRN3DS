@@ -165,6 +165,34 @@ static void acquire(SyncObject *o) {
     default: break;
     }
 }
+/* Bounded semaphore event history.  When a thread blocks forever on a
+ * semaphore whose count is zero, the last operations on that handle name who
+ * last acquired (and therefore who should have released) it. */
+typedef struct { uint8_t op; int32_t count; uint32_t h, thread, caller; } SemEv;
+static SemEv sem_ring[128];
+static unsigned sem_ring_total;
+static void sem_note(uint32_t h, uint8_t op, int32_t count, uint32_t caller) {
+    SemEv *e = &sem_ring[sem_ring_total++ & 127u];
+    e->h = h; e->op = op; e->count = count;
+    e->thread = current_thread; e->caller = caller;
+}
+static void sem_history(uint32_t h) {
+    static uint32_t dumped[8];
+    static unsigned nd;
+    for (unsigned i = 0; i < nd; ++i) if (dumped[i] == h) return;
+    if (nd >= 8u) return;
+    dumped[nd++] = h;
+    unsigned n = sem_ring_total < 128u ? sem_ring_total : 128u;
+    fprintf(stderr, "[sync] sem history h=%03x (%u events, oldest first)\n",
+            (unsigned)h, n);
+    for (unsigned k = 0; k < n; ++k) {
+        SemEv *e = &sem_ring[(sem_ring_total - n + k) & 127u];
+        if (e->h != h) continue;
+        fprintf(stderr, "[sync]   %c count=%ld thread=%u caller=%08x\n",
+                (char)e->op, (long)e->count, (unsigned)e->thread, (unsigned)e->caller);
+    }
+    fflush(stderr);
+}
 /* With no cooperative scheduler an unsatisfied wait cannot be completed by
  * another guest thread, so the honest outcome is a real timed wait; INFINITE
  * would deadlock and traps. */
@@ -198,12 +226,11 @@ static int waitable_ready(uint32_t h) {
 static int wait_set_ready(const uint32_t *h, unsigned n, int all) {
     if (all) {
         for (unsigned i = 0; i < n; ++i) if (!waitable_ready(h[i])) return -1;
-        for (unsigned i = 0; i < n; ++i) { SyncObject *o = obj(h[i]); if (o) acquire(o); }
-        return 0;
-    }
+        for (unsigned i = 0; i < n; ++i) { SyncObject *o = obj(h[i]); if (o) { acquire(o); if (o->kind == OBJ_SEMAPHORE) sem_note(h[i], 'A', o->count, 0); } }
+        return 0;    }
     for (unsigned i = 0; i < n; ++i) {
         SyncObject *o = obj(h[i]);
-        if (o) { if (can_acquire(o)) { acquire(o); return (int)i; } }
+        if (o) { if (can_acquire(o)) { acquire(o); if (o->kind == OBJ_SEMAPHORE) sem_note(h[i], 'A', o->count, 0); return (int)i; } }
         else if (thread_state(h[i], NULL) == 1) return (int)i;
     }
     return -1;
@@ -265,6 +292,14 @@ static uint32_t wait_common_raw(CPU *c, const uint32_t *h, unsigned n, int all,
                                  o->kind == OBJ_EVENT ? "(event)" : "(?)") : "(none)");
                 }
                 fputc('\n', stderr);
+                /* A semaphore at zero with an INFINITE wait is the stall
+                 * signature: print who last acquired/released it. */
+                if (ms == INFINITE_MS)
+                    for (unsigned i = 0; i < n; ++i) {
+                        SyncObject *o = obj(h[i]);
+                        if (o && o->kind == OBJ_SEMAPHORE && o->count == 0)
+                            sem_history(h[i]);
+                    }
             }
         }
         int rc = blocker(h, n, all,
@@ -338,6 +373,7 @@ static void s_CreateSemaphoreA(CPU *c) {
     if (i < 0) FAIL(ERR_NOT_ENOUGH_MEMORY, 0, 4);
     objects[i].count = initial;
     objects[i].maximum = maximum ? maximum : SEM_MAX_DEFAULT;
+    sem_note(WIN32_SYNC_HANDLE_BASE + (uint32_t)i, 'C', initial, 0);
     fprintf(stderr, "[sync] sem create h=%03x caller=%08x thread=%lu\n",
             (unsigned)(WIN32_SYNC_HANDLE_BASE + i), (unsigned)M32(c->r[4]),
             (unsigned long)current_thread);
@@ -372,6 +408,7 @@ static void s_ReleaseSemaphore(CPU *c) {
         RET(0, 3);
     }
     o->count = (int32_t)next;
+    sem_note(A(0), 'R', o->count, (uint32_t)M32(c->r[4]));
     fprintf(stderr, "[sync] release h=%03x count=%ld thread=%lu caller=%08x\n",
             (unsigned)A(0), (long)o->count, (unsigned long)current_thread,
             (unsigned)M32(c->r[4]));
