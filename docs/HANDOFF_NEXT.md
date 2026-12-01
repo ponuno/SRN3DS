@@ -4,6 +4,39 @@ Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
 ## Continuation 2026-12-01 (night): the post-gate NULL is vertex-buffer creation
+
+### Review fixes (2026-12-01 12:xx): scheduler semantics and compressed references
+
+External review of `27c3e89..c004b7fa` found two defects that made earlier
+conclusions unreliable; both are fixed and covered:
+
+* **Scheduler:** `idle_until_deadline()` had an unconditional
+  `if (best - now > 250) return 0;`, which could declare a deadlock while a
+  healthy worker was sleeping toward a later timer.  Reverted: a far finite
+  deadline is waited for again (the virtual clock still jumps to it when
+  enabled).  Regression: `tests/win32_thread_smoke.c` case 7 creates a worker
+  that sleeps 300 ms and only then signals an auto-reset event; main waits
+  `INFINITE` and must wake with `WAIT_OBJECT_0`.  `-Only thread,sync` passes.
+  Consequence: the earlier `t=41.4 s` "deadlock recovery" result is withdrawn -
+  the run may simply have been waiting on a far timer or a blocking host I/O;
+  only the 50 ms cap (`N3DS_SYNC_TIMEOUT_MS`) ever forced progress.
+* **Parsers:** `esm_trim.py` parsed `REFR/ACHR/ACRE` bodies as raw bytes even
+  when the record carried the compressed flag `0x40000` (zlib + u32 size),
+  silently losing `NAME`/`XTEL`.  It now uses one `record_body()` helper for
+  CELL and placed references.  New `tools/esm_trim_compressed_check.py` builds
+  a synthetic compressed REFR and cross-checks `cell_pack.Plugin.body()` versus
+  `esm_trim.record_body()` plus a real-plugin scan; it passes.  Measured: the
+  vanilla `Skyrim.esm` and the three DLC masters contain **0 compressed
+  REFR/ACHR/ACRE** records (only CELL records are compressed), so this fix does
+  not change the current trim output; the re-trim produced 7,324,228 B (the
+  older 7,324,750 B artifact came from an earlier tool/config revision).
+* Methodology note (adopted): a single experiment should change data or
+  runtime, not both, and success must be defined before the run.  The next
+  architectural A/B is one door reference: `REFR 0x00013419` with base
+  `0x00029cb0` and destination `0x00013424`, full master and identical assets,
+  comparing the engine's resolved base/destination for loose versus prepared
+  data.
+
 The long-standing `Guest fault at 00000000` after `gate s0` is solved to the
 next layer.  Measured chain on the host trimmed-master + loose-data path:
 
