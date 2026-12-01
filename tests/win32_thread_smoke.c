@@ -79,10 +79,30 @@ static void body_mutex(CPU *c) {
     }
     ret_stdcall(c, 0);
 }
+/* A far-but-finite timer must be awaited, not mistaken for a deadlock: the
+ * worker sleeps 300 ms and only then signals the event that main waits on. */
+#define EVT (DATA + 0x40)
+static void body_delayed_signal(CPU *c) {
+    win32_thread_sleep(300);
+    uint32_t handle = M32(EVT);
+    uint32_t sp = c->r[4], base = sp - 8;
+    M32(base) = 0xffffffffu;
+    M32(base + 4) = handle;
+    uint32_t addr = win32_sync_resolve("kernel32.dll", "SetEvent");
+    const FnEntry *e = addr ? win32_sync_lookup(addr) : NULL;
+    if (e) {
+        c->r[4] = base;
+        e->fn(c);
+        c->r[4] = sp;
+        M32(DATA + 0x44) = c->r[0];
+    }
+    ret_stdcall(c, 0);
+}
 static const FnEntry table[] = {
     {0x00500000u, body_return}, {0x00501000u, body_exit},
     {0x00502000u, body_fault}, {0x00503000u, body_mutex},
     {0x00504000u, body_stepper}, {0x00505000u, body_tls},
+    {0x00506000u, body_delayed_signal},
 };
 
 int main(void) {
@@ -203,7 +223,21 @@ int main(void) {
     CHECK(M32(STEP_ORDER + 0x40) < 8);
     a[0] = stepper; CHECK(!K(CloseHandle, a, 1) && r == 1);
 
-    /* 7. CloseHandle releases every thread slot. */
+    /* 7. A far-but-finite timer must be awaited, not treated as a deadlock. */
+    a[0] = 0; a[1] = 0; a[2] = 0; a[3] = 0;
+    CHECK(!K(CreateEventA, a, 4) && r >= WIN32_SYNC_HANDLE_BASE);
+    uint32_t evt = r;
+    M32(EVT) = evt; M32(DATA + 0x44) = 0;
+    a[0] = 0; a[1] = 0x10000u; a[2] = 0x00506000u; a[3] = 0; a[4] = 0; a[5] = CONSOLE + 0x160;
+    CHECK(!K(CreateThread, a, 6) && r >= WIN32_THREAD_HANDLE_BASE);
+    uint32_t delayed = r;
+    a[0] = evt; a[1] = 0xffffffffu;
+    CHECK(!K(WaitForSingleObject, a, 2) && r == 0); /* WAIT_OBJECT_0 */
+    CHECK(M32(DATA + 0x44) == 1);                    /* SetEvent succeeded */
+    a[0] = delayed; CHECK(!K(CloseHandle, a, 1) && r == 1);
+    a[0] = evt; CHECK(!K(CloseHandle, a, 1) && r == 1);
+
+    /* 8. CloseHandle releases every thread slot. */
     a[0] = thread; CHECK(!K(CloseHandle, a, 1) && r == 1);
     a[0] = suspended; CHECK(!K(CloseHandle, a, 1) && r == 1);
     a[0] = faulted; CHECK(!K(CloseHandle, a, 1) && r == 1);

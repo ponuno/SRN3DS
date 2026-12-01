@@ -49,6 +49,23 @@ def subrecords(buf):
         p = sp + size
 
 
+def record_body(d, body, rsize, flags):
+    """Decompress a record body when the compressed flag (0x40000) is set.
+
+    The on-disk payload then starts with a u32 uncompressed size followed by a
+    zlib stream.  Both CELL and placed references use this; parsing raw bytes
+    for a compressed REFR silently loses NAME/XTEL.
+    """
+    raw = bytes(d[body:body + rsize])
+    if flags & 0x40000 and len(raw) > 4:
+        try:
+            import zlib
+            return zlib.decompress(raw[4:])
+        except Exception:
+            return b""
+    return raw
+
+
 def cell_records(d):
     """Return (cell_id, ref_ids) for the requested editor id, plus ref data."""
     pos = HEADER + struct.unpack_from("<I", d, 4)[0]
@@ -68,13 +85,7 @@ def cell_records(d):
             continue
         body = pos + HEADER
         if sig == b"CELL":
-            raw = bytes(d[body:body + rsize])
-            if flags & 0x40000 and len(raw) > 4:
-                try:
-                    import zlib
-                    raw = zlib.decompress(raw[4:])
-                except Exception:
-                    raw = b""
+            raw = record_body(d, body, rsize, flags)
             edid = None
             interior = 0
             for ssig, s in subrecords(raw):
@@ -87,7 +98,7 @@ def cell_records(d):
             cur = fid
         elif sig in (b"REFR", b"ACHR", b"ACRE") and cur is not None:
             base = tele = None
-            for ssig, s in subrecords(bytes(d[body:body + rsize])):
+            for ssig, s in subrecords(record_body(d, body, rsize, flags)):
                 if ssig == b"NAME" and len(s) >= 4:
                     base = struct.unpack_from("<I", s, 0)[0]
                 elif ssig == b"XTEL" and len(s) >= 4:

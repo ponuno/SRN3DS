@@ -828,10 +828,6 @@ static int idle_until_deadline(void) {
     if (!any) return 0;
     uint64_t now = win32_thread_now_ms();
     if (best > now) {
-        /* No runnable thread and the earliest timer is far away: nothing can
-         * change state until then, so let the caller's deadlock path recover
-         * instead of sleeping in 50 ms chunks. */
-        if (best - now > 250u) return 0;
         if (vclock_enabled()) {
             vclock_ms = best;
         } else {
