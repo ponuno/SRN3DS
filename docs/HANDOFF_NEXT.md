@@ -577,6 +577,47 @@ was observed at 4.7 s / 5.6 s late in a ~50-minute run, so the tracer base is
 reset at some re-init - use the event order and the counters, not `t=`, across
 re-inits.
 
+### 3600 s result: 4232 s inside the init, then a guest OOM (21:4x)
+
+The full callee order and the measured cost:
+
+```text
+00649820  t=506.859 s
+00644e50  t=506.863 s
+006470d0  t=3676.320 s
+0064b720/0064b640/0064f0c0/00bbaa90/0064e9d0/00ba7b40/00bbedc0/
+00bbb1d0/00649520/00648f20/00648f70   t=4688.69..4738.94 s
+0078a0a0  t=4738.945 s          <- returns from 0x649820
+00690f90  t=4746.219 s
+008e1950  t=5641.559 s
+00691410  t=5641.584 s          -> spawns the task
+00699960  t=5641.657 s
+00699100  t=5641.658 s
+release h=504 count=1 thread=9 caller=00a59851
+```
+
+`0x649820` costs 4232.086 s (~70 min) on the device; the host no-cap cost is
+166.766 s, so the device is ~25.4x slower there (37x with the capped host run).
+`release h=505` stays 0.
+
+Then the run dies on guest memory:
+
+```text
+[guest] backing nomem: calloc used=41737323 limit=96468992 … page=4194304 swap=182
+Guest fault at 004b6560: guest memory backing failed: out of memory
+[thread] id=9 start=00a4b4a0 terminated without returning (Guest fault …)
+```
+
+The `slab_backed/base` fields are garbage (`base=0`, `page=4194304`), so the
+faulting slab pointer is suspicious, but the immediate cause is a failed 4 KiB
+`calloc` - host heap exhaustion again, now after ~35.6 MiB of I/O and 304,400
+presented frames (`draws=0`, `holder=541d4a10`, `cell=0 inload=1`).
+
+Next device profile to try: lower `N3DS_GUEST_TARGET_MB` (12) and raise
+`N3DS_SWAP_BUDGET_MB` (32) so more guest pages are compressed instead of
+resident; also worth checking whether the `base=0/page=4194304` slab is a real
+bug in the page-back path (s invalid) rather than plain heap pressure.
+
 ### Runtime fix: a thread body returning to -1 now exits the thread (18:5x)
 
 `n3ds_rt_dispatch()` was executing `0xffffffff` as guest code.  The clean-room
