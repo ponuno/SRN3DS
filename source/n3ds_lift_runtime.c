@@ -1526,7 +1526,15 @@ int n3ds_rt_dispatch(CPU *c,uint32_t addr) {
          * kept executing at -1 with a consumed stack (measured on the device
          * after the intro video: `[menu] BAD-DISPATCH -1`, then menu entries
          * with from=00000002). */
-        if (n3ds_lift_exit_available()) n3ds_lift_exit(0);
+        if (n3ds_lift_exit_available()) {
+            static unsigned logged;
+            if (logged < 16u) {
+                ++logged;
+                fprintf(stderr, "[thread] guest thread body returned to -1; exiting the thread\n");
+                fflush(stderr);
+            }
+            n3ds_lift_exit(0);
+        }
     }
     mem_sample_dispatch();
     /* Fake provider object/vtable addresses (see N3DS_NULL_VTABLE in
