@@ -451,11 +451,13 @@ Host trace (aligned, `hostorder2`) names the caller of the init callback:
 [sync] release h=504 count=1 thread=12 caller=00a59851
 ```
 
-`0xa4bb02` lies in `0xa4bad0`, the **loader thread body** (thread start
-`0xa4b4a0` calls `0xa4bad0`).  So on the host a loader thread runs the init
-callback and the pool gets its first task.  On the device the loader threads are
-created (`h=607/608 start=00a4b4a0`) but evidently never reach `0xa4bb02`;
-`0xa4bad0` was added to the trace (`a1b36a1`) to confirm that.
+`0xa4bb02` lies in `0xa4bad0`, a small helper that calls the object's virtual
+init method (`call [eax+4]` at `0xa4bb00`), i.e. `0x699960` **is** that virtual
+method; the helper itself is called from the loader thread body (thread start
+`0xa4b4a0`).  So on the host a loader thread runs the init callback and the pool
+gets its first task.  On the device the loader threads are created
+(`h=607/608 start=00a4b4a0`) but evidently never reach `0xa4bad0`; it was added
+to the trace (`a1b36a1`) to confirm that.
 
 `dec01u` (coherent trace, 700 s): no `ffffffff` row any more, `t=` values are
 sane, but `00699960` = 0, `00699100` = 0, `release h=504` = 0, `Present`
