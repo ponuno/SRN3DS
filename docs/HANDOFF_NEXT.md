@@ -416,20 +416,25 @@ with `from=00000002` (a stack word, not a return address).  `ad33948` prints the
 stack at that dispatch (`[menu] BAD-DISPATCH -1 esp=… d0..d7`) to identify which
 thread returned without exiting.
 
-### Trace contradiction: -1 row without the BAD-DISPATCH line (19:3x)
+### Trace contradiction resolved: it was a garbled vararg print (19:5x)
 
-In `dec01r` (fresh install, fresh logs, object verified to contain both strings)
-the old-format `[menu] t=… enter ffffffff from=00000002` row prints, but the
-`[menu] BAD-DISPATCH` line that sits immediately after the row in
-`menu_trace()` does not.  The address filter should also have rejected
-`0xffffffff` before the row, so the row's provenance is inconsistent with the
-linked code.  The check was moved to the top of `menu_trace()` (before the
-filter, `bb3b131`) so a -1 dispatch cannot slip past it; `dec01s` also verifies
-the strings in the linked ELF/NCCH, not only in the object file.
+`dec01s` (check moved before the filter) still prints no `BAD-DISPATCH`, while
+the `enter ffffffff` row remains - and that row is corrupted in **every** field
+(`t=` underflow, `from=00000002`, nonsense `flag94`, zero `a0/a1/ecx`).  That is
+the known AAPCS vararg bug: `menu_trace()` prints a 64-bit `t=` first, and a
+4-mod-8 stack garbles every argument after it.  So the row was a **valid
+dispatch printed from a misaligned frame**, not a dispatch to `-1`; the address
+filter correctly passed the real address and the top-of-function `-1` check
+correctly did not fire.
 
-Independently of that curiosity, the device still never enters `0x699100` (the
-pool post) and never releases `h=504`, while the host enters `0x699960` →
-`0x699100` right after the intro.
+`menu_trace()` now carries `__attribute__((force_align_arg_pointer))`
+(`2137b03`), so post-intro trace lines are trustworthy.  Consequences: the
+earlier "thread returned to -1" theory is withdrawn (the exit fix stays as a
+guarded correctness measure but is not the device blocker), and the
+`t=` underflow was never a clock problem.
+
+The real open question is unchanged: the device never enters `0x699960` /
+`0x699100`, so the pool post never happens.
 
 ### Runtime fix: a thread body returning to -1 now exits the thread (18:5x)
 
