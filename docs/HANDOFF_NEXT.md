@@ -162,6 +162,12 @@ next layer.  Measured chain on the host trimmed-master + loose-data path:
     threads blocked" into a **single `WAIT_TIMEOUT` for the current waiter**
     instead of aborting.  This breaks the cycle once, without polling every
     wait; a run with it (no `N3DS_SYNC_TIMEOUT_MS`) is in progress.
+  - measured result of that scheduler fix: it does **not** unstick the stall.
+    The run freezes at guest `t=41.4 s` (log stops, zero faults, 500 `Present`
+    frames before it), so the stall is not the `block_current` deadlock path
+    or the main-thread hand-off; it is most likely a blocking host I/O call
+    (ReadFile) or a wait that never enters the scheduler.  The 50 ms cap stays
+    the only workaround that keeps the run moving, at a large speed cost.
   - `TESV_AUTO_ENTER_MS` gained `TESV_AUTO_ENTER_EVERY_MS` (periodic real
     VK_RETURN through `g.down[]`/DirectInput, `source/win32_input.c`) for the
     case where the loading screen does poll input and a dialog must be
