@@ -1340,9 +1340,9 @@ static void s_CreateThread(CPU *c) {
         static unsigned created;
         if (created < 24u) {
             ++created;
-            fprintf(stderr, "[thread] CreateThread h=%03x start=%08x flags=%u suspends=%u\n",
+            fprintf(stderr, "[thread] CreateThread h=%03x start=%08x flags=%u suspends=%u caller=%08x\n",
                     (unsigned)t->handle, (unsigned)t->start, (unsigned)flags,
-                    (unsigned)t->suspends);
+                    (unsigned)t->suspends, (unsigned)M32(c->r[4]));
             fflush(stderr);
         }
     }

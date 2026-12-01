@@ -319,6 +319,32 @@ and the object is freed only when the last handle closes (`be7da9f`); the
 openable, last close frees).  A `dec01l` run tests whether this changes the
 loading stall.
 
+Result (`dec01l`): the refcount path is not exercised on the device - every
+`close` was a full free, and `h=50c` was create -> close -> create, not two
+live handles.  The stall is unchanged (`h=504`/`h=505` releases 0, starter
+blocked, six workers suspended, `Present` 312 lines all `draws=0 tries=0`,
+io 29.0 MiB, `holder=0 inload=1`).
+
+### Host vs device thread creation (18:0x)
+
+`CreateThread` now logs the guest caller (`M32(c->r[4])`).  Host cell path:
+
+```text
+h=600..605 start=00a5b000 caller=00a5b106   (6 pool workers, suspended)
+h=606      start=00a5ac30 caller=00a5b13a   (pool starter)
+h=607/608  start=00a4b4a0 caller=00a4b53b   (loader workers)
+h=609      start=00f4f240 caller=00f5010e   (suspended, high-text renderer)
+h=60a..60c start=00a4b4a0 caller=00a4b53b
+```
+
+Device (same CIA family, `dec01l`): only `h=600..605`, `h=606`, `h=607/608`.
+**The `0xf4f240` thread (caller `0xf5010e`) is never created, and the device
+never spawns the extra `0xa4b4a0` loader threads.** On the host that renderer
+thread is what posts the pool gate (`release h=504 ... caller=00a59851`), which
+is exactly the post the device never gets.  So the divergence is upstream of the
+renderer: the start-up path that creates the `0xf4f240` thread is not reached
+while main waits on its loader completion (`0x50c`).
+
 ### Device: rectangle depth clears were refused every frame (16:2x)
 
 The device console showed an endless stream of
