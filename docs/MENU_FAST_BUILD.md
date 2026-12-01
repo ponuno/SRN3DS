@@ -7,14 +7,14 @@ is built with `tools/build.ps1 -Mode tesv -MemProfile 96x24`: it boots the real
 `TESV.exe` under the lifted x86 runtime and runs the engine's own startup,
 menu and cell-load code. The SD tree follows `docs/CIA_INSTALL.md` section 4.
 
-**Measured status (2026-12-01 15:27):** the `dec01c` CIA on the BSA tree with
-`N3DS_IR_CACHE_MB=12` (and `dec01b` at 16 MiB) removes the IR block fault
-(`evicted=0`), but the engine then stops at a guest memory backing failure:
-`41c8a000` at 12 MiB / `41c92000` at 16 MiB, `guest_used≈55.8 MB`,
-`app_region=178 MiB free=51 MiB`, watchdog `io=23.2/23.3 MiB`. StartMenu and
-Present remain 0; the cell-probe flag is active but no Present occurs. The
-loose tree was aborted for `FindNextFileA`/`io=0.0MiB`. No menu/frame is
-claimed. See "December 2026" below.
+**Measured status (2026-12-01 22:30):** the `0x649820` "stall" was a time-window
+artifact. In the 3600 s run (process continued past the budget) the device
+traverses `0x649820` → `0078a0a0` → `00690f90` → `008e1950` → `00691410` →
+`00699960` → `00699100`, and posts `release h=504` from thread 9. `0x649820`
+costs **4232 s (~70.5 min)**, about 25x the host no-cap run. After the pool
+start the run faults at `004b6560` with guest backing OOM. 3047 `Present` lines,
+last `frame=304400 draws=0 tries=0`; `[cellprobe]` `holder=541d4a10 cell=0
+inload=1`; io=35.6 MiB. No menu/frame is claimed.
 
 **This is NOT the `menu_frame`/PICA diagnostic harness.** The artifact formerly
 called "fast menu" (`Skyrim_N3DS_menu_frame_fastmenu*.3dsx`/CIA) is
@@ -206,6 +206,26 @@ unresolved-import list), not a menu frame. The harness result is not used here.
 | caps-only | 1,795,520 B, SHA-256 `48fb23651448bdc89a2c011e0d95b4dcbb1c46b2caec493d92d7701d439ff665` | `26b94e31.app`, 1,765,888 B, SHA-256 `f0fa976a87734cff04b3523b8bf03b3b203825e70e188361b9e19fc4a988ac54` | ELF 14,662,456 B, SHA-256 `6ca95f829d79df4c3f9c2075a46d7357c524478e3935c106307f77d339d1c97d`; built 12:40:21; source `431e3fd4…` |
 | dec01b (current source) | 1,797,568 B, SHA-256 `47a1a0f24ddf8c096b42bb2270c3824de3dc5f25f29430248ad2a5a31127eb68` | `24bd3eed.app`, 1,767,936 B, SHA-256 `1b7d1b1d541a828e22764b5ff7b3bd00dd42671073425aa916122fc05e525b44` | ELF 14,672,008 B, SHA-256 `42071aa97c99b38044521ac1f37ad1b113310c0a7ff250dfc0025426d74fb32b`; built 14:43:16; source `e2c0f7d4…` |
 | dec01c (current HEAD 742d7dc) | 1,799,616 B, SHA-256 `18bc32584204b3b0bfc40d4d62313d9be8b579ce1f225cab97641c7574c572bb` | `7f0c5f7b.app`, 1,769,984 B, SHA-256 `a2307dc0b25da390f68e0d0dd47a91fb5ca1067b2df593dc5bea73c84326ac51` | ELF 14,683,752 B, SHA-256 `7b2ade79b00868a9e462f6707519611d1013b030ab5e0d5a13410886639c11da`; built 15:24:44; source `2903e337…` |
+| dec01d (HEAD 6f9d936) | 1,800,128 B, SHA-256 `7d727ca5abfcf444bab40e672b3c0773a8b7d779b37dd0ccc0860ea3c871b92c` | `781e49a5.app`, 1,770,496 B, SHA-256 `f841cb59e7c1596eec0330dec8a1544d598ae0ee5ffe518c5e8e4c1d6aa2bbc7` | ELF 14,687,432 B, SHA-256 `e232056193da8f4feef7faf53a5d8051f3b5343bbbf915a363619f6ee8c1c79c`; built 15:42:12; source `246424c0…` |
+| dec01e (HEAD 2f683c6) | 1,800,640 B, SHA-256 `e96b4936f5687bb2e7cdb0f8852051f89f361837eb869d01e6b8f4c2cea8b86b` | `62666f3e.app`, 1,771,008 B, SHA-256 `d33f39c64f732582cda2230d189b18dd2dfd4766e8bdaa9968daea1b8b384056` | ELF 14,689,060 B, SHA-256 `7bf468291d6cd4db97f90859be8aaf5d7875f121548786883466fcd15b8bc83a`; built 15:51:32; source `16216544…` |
+| dec01f (HEAD d7867d2) | 1,799,616 B, SHA-256 `d44b323a4ac720c168b86091e525ba492b9995690d1ca7e8a2da576d5896cde7` | `56b815f5.app`, 1,769,984 B, SHA-256 `d62c4a5eb3bea471ef5910755fd078ad2ec1e164125d313e8b686f1118ed0434` | ELF 14,654,708 B, SHA-256 `93a0db55508e9be245b073b9971a9d25010165f933d15eb9276f4aa6a46bc642`; built 16:04:41; source `a1797ad6…` |
+| dec01g (HEAD 91e0480, includes 95a7ec3) | 1,800,640 B, SHA-256 `543a252db45c2d13902bca529882275c7725334abf3708c80cb906a92f28c966` | `77713063.app`, 1,771,008 B, SHA-256 `39f4a9260a5efece243f70c309f0837eba5de0422d5d693fd53b63af19aef1d3` | ELF 14,660,836 B, SHA-256 `68547f7f16c09de8b95c7d2979df402434d39a234d4b42fb51e9536f02dbe67b`; built 16:26:59; source `7e6cf5f1…` |
+| dec01h (HEAD c976aa0, includes 5822ce2) | 1,800,640 B, SHA-256 `e4e9e0bebbd0f1319e42112f1c847a9e1fc4050b699a265b6bd138b5ae21a6bb` | `67883add.app`, 1,771,008 B, SHA-256 `b9b2d027a2eabb02256a1f29f744bd2e6d738be05bce1a280d8a85107294d75a` | ELF 14,660,952 B, SHA-256 `23a49993b837a7a10f00665fd84e31de412bdf5b5c9150f00474eda7c7871308`; built 16:39:45; source `a0e4eefa…` |
+| dec01i (HEAD 3890071) | 1,800,640 B, SHA-256 `44eafaf41078db96e498d81267fc54348234258de2fb3bcade27160651cdc9e3` | `570e781e.app`, 1,771,008 B, SHA-256 `03942fd26fe0fe8297a9d284abe536d9caab0b84cff3bd8a3ae3a97fa76495a1` | ELF 14,665,468 B, SHA-256 `1c0e128820d1e07862bbd965ad91de90caf7330859b92c7c51d9a68a1e2cf3b4`; built 17:04:44; source `48f9af4a…` |
+| dec01j (HEAD 255231e) | 1,800,640 B, SHA-256 `a9a47d1c2ff4ea527dd01ce95021b69686e217a28aa3f22e5d36ecd5e483baef` | `058c5bb1.app`, 1,771,008 B, SHA-256 `fa4ce180e2273f84e113a7526b2b4830c917123c9c4b85b38c1af706726977a9` | ELF 14,665,620 B, SHA-256 `f7861035801d187b7e5fe9541ce48e241f52e8a676f9d21ec8e337538f0bb77c`; built 17:20:29; source `7b627f9e…` |
+| dec01k (HEAD ce7b197; tree f02bb3d) | 1,801,152 B, SHA-256 `35053ba86ba7fc16787ef59f60b949790b8bc6ebef35e7488a5bb3b37f628d99` | `41ca3568.app`, 1,771,520 B, SHA-256 `801e4d6a79ae5d35546dfb787f617649d966964b36717e41adbb988a797d6150` | ELF 14,665,792 B, SHA-256 `4b1919c046e3595ec3b2e97923286a41ec2bca1eedfd6bd0bfa08ac06112b019`; built 17:37:35; source `a6848cbe…` |
+| dec01l (HEAD be7da9f) | 1,801,152 B, SHA-256 `49593e4736d622cad4daced8759d6fa8d26e6fc6b84fa5108850126fffa43590` | `108d1bb8.app`, 1,771,520 B, SHA-256 `cb5a1fe4e7a461ec1f3ec5113e1745b993b6b2897e405f998023a67e14c5afef` | ELF 14,666,096 B, SHA-256 `94a26b9f9e1e3dd8498b5ab7fc0b7fb45702e301acca5dc98ca2b35e4740f550`; built 17:52:10; source `857c79a6…` |
+| dec01m (HEAD d75c8cf) | 1,801,152 B, SHA-256 `74a8031f36f1033f8aeabe5f282358c190994eb97c118fd25fc35074328e5007` | `7ce85e2b.app`, 1,771,520 B, SHA-256 `3a060b786770717e45425dba5849ff41f55126e8447f6283d1cc6116d8abaf1f` | ELF 14,666,972 B, SHA-256 `d2e8d1dac15e7c4ac85d9ac30b17c1ed303a24a5cb3c540b4dcfc46f658e9dc0`; built 18:15:39; source `3c23c586…` |
+| dec01n (HEAD 2a6bc07) | 1,801,152 B, SHA-256 `01e5e2e91323a779e89a8c50f224942cd6d5d19396dc513db580230c9bb51ca1` | `7efd6486.app`, 1,771,520 B, SHA-256 `130f0ba1328199408a962cb94564bab938331168fc3b7b437f13713e3dc0a743` | ELF 14,667,752 B, SHA-256 `47be52feea125e23e61579b8e9e78ce78ee6058a82b456b83727d22880e35b94`; built 18:26:05; source `828b742c…` |
+| dec01o (HEAD 28fec8c) | 1,801,152 B, SHA-256 `3efde3ae27df1f4c544ab772fe73cb6295fd6cc01c87bfce5c8782cd6ff536f4` | `75f55ed4.app`, 1,771,520 B, SHA-256 `579d46b74f916bad1aa9792eca2909696c6128d3d5d16723e24ada0b0dcab66b` | ELF 14,668,196 B, SHA-256 `d24a75e04b0a1e452398681f80a9fbfb2ae8a32a1c3c441dde8f8387b52f535e`; built 18:37:12; source `156d36ed…` |
+| dec01q (HEAD 36a469f; tree 8a2451d) | 1,801,664 B, SHA-256 `740801df7c2926d2db0a713887e61ecd13a23b6898a070d99aea0d3171ca35e6` | `30110c2b.app`, 1,772,032 B, SHA-256 `749c77ca05f242af9312b818211fec8b5552670078d29c4729030f7843e541d8` | ELF 14,669,516 B, SHA-256 `9f85aa0493097835d3128abd2b48185c9043ff06212bb3344da1066a99fda978`; built 18:59:50; source `ba837e5e…` |
+| dec01r (HEAD 72df938; tree 665e7ac) | 1,801,664 B, SHA-256 `a939eedf2b59671d67793acc27a7faf0dedb354c0a9fcb1e263b382f6e001b4f` | `44a8359e.app`, 1,772,032 B, SHA-256 `896ea7463c45efe3957863c7590786b290f7d37092e6bbda2a3352d9783d95a5` | ELF 14,669,208 B, SHA-256 `654b7188cab923c3ec68027ceeda4d96a53b5f9dfc030660278eee3f5f2dee18`; built 19:09:12; source `bd6c0f9d…` |
+| dec01s (HEAD bb3b131) | 1,801,664 B, SHA-256 `1ce92834ed607d66b6521b28ea264e13e634455b3d3c0e5997be464bffc79604` | `02766e7a.app`, 1,772,032 B, SHA-256 `1b5a91aa3eaf1a5660ad3c6359b03211bf0a22d3f17be3f7f791ff3a83d81ddb` | ELF 14,669,472 B, SHA-256 `370ed5f30b55e66a31a569496dcd0b1bb47415869f46eff4627e67aad595ea7e`; built 19:35:43; source `378c04ad…` |
+| dec01t (HEAD 9eaf85a) | 1,801,664 B, SHA-256 `d595d42a842cfcd135066d663bdaf947f1167884df5e82b9d530ce7ce912c527` | `7fc274e0.app`, 1,772,032 B, SHA-256 `1b5a91aa3eaf1a5660ad3c6359b03211bf0a22d3f17be3f7f791ff3a83d81ddb` | ELF 14,669,476 B, SHA-256 `42d6909be392749f11da5a0ef36d7862ce9abd1d7520be306f9bf617e1bbe7c8`; built 19:53:58; source `e094e20e…`; `.text` byte-identical to dec01s |
+| dec01u (HEAD 3726827) | 1,801,664 B, SHA-256 `a11c5941c5cfffda3961811000a32f82cd52e252ff9cb97fc02cd2b7df53cd14` | `6cb55790.app`, 1,772,032 B, SHA-256 `867b18c6f884f96e7278040c17c7a81cdaf331b4a15bc0bee941b9035264639e` | ELF 14,669,504 B, SHA-256 `01bd144e78baaf85eda18dd2b6da54cb21680927eb8aa15037881c714a72e26c`; built 19:56:58; source `8b79f3ff…` |
+| dec01v (HEAD 5f448c1) | 1,801,664 B, SHA-256 `abf58def8073be7fc48889cc99ab977ca79946f6b65660e68d7c0b99b3ee5088` | `67ec579a.app`, 1,772,032 B, SHA-256 `becd6525c1444a03aa259235b1c5e3a667869d8b123ab00de4b98f3e7a62761d` | ELF 14,669,432 B, SHA-256 `22de56df7f05c1d45831a73c677b559f2f355a42e2d655ee3e54d1195cd036c1`; built 20:04:44; source `cda4716e…` |
+| dec01x (HEAD 4754bf0) | 1,802,176 B, SHA-256 `7287434bbe702285a115524da3d241492d2b51c1a6c4fef467b563cf2bc6a5fd` | `5449038e.app`, 1,772,544 B, SHA-256 `f1ede0f9b9b96ca83978b03d325a0d6c9f76f6ba52867e839a404b31e955537f` | ELF 14,675,016 B, SHA-256 `1b7796942abc2ff241b6e427647b0d401dff647763ab57861a02d5aaf01fbb60`; built 20:24:12; source `0b541edc…` |
+| dec01y (HEAD d035c9c) | 1,802,176 B, SHA-256 `e5b572cd8acbc57acdd126a5abf32354154490a4b1fe677f6624e2fc126ab903` | `532c3c1b.app`, 1,772,544 B, SHA-256 `ec2e9c8623ff4fd15a2e5680f7ef2b22f408d61f3eaae3cd9002601183bd0464` | ELF 14,675,012 B, SHA-256 `0477f12384e6888468380776f30f34e2cbcc7a5ef464a96f9ac790e28938f094`; built 20:41:09; source `92cb8994…` |
 | fast tree | — | same `26b94e31.app` (no reinstall) | Data: 73,489 files, 7,543,692,767 B; `Skyrim.esm` 7,324,358 B, SHA-256 `f7b6025a720475013bce4f2e521948035ceb3b05516037e58e936afe707d0084` |
 
 The fast tree uses the loose `E:\harness_loose_ok2\Data` copy, the trimmed
@@ -395,6 +415,1039 @@ line was captured. Watchdog tail: `io=23.2MiB frames=0 draws=0 ip=00f52e8a
 last_call=00f52e30`. 32 MiB was not run, per instruction; the stop is guest
 memory backing, not the IR cache.
 
+### BSA tree, dec01c, 8 MiB diagnostic (IR block; `[ir] decode failed:` absent)
+
+Run 15:36:37–15:38:28 on `7f0c5f7b.app`, both caps flags plus cell-probe,
+`N3DS_IR_CACHE_MB=8`:
+
+```text
+[cfg] N3DS_IR_CACHE_MB=8
+[probe] cell probe flag present: presenter reads the cell tuple
+Guest fault at 009c9fad: IR: block does not fit the decode cache
+run rc=1
+guest_used=60128363 steps=2000000000
+app_region=178 MiB free=51 MiB
+IR cache: blocks=62353 bytes=8380488 hits=89128423 misses=62354 evicted=8380488 gap_entries=37476
+```
+
+Watchdog tail: `io=26.1MiB frames=0 draws=0 ip=009c9fad last_call=00f56c95`.
+`[menu] enter 00876f60` = 0; `[d3d9] Present` = 0; no `[cellprobe]` line (no
+Present). The expected verbatim `[ir] decode failed: arena_flush rc=… used/cap
+… idx_full=…` line was **not printed**: a search of every captured log for
+`decode failed`, `arena_flush`, `idx_full`, and `[ir]` found none. The fault is
+the execution-cache block-fit path (`ir_exec.c:1775`, generic
+`IR: block does not fit the decode cache`), not the `ir_decode.c` arena-flush
+path the new diagnostic covers. The new line therefore does not explain this
+failure; the next instrumentation must be at the `ir_exec` block-fit path. No
+other cache sizes were tried.
+
+### BSA tree, dec01d, 8 MiB (new diagnostics: no line printed)
+
+Run 15:43:12–15:45:07 on `781e49a5.app`, both caps flags plus cell-probe,
+`N3DS_IR_CACHE_MB=8`:
+
+```text
+[cfg] N3DS_IR_CACHE_MB=8
+[probe] cell probe flag present: presenter reads the cell tuple
+Guest fault at 009c9d3a: IR: block does not fit the decode cache
+run rc=1
+guest_used=60128363 steps=2000000000
+app_region=178 MiB free=51 MiB
+IR cache: blocks=62363 bytes=8381032 hits=89058594 misses=62364 evicted=8381032 gap_entries=37326
+```
+
+Watchdog tail: `io=26.1MiB frames=0 draws=0 refused=0 tries=0 ip=009c9d3a
+last_call=ff0001d0`. `[menu] enter 00876f60` = 0; `[d3d9] Present` = 0; no
+`[cellprobe]` line.
+
+**No new `[ir]` line printed.** The captured stderr has no
+`[ir] fetch refused:`, no `[ir] decode failed after retries:`, and no
+`[ir] decode failed: arena_flush …` line; a search of every captured log for
+`[ir]`, `fetch refused`, `after retries`, and `arena_flush` found none. The ELF
+does contain the new strings (`fetch refused`, `decode failed after retries`,
+`arena_flush rc=`), so the build has the instrumentation; the runtime refusal
+path did not reach those log statements. The only engine evidence is the generic
+`Guest fault` at `ir_exec.c:1775`, with the 8 MiB cache fully evicted
+(`evicted=8381032`, `gap_entries=37326`). The next instrumentation must be the
+generic `rt_unimpl` call/fetch-return itself (or the caller's block-fit
+condition), not another cache size.
+
+### BSA tree, dec01e, 12 MiB (swap_block backing OOM)
+
+Run 15:52:11–15:53:21 on `62666f3e.app`, both caps flags plus cell-probe,
+`N3DS_IR_CACHE_MB=12`:
+
+```text
+[cfg] N3DS_IR_CACHE_MB=12
+[guest] backing nomem: swap_block used=55774315 limit=96468992 slab_backed=46243840 base=40000000 page=7307 swap=1
+Guest fault at 41c8b000: guest memory backing failed: out of memory
+[swap] enabled=1 out=0 in=0 live=0/33554432 ratio=0.00 resident=7321 target=8192 dropped=0 fail(nomem=1 budget=0 incompressible=0 unsafe=0 reissued=0)
+[mem] pages: first-touch 11308 (anon 7318, file 3990), dirty-written 0, decommitted 48, evicted 0 (clean 0), reloads 3, failures 1
+run rc=1
+guest_used=55774315 steps=2000000000
+app_region=178 MiB free=51 MiB
+IR cache: blocks=53850 bytes=7078640 hits=48153187 misses=53850 evicted=0 gap_entries=9823
+```
+
+Watchdog tail: `io=23.2MiB frames=0 draws=0 refused=0 tries=0 ip=00f52e8a
+last_call=00f52e30`. `[menu] enter 00876f60` = 0; `[d3d9] Present` = 0; no
+`[cellprobe]`. The new line names the cause: **`swap_block`**, with swap enabled
+(`swap=1`) and `fail(nomem=1)`. No menu/frame is claimed.
+
+### BSA tree, dec01e, 8 MiB (early arena_flush)
+
+Run 15:53:47–15:55:42 on `62666f3e.app`, both caps flags plus cell-probe,
+`N3DS_IR_CACHE_MB=8`:
+
+```text
+[cfg] N3DS_IR_CACHE_MB=8
+[ir] decode failed: early arena_flush rc=-1 used=8380424 cap=8388608 blocks=62373 live=73 evicted=8380424 (009f5a56)
+Guest fault at 009f5a56: IR: block does not fit the decode cache
+run rc=1
+guest_used=60128363 steps=2000000000
+app_region=178 MiB free=51 MiB
+IR cache: blocks=62373 bytes=8380424 hits=89199110 misses=62374 evicted=8380424 gap_entries=37402
+```
+
+Watchdog tail: `io=26.1MiB frames=0 draws=0 refused=0 tries=0 ip=009f5a56
+last_call=009f0f70`. `[menu] enter 00876f60` = 0; `[d3d9] Present` = 0; no
+`[cellprobe]`.
+
+The named IR8 cause is the **early arena flush**: `rc=-1`, `used=8380424` of
+`cap=8388608`, `live=73`, `evicted=8380424`. This is the previously silent early
+branch; it fires immediately before the generic `Guest fault`. No menu/frame is
+claimed.
+
+### BSA tree, dec01f, IR8 + swap 24/16 (partial)
+
+Run 16:05:27–16:26:39, stopped for dec01g. Both caps flags + cell-probe:
+
+```text
+[cfg] N3DS_IR_CACHE_MB=8
+[cfg] N3DS_GUEST_TARGET_MB=16
+[cfg] N3DS_SWAP_BUDGET_MB=24
+[swap] enabled: compressed_budget=24 MiB resident_target=16 MiB
+[d3d9] Present: frame=70900 draws=0 refused=0 tries=0 rc=0x0
+[menustate] frame=283800 singleton=00000000 flag94=0 view=00000000 view+10=00000000
+```
+
+StartMenu 0; 712 `Present` lines, last `frame=70900 draws=0 refused=0 tries=0`;
+no fault; io=33.0 MiB. The swap fix works (`24/16`) and the early
+flush/OOM stops are gone, but the run still presents with 0 draws. Partial run,
+stopped early.
+
+### BSA tree, dec01g, IR8/16/24 + Clear/late-state (partial)
+
+Run 16:27:59–16:34:25, stopped for the sync-key probe. Same caps/cell flags:
+
+```text
+[cfg] N3DS_IR_CACHE_MB=8
+[cfg] N3DS_GUEST_TARGET_MB=16
+[cfg] N3DS_SWAP_BUDGET_MB=24
+[swap] enabled: compressed_budget=24 MiB resident_target=16 MiB
+Clear: refusal count = 0
+[d3d9] Present: frame=17400 draws=0 refused=0 tries=0 rc=0x0
+[cellprobe] frame=17000 holder=00000000 cell=00000000 ws=00000000 grid=00000000 singleton=00000000 view=00000000 inload=1 latch=0
+```
+
+Last movie `Interface/LoadingMenu.swf`; `[menu] enter 00876f60` = 0; no fault;
+io=27.8 MiB. The Clear fallback/cap works (0 `Clear:` refusal lines) and the
+late-state default is active, but `draws=0`/`tries=0`; the cell probe is all
+zero with `inload=1`. Partial run, stopped early.
+
+### Sync-timeout cfg probe (key ignored)
+
+Probe 16:35:04–16:35:44 with `N3DS_SYNC_TIMEOUT_MS=50` in the cfg:
+
+```text
+[cfg] ignored 1 line(s): unknown key, malformed, or over the 48-entry capacity (applied 9)
+```
+
+There is no `[cfg] N3DS_SYNC_TIMEOUT_MS=50` line and no `[sync] ... WAIT_TIMEOUT`
+lines. The key is read by `source/win32_sync.c:241` via `getenv`, but it is **not
+in the `n3ds_env_cfg.c` supported_keys allowlist**; the device cfg cannot set it.
+The 1800 s sync run was not started. Testing the host sync-timeout workaround on
+device needs an allowlist entry (or another device env path) and a rebuild. No
+menu/frame is claimed.
+
+### BSA tree, dec01h, sync50 (applied; fault 00000000; much slower)
+
+The allowlist fix is in this build. Run 16:40:21–16:41:11 (50 s), stopped by the
+guest fault:
+
+```text
+[cfg] N3DS_IR_CACHE_MB=8
+[cfg] N3DS_GUEST_TARGET_MB=16
+[cfg] N3DS_SWAP_BUDGET_MB=24
+[cfg] N3DS_SYNC_TIMEOUT_MS=50
+[swap] enabled: compressed_budget=24 MiB resident_target=16 MiB
+[sync] block thread=8 n=1 all=0 ms=4294967295 caller=00a5ac42 h=504(sem)
+Guest fault at 00000000: unmapped guest memory
+run rc=1
+guest_used=30936171 steps=2000000000
+app_region=178 MiB free=51 MiB
+IR cache: blocks=45772 bytes=5823968 hits=30717066 misses=45772 evicted=0 gap_entries=1235
+```
+
+Watchdog tail: `io=0.2MiB frames=0 draws=0 refused=0 tries=0 ip=00a4edf3
+last_call=00f996e3 blocks=32255793`. StartMenu 0; `Present` 0; no
+`[cellprobe]`; no menu name.
+
+`N3DS_SYNC_TIMEOUT_MS=50` is applied (`[cfg]` line, no ignored line), but there
+are **0 `WAIT_TIMEOUT` lines** in 830 `[sync]` lines, and the logged semaphore
+wait still says `ms=4294967295`. The timeout cap did not fire before the null
+fault. The run is much slower than dec01g: dec01g had io=27.8 MiB and 177
+`Present` lines at 5 minutes, while dec01h read only 0.2 MiB and produced 0
+Present before faulting at `00000000`. No menu/frame is claimed.
+
+### BSA tree, dec01i, semaphore history (600 s)
+
+Cfg: IR8, `N3DS_GUEST_TARGET_MB=16`, `N3DS_SWAP_BUDGET_MB=24`,
+`TESV_DUMP_AFTER_MS=300000`, no sync timeout.
+
+```text
+[sync] block thread=8 n=1 all=0 ms=4294967295 caller=00a5ac42 h=504(sem)
+[sync] sem history h=504 (6 events, oldest first)
+[sync]   C count=0 thread=1 caller=00000000
+```
+
+There is **no `A` or `R` event for h=504**, and no `[sync] release h=504` line
+anywhere in the run. The dump at 300 s:
+
+```text
+[hang] current=9 last_call=00c3ed90 ir_ip=00c3ede3 live_threads=9
+[hang] main id=1 state=ready handle=000 ... note=Wait caller=00b9f1ba a0=0000050c a1=00000001 ms=4294967295
+[hang] thread id=8 state=blocked handle=606 start=00a5ac30 esp=1cc3ffa4 ... wait_n=1 all=0 timed=0 status=-1 wait=504 note=Wait caller=00a5ac42 a0=00000504 a1=00000001 ms=4294967295
+[hang] thread id=9 state=running handle=607 start=00a4b4a0 ... irc_depth=13 ... note=Sleep caller=00401755
+[hang] sync 0x504 semaphore name="-" count=0 max=1
+```
+
+For comparison, `h=50c` has `C count=0 thread=1`, then a
+`[sync] release h=50c count=1 thread=10 caller=00b9da1c` and close; `h=535`/`537`
+have releases from thread 1 (`caller=006f3ee5`). Those waits are satisfied; only
+**0x504 is never released**.
+
+Run result: 321 `Present` lines, last `frame=31800 draws=0 refused=0 tries=0`;
+StartMenu 0; no fault; io=29.2 MiB; no `tries` progress. The h=504 semaphore was
+created at count 0 by thread 1, has no acquire event and no release from anyone;
+thread 1 is still live (`main id=1`), thread 8 is blocked on it, thread 9 runs and
+blocks/io keep advancing. The missing release is therefore on **0x504**, not on
+0x50c/535/537. No menu/frame is claimed.
+
+### BSA tree, dec01j, semaphore creator (400 s)
+
+Cfg unchanged: IR8, `N3DS_GUEST_TARGET_MB=16`, `N3DS_SWAP_BUDGET_MB=24`,
+`TESV_DUMP_AFTER_MS=300000`, no sync timeout. HEAD `255231e` added the creator
+caller and initial/max counts.
+
+Every create line from the run:
+
+```text
+[sync] sem create h=500 caller=010196a2 thread=1 initial=0 max=1
+[sync] sem create h=501 caller=00caee07 thread=1 initial=0 max=20
+[sync] sem create h=502 caller=00caee07 thread=1 initial=0 max=20
+[sync] sem create h=503 caller=00caee07 thread=1 initial=0 max=20
+[sync] sem create h=504 caller=00a5b071 thread=1 initial=0 max=1
+[sync] sem create h=505 caller=00a5b0b3 thread=1 initial=0 max=2147483647
+[sync] sem create h=506 caller=0075d046 thread=1 initial=0 max=40
+[sync] sem create h=507 caller=00a5b26b thread=9 initial=0 max=1
+[sync] sem create h=508 caller=0069c01d thread=1 initial=0 max=100
+[sync] sem create h=509 caller=0069c05f thread=1 initial=0 max=100
+[sync] sem create h=50a caller=00b9f125 thread=1 initial=0 max=1
+[sync] sem create h=50b caller=00b9f133 thread=1 initial=0 max=1
+[sync] sem create h=50c caller=00b9f18b thread=1 initial=0 max=1
+[sync] sem create h=50c caller=00a5b26b thread=1 initial=0 max=1
+[sync] sem create h=535 caller=006f3cff thread=1 initial=0 max=1
+[sync] sem create h=536 caller=006f3d0c thread=1 initial=0 max=1
+[sync] sem create h=537 caller=006f3cff thread=1 initial=0 max=1
+[sync] sem create h=538 caller=006f3d0c thread=1 initial=0 max=1
+[sync] sem create h=539 caller=00f5059a thread=1 initial=0 max=1
+```
+
+The `h=504` history has still only the create record:
+
+```text
+[sync] sem history h=504 (6 events, oldest first)
+[sync]   C count=0 thread=1 caller=00a5b071
+```
+
+The 300 s dump is unchanged (`live_threads=9`):
+
+```text
+[hang] current=9 last_call=ff0000dc ir_ip=00a51d1a live_threads=9
+[hang] main id=1 state=ready ... note=Wait caller=00b9f1ba a0=0000050c a1=00000001 ms=4294967295
+[hang] thread id=8 state=blocked handle=606 start=00a5ac30 ... wait_n=1 all=0 timed=0 status=-1 wait=504 note=Wait caller=00a5ac42 a0=00000504 a1=00000001 ms=4294967295
+[hang] sync 0x504 semaphore name="-" count=0 max=1
+```
+
+Run result: 179 `Present` lines, last `frame=17600 draws=0 refused=0 tries=0`;
+StartMenu 0; no fault in the run window; io=27.7 MiB. No menu/frame is claimed.
+
+#### Creator `0xa5b071`
+
+The create site is inside the constructor at `0xa5b050`, called once by the
+singleton factory at `0xa59930`:
+
+```text
+a59943: pushl $0x6
+a59945: movl  $0x1b8b1d0, %ecx
+a5994a: calll 0xa5b050                 ; global pool, 6 threads
+a5994f: pushl $0x1063990               ; exit handler -> 0xa5abb0
+a59954: calll 0xf520bc                ; atexit
+```
+
+Constructor (verbatim, raw bytes omitted):
+
+```text
+a5b05c: pushl $0x0
+a5b05d: pushl $0x1
+a5b05f: movl  %ecx, %esi
+a5b061: pushl $0x0
+a5b062: pushl $0x0
+a5b063: movl  $0x110dc44, (%esi)
+a5b069: movb  %bl, 0x4(%esi)
+a5b06c: movb  %bl, 0x5(%esi)
+a5b06f: calll *%edi                     ; CreateSemaphoreA(0, 0, 1, 0)
+a5b071: movl  %eax, 0x8(%esi)           ; h=504 start gate
+a5b074: movl  0x14(%esp), %eax
+a5b078: movl  %ebx, 0xc(%esi)
+a5b07b: movl  $0x1, 0x10(%esi)
+a5b082: movl  $0x110dd1c, (%esi)
+a5b088: movl  %ebx, 0x14(%esi)
+a5b08b: cmpl  $0x6, %eax
+a5b08e: jbe   0xa5b095
+a5b090: movl  $0x6, %eax
+a5b095: movl  %eax, 0x18(%esi)
+a5b098: pushl %ebp
+a5b099: leal  0x54(%esi), %eax
+a5b09c: pushl %eax
+a5b09d: movl  %ebx, 0x1c(%esi)
+a5b0a0: movb  %bl, 0x50(%esi)
+a5b0a3: calll *0x106b068                ; InitializeCriticalSection(this+0x54)
+a5b0a9: pushl $0x0
+a5b0aa: pushl $0x7fffffff
+a5b0af: pushl $0x0
+a5b0b0: pushl $0x0
+a5b0b1: calll *%edi                     ; CreateSemaphoreA(0, 0, INT_MAX, 0)
+a5b0b3: movl  %eax, 0x26c(%esi)         ; h=505 work semaphore
+a5b0b9: xorl  %eax, %eax
+a5b0bb: leal  0x6c(%esi), %edi
+a5b0be: movl  $0x40, %ecx
+a5b0c3: rep stosl %eax, %es:(%edi)      ; 64-slot queue at +0x6c
+...
+a5b0f2: leal  0x18(%edi), %ecx
+a5b0f5: pushl %ecx
+a5b0f6: pushl $0x4                     ; CREATE_SUSPENDED
+a5b0f8: pushl %esi
+a5b0f9: pushl $0xa5b000                ; worker entry
+a5b0fe: pushl $0x0
+a5b0ff: pushl $0x0
+a5b100: calll *0x106b27c               ; CreateThread x6 (suspended)
+...
+a5b126: leal  0xc(%esp), %edx
+a5b12a: pushl %edx
+a5b12b: pushl $0x0
+a5b12c: pushl %esi
+a5b12d: pushl $0xa5ac30                ; starter entry
+a5b132: pushl $0x0
+a5b133: pushl $0x0
+a5b134: calll *0x106b27c               ; CreateThread (running)
+```
+
+Starter thread `0xa5ac30` — its only job is to gate and release the workers:
+
+```text
+a5ac31: movl  0x8(%esp), %ebx
+a5ac35: movl  0x8(%ebx), %eax           ; h=504
+a5ac39: pushl $-0x1
+a5ac3b: pushl %eax
+a5ac3c: calll *0x106b158                ; WaitForSingleObject(h504, INFINITE)
+a5ac42: testl %eax, %eax
+a5ac44: jne   0xa5ac50                  ; timeout: skip the decrement
+a5ac46: leal  0xc(%ebx), %ecx
+a5ac4a: calll *0x106b154                ; InterlockedDecrement(this+0xc)
+a5ac50: ...
+a5ac65: calll *%ebp                     ; ResumeThread, one per worker
+a5ac72: pushl $0x0
+a5ac74: calll *0x106b278                ; ExitThread(0)
+```
+
+Worker entry `0xa5b000` loops on the pool, and the pool's process path waits on
+`h=505`:
+
+```text
+a5b020: pushl $0x1
+a5b022: pushl $0x0
+a5b024: movl  %esi, %ecx
+a5b026: calll 0xa5ae90                  ; pool->process(0, 1)
+a5b02b: pushl $0x1
+a5b02d: calll *%edi                     ; Sleep(1)
+...
+a5ae9d: movl  0x26c(%ebp), %eax         ; h=505
+a5aea3: pushl $-0x1
+a5aea5: pushl %eax
+a5aea6: calll *0x106b158                ; WaitForSingleObject(h505, INFINITE)
+```
+
+#### What the function does / where the release should be
+
+- The constructor does **not** release `h=504`. It creates the start gate and
+  the work semaphore, initializes the critical section and the 64-slot queue,
+  creates **six suspended workers** (`0xa5b000`, `pushl $0x4`), and creates the
+  starter thread (`0xa5ac30`).
+- The matching release is expected *later*, from the pool's start/enqueue path,
+  not from the constructor. But in this module the only `ReleaseSemaphore`
+  call sites are:
+  - `0xa5adca` (`AddTask`): releases `this+0x26c` (`h=505`);
+  - `0xa5acab` (shutdown): releases `this+0x26c` (`h=505`);
+  - `0xa5984d` and `0xa5afb9`: release `+0x8` of a **different** object
+    (a per-thread/start semaphore), not the pool's `+0x8`.
+- No site releases the pool's `+0x8`. That is why `h=504` stays at count 0, the
+  starter thread never resumes the six workers, and the run keeps the workers
+  suspended (`suspends=1` in dec01i/dec01j dumps) and `draws=0`.
+
+#### Which subsystem
+
+The `0xa5b050` class has no RTTI (`vtable 0x110dd1c`, `vtable-4` is the literal
+`*.*`, not a COL). It is a **global background worker-pool/task-queue singleton**
+created once at `0x1b8b1d0` with 6 threads and used by background-task producers.
+Examples: `0x581e50` (CellMopp/Havok path) and `0x603546`
+(NavMeshObstacleManager) call `0xa59930` and then submit an object via
+`0xa59700`/`0xa59650`/`0xa59680`. The pool dispatches queued objects under
+`+0x54` and runs them on the six workers.
+
+This is **not** the RTTI `BSTaskManager`: `.?AVBSTaskManager@@` has vtable
+`0x111d814` and constructor `0xaf9010`, and that constructor creates
+`BSTaskManagerThread` objects (`.?AVBSTaskManagerThread@@`, vtable `0x111d7ac`)
+with `CreateEventA` plus a semaphore created with **initial=1, max=1** at
+`+0x34`. The `0xa5b050` pool is a distinct, RTTI-less lower layer. No menu or
+draw is claimed.
+
+### BSA tree, dec01k, sync cap re-check (50 ms)
+
+Cfg: IR8, `N3DS_GUEST_TARGET_MB=16`, `N3DS_SWAP_BUDGET_MB=24`,
+`N3DS_SYNC_TIMEOUT_MS=50`, `TESV_DUMP_AFTER_MS=300000`, no other sync key.
+The cap line is now printed, exactly once:
+
+```text
+[cfg] N3DS_SYNC_TIMEOUT_MS=50
+[sync] INFINITE waits capped at 50 ms
+```
+
+There is no explicit `WAIT_TIMEOUT` log line in the shim. The capped waits are
+visible instead in the block/repeat pattern (400-line block log cap):
+
+```text
+[sync] block thread=8 n=1 all=0 ms=4294967295 caller=00a5ac42 h=504(sem)   (1x)
+[sync] block thread=2 n=1 all=0 ms=4294967295 caller=00a5aeac h=505(sem)   (68x)
+[sync] block thread=3 ... h=505(sem)                                       (67x)
+[sync] block thread=4/5/6/7 ... h=505(sem)                                 (66x each)
+```
+
+Note: the block lines still print the original `ms=4294967295`; the cap is
+applied at the blocker call, not in the log line. The repeated lines are the
+guest re-issuing the wait after each returned timeout.
+
+`thread 8` is **gone** from the 300162 ms dump — it returned from the capped
+`h=504` wait, ran `ResumeThread` on all six workers, and called `ExitThread(0)`:
+
+```text
+[hang] current=1 last_call=00a50620 ir_ip=00a5063b live_threads=6
+[hang] main id=1 state=running handle=000 ... irc_depth=0
+[hang] thread id=2 state=blocked handle=600 start=00a5b000 ... wait_n=0 timed=1 ... note=Sleep caller=00a5b02f a0=00000001 ms=1
+... (same for threads 3..7)
+[hang] thread id=8 state=exited handle=606 start=00a5ac30 ... seq=3610 note=Wait caller=00a5ac42 a0=00000504 a1=00000001 ms=4294967295
+[hang] sync 0x504 semaphore name="-" count=0 max=1
+[hang] sync 0x505 semaphore name="-" count=0 max=2147483647
+```
+
+There is no thread 10 in this run (`live_threads=6`: main + six workers; the
+starter exited). There are **0** `[sync] release h=504` and **0**
+`[sync] release h=505` lines, so the 399 worker waits on `h=505` can only have
+returned by timeout. The dump's `count=0` for both semaphores confirms it.
+
+Result: **0 `Present` lines**, `frames=0 draws=0 refused=0 tries=0`;
+`[cellprobe]` 0 lines; io=0.2 MiB; StartMenu `00876f60` count 0. The run ended
+with `Guest fault at 00000000: unmapped guest memory` **after** the 300 s dump;
+the engine log records `run rc=1`, `guest_used=30936171`, `steps=2000000000`
+(the ARM-step budget), and the last watchdog beat is `t=493s host=408388ms
+frames=0 draws=0 tries=0 io=0.2MiB`. No menu/frame is claimed.
+
+Interpretation: the read-once bug is fixed — the cfg is applied before the wait
+and the line is printed. But the 50 ms cap is still unusable: it converts the
+`h=504` deadlock into a **premature pool start**. The starter times out, resumes
+all six suspended workers, and exits; the six workers then spin on the empty
+`h=505` queue (50 ms timeout + `Sleep(1)`), the main thread never reaches
+`Present`, io collapses from ~28 MiB to 0.2 MiB, and the guest ends in a null
+fault at the step budget. Retrying the deadlock is not the fix; the pool's
+missing start release is.
+
+### BSA tree, dec01l, handle refcount (600 s)
+
+Cfg: IR8, `N3DS_GUEST_TARGET_MB=16`, `N3DS_SWAP_BUDGET_MB=24`,
+`TESV_DUMP_AFTER_MS=300000`, **no** `N3DS_SYNC_TIMEOUT_MS`.
+
+```text
+[cfg] N3DS_IR_CACHE_MB=8
+[cfg] N3DS_GUEST_TARGET_MB=16
+[cfg] N3DS_SWAP_BUDGET_MB=24
+[cfg] TESV_DUMP_AFTER_MS=300000
+```
+
+`SyncObject.handles` is now refcounted, so a close of one handle must not free a
+named object while another handle exists. In this run the new line never
+printed:
+
+```text
+[sync] close h=... (handles left ...)    -> 0 lines
+[sync] open h=...                        -> 0 lines
+```
+
+The h=50c repetition is **create, full close, create**, not two live handles:
+
+```text
+[sync] sem create h=50c caller=00b9f18b thread=1 initial=0 max=1
+[sync] close h=50c kind=2 name="-" obj=0x6fda18 thread=1
+[sync] sem create h=50c caller=00a5b26b thread=1 initial=0 max=1
+```
+
+Both are unnamed (`name="-"`) and the first is fully closed before the second
+create reuses the slot. There are 11 close lines in the run and all are full
+frees; no object ever had `handles > 1`. The refcount semantics are correct but
+this run does not exercise them.
+
+Releases are still zero:
+
+```text
+[sync] release h=504   -> 0
+[sync] release h=505   -> 0
+[sync] block thread=8 n=1 all=0 ms=4294967295 caller=00a5ac42 h=504(sem)   (1x)
+[sync] block thread=1 ... h=50c ...                                       (1x)
+[sync] block thread=11/12 ... h=535/537 ...                               (3x)
+```
+
+The 300005 ms dump is the unchanged start-gate picture:
+
+```text
+[hang] current=1 last_call=00f52317 ir_ip=00f52317 live_threads=9
+[hang] main id=1 state=running ... note=Wait caller=00b9f1ba a0=0000050c a1=00000001 ms=4294967295
+[hang] thread id=2 state=ready ... suspends=1 ...        (3..7 same: ready, suspends=1)
+[hang] thread id=8 state=blocked ... wait_n=1 all=0 timed=0 status=-1 wait=504 note=Wait caller=00a5ac42 a0=00000504 a1=00000001 ms=4294967295
+[hang] thread id=9 state=ready ... note=Sleep caller=00401755
+[hang] thread id=10 state=ready ... note=Sleep caller=00b9ef30 a0=00000001 ms=1
+[hang] sync 0x504 semaphore name="-" count=0 max=1
+[hang] sync 0x505 semaphore name="-" count=0 max=2147483647
+```
+
+Result: 312 `Present` lines, last `frame=30900 draws=0 refused=0 tries=0`;
+`[cellprobe]` 62 lines, last
+`frame=30500 holder=00000000 cell=00000000 ws=00000000 grid=00000000 singleton=00000000 view=00000000 inload=1 latch=0`;
+StartMenu `00876f60` count 0; io=29.0 MiB; no fault. Last watchdog beat
+`frames=30912 draws=0 tries=0`.
+
+The refcount fix changes nothing for this stall: `h=504` is still never posted,
+so the starter thread still waits forever, the six workers stay suspended
+(`suspends=1`), `h=505` is never posted (no task reaches the pool), and
+`draws`/`tries` stay 0. No menu/frame is claimed.
+
+### BSA tree, dec01m, intro/loader trace (300 s)
+
+Cfg unchanged: IR8, `N3DS_GUEST_TARGET_MB=16`, `N3DS_SWAP_BUDGET_MB=24`,
+`TESV_DUMP_AFTER_MS=300000`, no sync timeout.
+
+Device trace, every target line:
+
+```text
+[menu] t=304585ms enter 00b9a9d0 from=00b9f1ad mode=0/0 prog=0 inload=0 lstate=0 phase=0 singleton=00000000 flag94=0 a0=00000001 a1=00000000 ecx=5427fe40
+[menu] t=304585ms enter 00b9f760 from=00b9aa7a mode=0/0 prog=0 inload=0 lstate=0 phase=0 singleton=00000000 flag94=0 a0=00000001 a1=00000000 ecx=540b1dd8
+[menu] t=466659ms enter 00f500f0 from=0069db81 mode=2/2 prog=0 inload=1 lstate=0 phase=0 singleton=00000000 flag94=0 a0=010cd560 a1=00000000 ecx=543eabd8
+[menu]   str1272b38=010cd560 "BGS_LOGO.BIK"
+```
+
+Counts: `00b9a9d0` 1, `00b9f760` 1, `00f500f0` 1, `00f4f240` **0**,
+`0069db7c` **0**, `str1272b38=` 1.
+
+Host vs device:
+
+| point | host | device |
+|---|---|---|
+| `00b9a9d0` (first) | 19.084 s | 304.585 s |
+| `00b9f760` | 19.084 s | 304.585 s |
+| `00f500f0` | 22.865 s | 466.659 s |
+| `00f4f240` (thread start) | 22.865 s | **not traced** (created in dec01n) |
+| `00b9a9d0` (second, `from=00b9b680`) | 23.165 s | **never** |
+
+So the device **does get past the first loader handshake and reaches
+`0xf500f0`** (162 s after `b9f760`, vs 3.8 s on the host). The decision string is
+**not empty**: `010cd560 "BGS_LOGO.BIK"`, the same pointer/text as the host, so
+the conditional call was taken. The device does **not** trace an entry at
+`0xf4f240` (dec01n's `[thread] CreateThread h=60b start=00f4f240` shows the
+thread object is created), and never reaches the second `b9a9d0`.
+
+The 300 s dump still shows the same pool state:
+
+```text
+[hang] timed device dump after 300000 ms
+[hang] current=9 last_call=00a51c20 ir_ip=00a51c6e live_threads=8
+[hang] main id=1 state=ready ...
+[hang] thread id=2 state=ready ... suspends=1      (3..7 same: ready, suspends=1)
+[hang] thread id=8 state=blocked ... wait_n=1 all=0 timed=0 status=-1 wait=504 note=Wait caller=00a5ac42 a0=00000504 a1=00000001 ms=4294967295
+[hang] thread id=9 state=running ... irc_depth=18 ... note=Sleep caller=00401755
+[hang] sync 0x504 semaphore name="-" count=0 max=1
+```
+
+Result: 86 `Present` lines, last `frame=8300 draws=0 refused=0 tries=0`;
+`[cellprobe]` 17 lines, last
+`frame=8000 holder=00000000 cell=00000000 ws=00000000 grid=00000000 singleton=00000000 view=00000000 inload=1 latch=0`;
+StartMenu `00876f60` count 0; io=26.9 MiB; no fault. Last watchdog beat
+`frames=8351 draws=0 tries=0`.
+
+Interpretation: the intro logo is not the renderer, and this trace does not
+implicate it as the missing renderer. But the device is **not skipping** the
+logo either: the string is `"BGS_LOGO.BIK"`, `0xf500f0` is entered, and no
+`0xf4f240` entry is traced (dec01n shows the thread is created, so this is a
+trace-entry gap, not a create failure), so the second handshake never returns.
+Because the logo is skippable, the next clean experiment is to force
+`0x1272b38` empty and check whether the second `b9a9d0` appears; the permanent
+`0x504` start-gate block at 300 s is unchanged. No menu/frame is claimed.
+
+### BSA tree, dec01n, CreateThread logging (600 s)
+
+Cfg unchanged. Every `[thread] CreateThread` line from the run (success log
+capped at 24; there are 12):
+
+```text
+[thread] CreateThread h=600 start=00a5b000 flags=4 suspends=1 caller=00a5b106
+[thread] CreateThread h=601 start=00a5b000 flags=4 suspends=1 caller=00a5b106
+[thread] CreateThread h=602 start=00a5b000 flags=4 suspends=1 caller=00a5b106
+[thread] CreateThread h=603 start=00a5b000 flags=4 suspends=1 caller=00a5b106
+[thread] CreateThread h=604 start=00a5b000 flags=4 suspends=1 caller=00a5b106
+[thread] CreateThread h=605 start=00a5b000 flags=4 suspends=1 caller=00a5b106
+[thread] CreateThread h=606 start=00a5ac30 flags=0 suspends=0 caller=00a5b13a
+[thread] CreateThread h=607 start=00a4b4a0 flags=0 suspends=0 caller=00a4b53b
+[thread] CreateThread h=608 start=00a4b4a0 flags=0 suspends=0 caller=00a4b53b
+[thread] CreateThread h=609 start=00a4b4a0 flags=0 suspends=0 caller=00a4b53b
+[thread] CreateThread h=60a start=00a4b4a0 flags=0 suspends=0 caller=00a4b53b
+[thread] CreateThread h=60b start=00f4f240 flags=4 suspends=1 caller=00f5010e
+```
+
+No `FAILED` line. The logo thread **is** created (`h=60b`, `start=00f4f240`,
+`caller=00f5010e` = inside `0xf500f0`), and the video stub completes:
+
+```text
+[sync] release h=539 count=1 thread=13 caller=00f4fc61
+```
+
+The trace points remain:
+
+```text
+[menu] t=308363ms enter 00b9a9d0 from=00b9f1ad ...
+[menu] t=308363ms enter 00b9f760 from=00b9aa7a ...
+[menu] t=470752ms enter 00f500f0 from=0069db81 ... a0=010cd560 ...
+```
+
+Immediately after the video, the two anomalies appear:
+
+```text
+[menu] t=68946251009228800ms enter ffffffff from=00000002 mode=2/0 prog=1 inload=0 ...
+[menu] t=31319176400338944ms enter 00a4e31e from=00000002 ...
+[menu] t=46675849147056128ms enter 006f4045 from=00000002 ...
+```
+
+So the earlier CreateThread-failure hypothesis is disproved: the logo thread is
+created and the Bink stub releases `h=539`. `Present` then restarts at
+`frame=1` and climbs (last `frame=22100`), but still
+`draws=0 refused=0 tries=0`; `[cellprobe]` stays all zero with `inload=1`;
+io=28.2 MiB; StartMenu 0. No menu/frame is claimed.
+
+The `t=` underflow and the `enter ffffffff from=00000002` dispatch are real and
+reproducible, and happen right after the logo completes.
+
+### BSA tree, dec01o, pool-post trace (700 s)
+
+Cfg unchanged (IR8 / 16 / 24, dump 300000, no sync). Target ordering:
+
+```text
+[menu] t=24301ms enter 0069d1d0 from=00f56836 mode=0/0 prog=0 inload=0 ...
+[menu] t=308930ms enter 00b9a9d0 from=00b9f1ad ...
+[menu] t=308931ms enter 00b9f760 from=00b9aa7a ...
+[menu] t=469931ms enter 00f500f0 from=0069db81 ... a0=010cd560 ...
+[menu] t=68946251009228800ms enter ffffffff from=00000002 ...
+[menu] t=31319176400338944ms enter 00a4e31e from=00000002 ...
+[menu] t=46675849147056128ms enter 006f4045 from=00000002 ...
+```
+
+Counts: `00699100` **0**, `0069d1d0` 1, `00b9a9d0` 1, `00b9f760` 1,
+`00f500f0` 1, `00f4f240` 0 (the thread is created per `dec01n`; the entry trace
+does not fire).
+
+**`0x699100` is never entered on the device.** It is the function that calls
+the pool post at `0x699212`, so the post is never reached:
+
+```text
+[sync] release h=504   -> 0
+[sync] release h=505   -> 0
+```
+
+The `dec01o` dump still shows thread 8 blocked on `0x504` and the six workers
+suspended; the main thread is running at `0x00f55c72` at 300 s (inside the
+intro/loader region). The logo thread is created and the video stub completes
+(`h=60b`, `release h=539 thread=13 caller=00f4fc61`), `Present` restarts at
+`frame=1`, but the run then hits the same underflow/`ffffffff` dispatch instead
+of reaching `0x699100`.
+
+Result: 293 `Present` lines, last `frame=29000 draws=0 refused=0 tries=0`;
+`[cellprobe]` 59 lines, last
+`frame=29000 holder=00000000 cell=00000000 ws=00000000 grid=00000000 singleton=00000000 view=00000000 inload=1 latch=0`;
+StartMenu `00876f60` 0; io=28.9 MiB; no fault. No menu/frame is claimed.
+
+Next: the failed dispatch (`enter ffffffff from=00000002`) after the video is
+the only event between the completed intro and the never-entered `0x699100`;
+trace/fix that dispatch, or find the caller path that should reach `0x699100`.
+
+### dec01q build check (36a469f)
+
+The `dec01q` artifact chain was verified before re-running:
+
+```text
+ELF    9f85aa0493097835d3128abd2b48185c9043ff06212bb3344da1066a99fda978
+source ba837e5e6c44ef4fb68e246d47843446182fdc3f78807358cbea8646513e5756
+CIA    740801df7c2926d2db0a713887e61ecd13a23b6898a070d99aea0d3171ca35e6
+NCCH   749c77ca05f242af9312b818211fec8b5552670078d29c4729030f7843e541d8 (30110c2b.app)
+```
+
+The source tree was `8a2451d` (docs-only over `36a469f`), i.e. **not** before
+`36a469f`. `build_dec01q/n3ds_lift_runtime.o` (18:59:23) contains both new
+strings, and `n3ds_rt_dispatch` has the `bl n3ds_lift_exit` path. So a
+pre-`36a469f` artifact does not explain the old log line.
+
+The `dec01q` device log (fresh evidence, one boot marker) still had:
+
+```text
+[menu] t=68946251009228800ms enter ffffffff from=00000002 ...
+[sync] release h=504   -> 0
+[sync] release h=505   -> 0
+```
+
+with **0** `[menu] BAD-DISPATCH` and **0** `[thread] guest thread body returned
+to -1` lines; `00699100` was never entered. Present 166, last `frame=16300`,
+`draws=0`/`tries=0`; `[cellprobe]` all zeros with `inload=1`; io=27.6 MiB.
+
+### BSA tree, dec01r, 72df938, fresh install (700 s)
+
+To rule out a stale title/log, the old `0f0d5900` title dir was renamed, the
+`Skyrim_N3DS*.log` files were deleted (remaining 0), and `dec01r` was installed
+fresh:
+
+```text
+ELF    654b7188cab923c3ec68027ceeda4d96a53b5f9dfc030660278eee3f5f2dee18
+source bd6c0f9dcf7ebb6a32f28307dbff04dda7ccb77118bd2492414b0f4665a9b6bd
+CIA    a939eedf2b59671d67793acc27a7faf0dedb354c0a9fcb1e263b382f6e001b4f
+NCCH   896ea7463c45efe3957863c7590786b290f7d37092e6bbda2a3352d9783d95a5 (44a8359e.app)
+```
+
+Counts from the fresh run:
+
+```text
+[thread] guest thread body returned to -1   -> 0
+[menu] BAD-DISPATCH                          -> 0
+[menu] ... enter ffffffff                    -> 1
+[menu] ... enter 00699530                    -> 0
+[menu] ... enter 00699100                    -> 0
+[sync] release h=504                         -> 0
+[sync] release h=505                         -> 0
+```
+
+Ordering:
+
+```text
+[menu] t=323272ms enter 00b9a9d0 from=00b9f1ad ...
+[menu] t=323272ms enter 00b9f760 from=00b9aa7a ...
+[menu] t=485577ms enter 00f500f0 from=0069db81 ... a0=010cd560 ...
+[menu] t=68946251009228800ms enter ffffffff from=00000002 ...
+[menu] t=31319176400338944ms enter 00a4e31e from=00000002 ...
+[menu] t=46675849147056128ms enter 006f4045 from=00000002 ...   (repeats)
+```
+
+The context around the logo is unchanged:
+
+```text
+[thread] CreateThread h=60b start=00f4f240 flags=4 suspends=1 caller=00f5010e
+[guest] SetThreadName ... tid=0000000d: continue execution
+[thread] resume h=60b prev=1 now=0 state=1
+[menu] t=68946251009228800ms enter ffffffff from=00000002 ...
+[bink] _BinkOpen@8 'Data\Video\BGS_LOGO.BIK' ... empty clip
+[sync] release h=539 count=1 thread=13 caller=00f4fc61
+[d3d9] Present: frame=1 ...
+```
+
+So the exit log never prints, even though the artifact contains it and the
+install is fresh. The `-1` dispatch still occurs, and `00699530`/`00699100` are
+still never entered: the new exit path is **not on this dispatch route** (or the
+compiler-split trace path prints the entry without reaching the exit check).
+
+Result: 286 `Present` lines, last `frame=28300 draws=0 refused=0 tries=0`;
+`[cellprobe]` 57 lines, last
+`frame=28000 holder=00000000 cell=00000000 ws=00000000 grid=00000000 singleton=00000000 view=00000000 inload=1 latch=0`;
+StartMenu `00876f60` 0; io=28.9 MiB; no fault. The 300 s dump has
+`live_threads=7`, main running at `0x00a50620`, starter thread 8 blocked on
+`0x504`, workers 2–7 ready with `suspends=1`; there is **no thread stuck at
+`0xffffffff`**. No menu/frame is claimed.
+
+### BSA tree, dec01s, BAD-DISPATCH at the top (700 s)
+
+`bb3b131` moves the `addr == 0xffffffff` check to the top of `menu_trace()`,
+before the address filter. Build check:
+
+- ELF `dist\Skyrim_N3DS_tesv_dec01s\...elf` contains both strings
+  (`BAD-DISPATCH`, `guest thread body returned to -1`).
+- `menu_trace.part.0` starts with `cmn r1, #1` and branches to the
+  BAD-DISPATCH block at `0x19f628`.
+- The installed NCCH's `.code` is **encrypted** (ExHeader compressed flag clear,
+  raw string scan finds neither the new strings nor old control strings), so a
+  plaintext NCCH byte check is not possible. The CIA manifest records
+  `elf_sha256=370ed5f3…`; the `.code` size changed to `0x193880` (from
+  `0x1938a8` in dec01r), so the code section was rebuilt. NCCH installed into a
+  fresh title dir, logs deleted first.
+
+Device counts:
+
+```text
+[menu] BAD-DISPATCH              -> 0
+[thread] ... returned to -1      -> 0
+[menu] ... enter ffffffff        -> 1   (line 2339)
+[menu] ... enter 00699960        -> 0
+[menu] ... enter 00699100        -> 0
+[sync] release h=504             -> 0
+[sync] release h=505             -> 0
+```
+
+Ordering:
+
+```text
+[menu] t=486447ms enter 00b9a9d0 from=00b9f1ad ...
+[menu] t=486447ms enter 00b9f760 from=00b9aa7a ...
+[menu] t=649065ms enter 00f500f0 from=0069db81 ... a0=010cd560 ...
+[menu] t=68946251009228800ms enter ffffffff from=00000002 ...
+```
+
+No eight-dword stack dump is produced because BAD-DISPATCH still does not
+print. The `enter ffffffff` row carries the same corrupted fields as before
+(underflowed `t=`, `from=00000002`, nonsense `flag94`). With the check now at
+the top of `menu_trace`, a real `addr == 0xffffffff` would print BAD-DISPATCH
+before anything else. It does not, so the `ffffffff` text is most likely a
+**corrupted trace field** rather than a genuine `-1` dispatch target; the real
+corruption remains the guest stack/trace state (`from=2`) after the intro.
+
+Result: 271 `Present` lines, last `frame=26800 draws=0 refused=0 tries=0`;
+`[cellprobe]` 54 lines, last
+`frame=26500 holder=00000000 cell=00000000 ws=00000000 grid=00000000 singleton=00000000 view=00000000 inload=1 latch=0`;
+StartMenu `00876f60` 0; io=28.7 MiB; no fault. No menu/frame is claimed.
+
+The pool post is still missing: `00699960` and `00699100` are never entered, and
+`h=504`/`h=505` are never released.
+
+### dec01t: force_align_arg_pointer is x86-only
+
+`dec01t` was built from `9eaf85a` (docs-only over the attribute change), but the
+linked `.text` is **byte-identical** to `dec01s`
+(`CE5DBEFB…`, 1,773,396 B; installed NCCH also identical
+`1b5a91aa…`). `force_align_arg_pointer` does not change the ARM code, and the
+`printf` varargs are in the compiler-split `menu_trace.part.0`, which has no
+alignment prologue. The run was stopped early; it tells us nothing new.
+
+### BSA tree, dec01u, all-32-bit menu row (700 s)
+
+`3726827` removes the 64-bit vararg: `t=` is printed as
+`%lu.%03lums` from two 32-bit values. Artifact: CIA `a11c5941…`, ELF
+`01bd144e…`, NCCH `867b18c6…` (`6cb55790.app`). The post-intro rows are now
+coherent:
+
+```text
+[menu] t=474.573ms enter 00f500f0 from=0069db81 ... a0=010cd560 ...
+[menu] t=474.574ms enter 00f4f240 from=ffffffff ...
+[menu] t=478.087ms enter 006f44a0 from=00a4e31e ...
+[menu] t=478.090ms enter 00a5d370 from=006f4045 ...
+```
+
+No `enter ffffffff` row, no underflow, and the `from=` values are real return
+addresses. After the intro:
+
+```text
+[thread] CreateThread h=60b start=00f4f240 flags=4 suspends=1 caller=00f5010e
+[thread] resume h=60b prev=1 now=0 state=1
+[bink] _BinkOpen@8 'Data\Video\BGS_LOGO.BIK' ... empty clip
+[sync] release h=539 count=1 thread=13 caller=00f4fc61
+[d3d9] Present: frame=1 ...
+[sync] release h=538 count=1 thread=12 caller=00a4e2ee
+```
+
+Still zero: `00699960` 0, `00699100` 0, `release h=504` 0, `release h=505` 0.
+Result: 148 `Present` lines, last `frame=14500 draws=0 refused=0 tries=0`;
+`[cellprobe]` all zero with `inload=1`; io=27.5 MiB; no fault. No menu/frame is
+claimed.
+
+### BSA tree, dec01v, loader thread body (700 s)
+
+`5f448c1` adds the loader thread body `0xa4bad0` to `menu_trace`. Artifact:
+CIA `abf58def…`, ELF `22de56df…`, NCCH `becd6525…` (`67ec579a.app`).
+
+`00a4bad0` **is** entered, four times, always from the thread trampoline
+`00a4b4a9`:
+
+```text
+[menu] t=306.326ms enter 00a4bad0 from=00a4b4a9 ... a0=ffffffff a1=540cabf0
+[menu] t=316.515ms enter 00a4bad0 from=00a4b4a9 ... a0=ffffffff a1=541101c0
+[menu] t=473.350ms enter 00a4bad0 from=00a4b4a9 ... a0=ffffffff a1=540fd600
+[menu] t=473.360ms enter 00a4bad0 from=00a4b4a9 ... a0=ffffffff a1=540fd580
+```
+
+The init callback is **still never called**: `00699960` 0, `00699100` 0,
+`release h=504` 0, `release h=505` 0. The last loader-body entry is at 473.360 s,
+then the intro path runs.
+
+After `00f500f0` (478.937 s) the sequence is:
+
+```text
+[thread] CreateThread h=60b start=00f4f240 flags=4 suspends=1 caller=00f5010e
+[menu] t=478.938ms enter 00f4f240 from=ffffffff ...
+[bink] _BinkOpen@8 'Data\Video\BGS_LOGO.BIK' ... empty clip
+[sync] release h=539 count=1 thread=13 caller=00f4fc61
+[d3d9] Present: frame=1 ...
+[menu] t=482.496ms enter 006f44a0 from=00a4e31e ...
+[menu] t=482.499ms enter 00a5d370 from=006f4045 ...
+[sync] release h=538 count=1 thread=12 caller=00a4e2ee
+[menu] t=482.607ms enter 00649820 from=0069db92 ...
+[d3d9] Present: frame=2 ...
+```
+
+So the engine **does return to `0x69db92`** after the completed intro and
+continues in `0x69d1d0` (`00649820 from=0069db92`). It still does not reach the
+virtual init callback `0x699960`; the loader threads enter `0xa4bad0` but the
+`0xa4bb02` call site is not reached (or its condition is false).
+
+The 300112 ms dump is before those loader threads exist (`live_threads=7`):
+
+```text
+[hang] current=1 last_call=00f52317 ir_ip=00f52350 live_threads=7
+[hang] main id=1 state=running ...
+[hang] thread id=2..7 state=ready ... suspends=1        (six pool workers)
+[hang] thread id=8 state=blocked ... wait=504 note=Wait caller=00a5ac42 ... ms=4294967295
+[hang] sync 0x504 count=0 max=1
+[hang] sync 0x505 count=0 max=2147483647
+```
+
+There is no `start=00a4b4a0` thread in the 300 s dump; those CreateThread calls
+arrive later (`h=607`–`h=60a`).
+
+Result: 286 `Present` lines, last `frame=28300 draws=0 refused=0 tries=0`;
+`[cellprobe]` 57 lines, last
+`frame=28000 holder=00000000 cell=00000000 ws=00000000 grid=00000000 singleton=00000000 view=00000000 inload=1 latch=0`;
+StartMenu `00876f60` 0; io=28.8 MiB; no fault. No menu/frame is claimed.
+
+### BSA tree, dec01x, init-helper `this` (700 s)
+
+`4754bf0` reads the init object from `ecx` (the helper starts with
+`movl %ecx,%esi`) and prints `this`/`vtable`/`slot1`/`esi`. Artifact:
+CIA `7287434b…`, ELF `1b779694…`, NCCH `f1ede0f9…` (`5449038e.app`).
+
+All four device rows:
+
+```text
+[menu] t=307.614ms enter 00a4bad0 from=00a4b4a9 ... ecx=540cabf0
+[menu]   init-helper this=010cdd60 vtable=00691000 slot1=003ba5b8 esi=00000000
+[menu] t=317.701ms enter 00a4bad0 from=00a4b4a9 ... ecx=541101c0
+[menu]   init-helper this=01124a4c vtable=00b9f650 slot1=8b573446 esi=00000000
+[menu] t=474.232ms enter 00a4bad0 from=00a4b4a9 ... ecx=540fd600
+[menu]   init-helper this=010d0cdc vtable=006f3d30 slot1=e8404e8d esi=00000000
+[menu] t=474.242ms enter 00a4bad0 from=00a4b4a9 ... ecx=540fd580
+[menu]   init-helper this=010d0cdc vtable=006f3d30 slot1=e8404e8d esi=00000000
+```
+
+Counts: `00699960` 0, `00699100` 0, `release h=504` 0, `release h=505` 0.
+
+The host cell-gen run (`cell_fcd3`, 97 s, IR container) produced the **same**
+four rows — same `this`, `vtable` and `slot1` values:
+
+```text
+[menu]   init-helper this=010cdd60 vtable=00691000 slot1=003ba5b8 esi=00000000
+[menu]   init-helper this=01124a4c vtable=00b9f650 slot1=8b573446 esi=00000000
+[menu]   init-helper this=010d0cdc vtable=006f3d30 slot1=e8404e8d esi=00000000
+[menu]   init-helper this=010d0cdc vtable=006f3d30 slot1=e8404e8d esi=00000000
+```
+
+and the host also logs **0** `enter 00699960` in that window (its menu path
+renders, last `Present: frame=2100 draws=6357`). So the entry probe does not
+distinguish host from device: it reads the **pre-init** objects, whose first
+dword is a function pointer (`0x691000`, `0xb9f650`, `0x6f3d30`), not the
+initialized vtable. The `0x6ebc10` call between the entry and the
+`movl (%esi),%edx` at `0xa4baf9` (or a later iteration of the loader body) is
+the likely place where the real vtable/callback is installed. The device's
+missing `0x699960` is downstream of that, not an entry-vtable difference.
+
+Result: 142 `Present` lines, last `frame=13900 draws=0 refused=0 tries=0`;
+`[cellprobe]` last `frame=13500 holder=00000000 cell=00000000 ws=00000000
+grid=00000000 singleton=00000000 view=00000000 inload=1 latch=0`; StartMenu
+`00876f60` 0; io=27.5 MiB; no fault. No menu/frame is claimed.
+
+### BSA tree, dec01y, post-intro callees (3600 s + continuation)
+
+`d035c9c` traces the callees of `0x649820`. The 700 s windows were simply too
+short: `0x649820` costs minutes. The 3600 s run's process continued past the
+runner budget and reached the full host order:
+
+```text
+[menu] t=506.859ms enter 00649820 from=0069db92 ...
+[menu] t=506.863ms enter 00644e50 from=00649854 ...
+[menu] t=3676.320ms enter 006470d0 from=0064986c ...
+[menu] t=4688.694ms enter 0064b720 from=00649884 ...
+[menu] t=4688.697ms enter 0064b640 from=00649893 ...
+[menu] t=4688.703ms enter 0064f0c0 from=006498a6 ...
+[menu] t=4688.706ms enter 00bbaa90 from=006498c3 ...
+[menu] t=4738.920ms enter 0064e9d0 from=006498e0 ...
+[menu] t=4738.924ms enter 00ba7b40 from=006498ea ...
+[menu] t=4738.932ms enter 00bbedc0 from=006498ef ...
+[menu] t=4738.932ms enter 00bbb1d0 from=006498fe ...
+[menu] t=4738.932ms enter 00649520 from=00649906 ...
+[menu] t=4738.936ms enter 00648f20 from=0064990b ...
+[menu] t=4738.939ms enter 00648f70 from=00649910 ...
+[menu] t=4738.945ms enter 0078a0a0 from=0069db97 ...
+[menu] t=4746.219ms enter 00690f90 from=0069dcd5 ...
+[menu] t=5641.559ms enter 008e1950 from=0069dcda ...
+[menu] t=5641.584ms enter 00691410 from=0069dd79 ...
+[menu] t=5641.657ms enter 00699960 from=00a4bb02 ...
+[menu] t=5641.658ms enter 00699100 from=00699974 ...
+[sync] release h=504 count=1 thread=9 caller=00a59851
+```
+
+The device **does** pass `0x649820`. Time inside it:
+
+```text
+00649820 t=506.859 s  ->  0078a0a0 t=4738.945 s   = 4232.086 s (~70.5 min)
+```
+
+The host no-cap run measured `18.520 s -> 185.286 s` (166.766 s), so the device
+is ~25.4x slower here (the capped host run was 113.19 s, ~37x). This is the
+device's real startup cost for the init; it is not a deadlock.
+
+The pool post now matches the host: `release h=504 count=1 thread=9
+caller=00a59851`; `h=505` is still not posted in this window.
+
+The run then ended on a new fault, after the pool start:
+
+```text
+Guest fault at 004b6560: guest memory backing failed: out of memory
+[thread] id=9 start=00a4b4a0 terminated without returning (Guest fault at 004b6560 ...)
+```
+
+Final `Present`: 3047 lines, last `frame=304400 draws=0 refused=0 tries=0`;
+`[cellprobe]` last `frame=304000 holder=541d4a10 cell=00000000 ws=00000000
+grid=5484c4b8 singleton=00000000 view=00000000 inload=1 latch=0`; StartMenu 0;
+io=35.6 MiB.
+
+Note: the init at `t=5641 s` is beyond the 3600 s wall budget; the process was
+allowed to continue, so the 3600 s budget alone is not enough to reach it.
+
 ### What changed against earlier runs
 
 | run | renderer gate | StartMenu | Present/draw | first fault/exit |
@@ -406,6 +1459,28 @@ memory backing, not the IR cache.
 | dec01b + BSA tree, IR8 | **pass** | 0 | 0 | `Guest fault at 009ca6e0: IR: block does not fit the decode cache` at ~2 m; io=26.1 MiB |
 | dec01b + BSA tree, IR16 | **pass** | 0 | 0 | `Guest fault at 41c92000: guest memory backing failed: out of memory` at ~1 m 10 s; io=23.3 MiB |
 | dec01c + BSA tree, IR12 | **pass** | 0 | 0 | `Guest fault at 41c8a000: guest memory backing failed: out of memory` at ~1 m 10 s; io=23.2 MiB |
+| dec01c + BSA tree, IR8 diag | **pass** | 0 | 0 | `Guest fault at 009c9fad: IR: block does not fit the decode cache`; no `[ir] decode failed:` line; io=26.1 MiB |
+| dec01d + BSA tree, IR8 diag | **pass** | 0 | 0 | `Guest fault at 009c9d3a: IR: block does not fit the decode cache`; no new `[ir]` line; io=26.1 MiB |
+| dec01e + BSA tree, IR12 | **pass** | 0 | 0 | `Guest fault at 41c8b000: guest memory backing failed`; `[guest] backing nomem: swap_block`; io=23.2 MiB |
+| dec01e + BSA tree, IR8 | **pass** | 0 | 0 | `Guest fault at 009f5a56: IR: block does not fit the decode cache`; `[ir] ... early arena_flush rc=-1`; io=26.1 MiB |
+| dec01f + BSA tree, swap24/16 | **pass** | 0 | 0 | no fault; 712 Present lines, last frame 70900 draws=0; io=33.0 MiB |
+| dec01g + BSA tree, Clear/late | **pass** | 0 | 0 | Clear refusals 0; 177 Present lines, last frame 17400 draws=0 tries=0; cellprobe inload=1; io=27.8 MiB |
+| sync key probe | n/a | 0 | 0 | `[cfg] ignored 1 line(s): unknown key ...`; key not allowlisted; no run |
+| dec01h + BSA tree, sync50 | **pass** | 0 | 0 | fault `00000000`; sync applied, `WAIT_TIMEOUT`=0; io=0.2 MiB; much slower |
+| dec01i + BSA tree, sem history | **pass** | 0 | 0 | h=504 only `C count=0 thread=1`, no release; thread 8 blocked; 321 Present, draws=0/tries=0; io=29.2 MiB |
+| dec01j + BSA tree, creator | **pass** | 0 | 0 | h=504 `caller=00a5b071 initial=0 max=1`; ctor `0xa5b050` makes 6 suspended workers + starter on 504; no pool `+0x8` release; 179 Present, draws=0; io=27.7 MiB |
+| dec01k + BSA tree, sync recheck 50 | **pass** | 0 | 0 | cap line printed; thread 8 exited, workers 2–7 hit 505 (399 waits); 0 Present; io=0.2 MiB; fault `00000000` after the 300 s dump |
+| dec01l + BSA tree, handle refcount | **pass** | 0 | 0 | 0 `handles left`/open lines; h=50c is create→close→create; r504=0, r505=0; workers suspends=1; 312 Present, draws=0/tries=0; io=29.0 MiB |
+| dec01m + BSA tree, intro trace | **pass** | 0 | 0 | b9a9d0/b9f760 @304.6 s, f500f0 @466.7 s, `str1272b38="BGS_LOGO.BIK"`, f4f240 entry not traced (created in dec01n), no 2nd b9a9d0; 86 Present, draws=0/tries=0; io=26.9 MiB |
+| dec01n + BSA tree, CreateThread log | **pass** | 0 | 0 | 0 FAILED; logo thread `h=60b start=00f4f240 flags=4`; `release h=539`; Present restarts at 1, up to 22100; draws=0/tries=0; io=28.2 MiB |
+| dec01o + BSA tree, pool-post trace | **pass** | 0 | 0 | `00699100` never entered; r504=0, r505=0; intro completes, then `enter ffffffff from=00000002`; 293 Present, last 29000, draws=0/tries=0; io=28.9 MiB |
+| dec01q + BSA tree, 36a469f | **pass** | 0 | 0 | artifact verified 36a469f; exit log 0, BAD-DISPATCH 0, `enter ffffffff` 1; 00699100 0; 166 Present, last 16300, draws=0; io=27.6 MiB |
+| dec01r + BSA tree, 72df938 fresh | **pass** | 0 | 0 | fresh title/logs; exit log 0, BAD-DISPATCH 0, `enter ffffffff` 1; 00699530 0, 00699100 0, r504=0; 286 Present, last 28300, draws=0; io=28.9 MiB |
+| dec01s + BSA tree, BAD-DISPATCH top | **pass** | 0 | 0 | BAD-DISPATCH 0, exit log 0, `enter ffffffff` 1 with corrupted fields; 00699960 0, 00699100 0, r504=0; 271 Present, last 26800, draws=0; io=28.7 MiB |
+| dec01u + BSA tree, all-32-bit row | **pass** | 0 | 0 | coherent `t=474.573ms`/`478.087ms`, real `from=00a4e31e`; no ffffffff; 00699960 0, 00699100 0, r504=0; 148 Present, last 14500, draws=0; io=27.5 MiB |
+| dec01v + BSA tree, loader body | **pass** | 0 | 0 | `00a4bad0` 4x from `00a4b4a9`; 00699960/00699100/r504 0; returns `00649820 from=0069db92`; 286 Present, last 28300, draws=0; io=28.8 MiB |
+| dec01x + BSA tree, init-helper this | **pass** | 0 | 0 | 4 rows `this/vtable/slot1`; host cell-gen rows identical; both 00699960 0; 142 Present, last 13900, draws=0; io=27.5 MiB |
+| dec01y + BSA tree, post-intro callees | **pass** | 0 | 0 | `0x649820`→`0078a0a0` takes 4232 s; reaches 00699960/00699100; `release h=504` thread 9; later fault `004b6560` OOM; 3047 Present, last 304400, draws=0; io=35.6 MiB |
 
 dec01’s 0 draws were not a plain startup miss: the caps-probe flag also enabled
 the shader-skip probe, which created a non-executable
@@ -415,21 +1490,80 @@ shader rejection.
 
 ### Remaining blocker
 
-The IR block fault is fixed at 12/16 MiB (`evicted=0`). The current blocker is
-a guest memory backing failure:
+The creator of `h=504` is `0xa5b071` in the constructor at `0xa5b050` (singleton
+factory `0xa59930`, global `0x1b8b1d0`, 6 threads). The constructor creates
+`h=504` (start gate, initial 0 max 1), `h=505` (work semaphore, initial 0 max
+INT_MAX), a critical section and a 64-slot queue, **six suspended workers**
+(`0xa5b000`, `CREATE_SUSPENDED`) and a starter thread (`0xa5ac30`) that waits on
+`h=504`, then resumes all six and exits. No `ReleaseSemaphore` site in the
+module releases the pool's `+0x8`; the only releases are `h=505` (`0xa5adca`
+enqueue, `0xa5acab` shutdown) and two per-object `+0x8` semaphores (`0xa5984d`,
+`0xa5afb9`). So the start gate is never released on this path. The 50 ms cap
+(`dec01k`) only makes the starter time out, resume the workers and exit; the
+workers then spin on the empty `h=505` queue and the run loses `Present`
+entirely (0 lines, io=0.2 MiB) before the null fault. Next work is the pool's
+intended start/release caller (or a targeted patch), not the wait timeout. No
+menu or draw is claimed.
 
-- `dec01b`, IR16: `Guest fault at 41c92000: guest memory backing failed: out of
-  memory`, `guest_used=55,802,987`, io=23.3 MiB.
-- `dec01c`, IR12: `Guest fault at 41c8a000: guest memory backing failed: out of
-  memory`, `guest_used=55,770,219`, io=23.2 MiB; `[mem] va backed 45,156 KiB`,
-  `va reserved 660,736 KiB (9 reservations)`, `pages ... failures 1`.
+`dec01l` confirms the handle-refcount fix is orthogonal to this stall: no named
+object in the run had more than one handle (0 `handles left` lines), the two
+`h=50c` creates are create → full close → create of an unnamed semaphore, and
+`h=504`/`h=505` are still never posted.
 
-The loose tree is unusable on device (`FindNextFileA`, ~1 s/entry,
-`io=0.0MiB`); that run was aborted. 32 MiB was not run, per instruction; a larger
-IR cache does not address guest backing. No new CIA was built. The next lever is
-guest memory/backing (allocation size/limit), not the IR cache. The cell-probe
-flag is active (`[probe] cell probe flag present`) but no Present occurs, and no
-StartMenu or draw is claimed.
+`dec01m` adds the intro/loader ordering: the device reaches `b9a9d0`/`b9f760`
+at 304.6 s and `0xf500f0` at 466.7 s with the **non-empty**
+`str1272b38="BGS_LOGO.BIK"`, but never starts `0xf4f240` and never reaches the
+second `b9a9d0`. The logo is not the renderer and does not explain the missing
+draws, but the device is not currently skipping it. The 300 s dump still has
+`0x504` blocked and all six workers suspended.
+
+`dec01n` disproved the CreateThread-failure hypothesis: no `FAILED` line, the
+logo thread is created (`h=60b start=00f4f240 flags=4 caller=00f5010e`), and
+the video stub releases `h=539`; `Present` restarts at `frame=1`. `dec01o`
+then shows the next missing link: **`0x699100`, the function that calls the
+pool post at `0x699212`, is never entered**, so `h=504`/`h=505` are still never
+posted. The only traced event between the completed intro and the missing
+`0x699100` is the `enter ffffffff from=00000002` dispatch with underflowed
+`t=` values.
+
+`dec01r` (`72df938`, fresh title dir and fresh logs) shows the thread-exit fix
+is **not firing on that path**: 0 `[thread] guest thread body returned to -1`,
+0 `BAD-DISPATCH`, and the `enter ffffffff` row remains; `00699530` and
+`00699100` are still never entered. The `-1` dispatch does not go through the
+`n3ds_rt_dispatch` exit check that was added, so the next fix must cover the
+dispatch route that actually handles it.
+
+`dec01s` then moves the BAD-DISPATCH check to the top of `menu_trace()`; the
+device still logs 0 BAD-DISPATCH and the same `enter ffffffff` row, but that
+row's other fields are corrupted (`t=` underflow, `from=00000002`, nonsense
+`flag94`). With the check ahead of the filter, a real `-1` target would print
+BAD-DISPATCH first, so the `ffffffff` is most likely a corrupted trace field,
+not a genuine `-1` dispatch. The remaining defect is the guest/trace state that
+produces `from=2` after the intro; the pool post is still never reached.
+
+`dec01u` confirms that diagnosis: with the all-32-bit `t=` row, `dec01u` and
+`dec01v` have coherent post-intro traces (`t=474.573ms`, real
+`from=00a4e31e`/`006f4045`) and no `ffffffff` row. `dec01v` adds the loader body:
+`0xa4bad0` is entered four times from `0xa4b4a9`, and the engine returns to
+`0x69db92` (`00649820 from=0069db92`) after the intro. It still never reaches
+`0x699960`; the `0xa4bb02` call site inside the loader body is not taken (or
+its condition is false), so the pool post is still missing.
+
+`dec01x` reads the helper's `this` from `ecx` and shows that the **entry**
+object is pre-init: its first dword is a function pointer (`0x691000`,
+`0xb9f650`, `0x6f3d30`), and `slot1` is not a code address. The host cell-gen
+run produces the **same** four `this/vtable/slot1` values and also no
+`00699960` in its window, so this probe does not distinguish host from device.
+The real vtable/callback must be installed by the `0x6ebc10` call (or a later
+loader iteration); the next probe belongs at `0xa4baf9`/`0xa4bb00`, not at the
+function entry.
+
+`dec01y` then showed the `0x649820` stop was only the 700 s window: with a
+3600 s run the device reaches `0078a0a0`, `00690f90`, `008e1950`, `00691410`,
+`00699960`, `00699100`, and posts `release h=504` from thread 9. The init costs
+**4232 s (~70.5 min)**, so it is slow, not deadlocked. After the pool start the
+run faults at `004b6560` with `guest memory backing failed: out of memory`;
+that OOM (and the still-zero `draws`) is the next blocker.
 
 ## Earlier limitation: renderer gate without caps (memgate run)
 
@@ -461,13 +1595,19 @@ shows `[menu] enter 00876f60` and/or `[d3d9] Present: frame=N draws=M` with
 Current resumable state (deliberately not restored): the Azahar `Skyrim`
 junction points at `E:\azahar_sd\Skyrim` (BSA tree, full
 `Data\Skyrim.esm` 249,371,467 B); `sdmc:/Skyrim_N3DS.cfg` is the repo 96x24 cfg
-plus `N3DS_IR_CACHE_MB=12`; the installed title is `7f0c5f7b.app` (dec01c,
-SHA-256 `a2307dc0b25da390f68e0d0dd47a91fb5ca1067b2df593dc5bea73c84326ac51`); the
-tree has `tesv_caps_probe.flag`, `tesv_caps_only.flag` and
-`tesv_cell_probe.flag`. No reinstall is needed to resume. The pre-IR8 cfg backup
-is `%APPDATA%\Azahar\sdmc\Skyrim_N3DS.cfg.bak-ir8-20261201-135928`. The 12 MiB
-runner has completed; no Azahar process was left running. 32 MiB was not
-launched, per instruction; the stop is guest memory backing, not the IR cache.
+plus `N3DS_IR_CACHE_MB=8`, `N3DS_GUEST_TARGET_MB=16`,
+`N3DS_SWAP_BUDGET_MB=24`, and `TESV_DUMP_AFTER_MS=300000` (no sync timeout);
+the installed title is `532c3c1b.app` (dec01y, SHA-256
+`ec2e9c8623ff4fd15a2e5680f7ef2b22f408d61f3eaae3cd9002601183bd0464`); the tree has
+`tesv_caps_probe.flag`, `tesv_caps_only.flag` and `tesv_cell_probe.flag`. No
+reinstall is needed to resume. The pre-IR8 cfg backup is
+`%APPDATA%\Azahar\sdmc\Skyrim_N3DS.cfg.bak-ir8-20261201-135928`. The old title
+dirs were renamed to `0f0d5900.bak-191230` and later `bak-dec01s-*` through
+`bak-dec01y-*`. The dec01y 3600 s run has completed; `0x649820` took 4232 s and
+the device reached `00699960`/`00699100` with `release h=504` from thread 9,
+then faulted at `004b6560` with guest backing OOM. 3047 `Present` lines,
+`draws=0`/`tries=0`, io=35.6 MiB. No Azahar process was left running. The next
+blocker is the `004b6560` OOM (and the still-zero draws).
 
 To restore the previous host state, point the junction back and restore the
 backup:
@@ -483,6 +1623,15 @@ Evidence folders:
 - `build_azahar/20261201-150309-bsa_dec01b_ir8` (BSA tree; IR block at 009ca6e0)
 - `build_azahar/20261201-151421-bsa_dec01b_ir16` (BSA tree; IR block gone, guest OOM 41c92000)
 - `build_azahar/20261201-152624-bsa_dec01c_ir12` (dec01c BSA tree; IR block gone, guest OOM 41c8a000)
+- `build_azahar/20261201-153637-bsa_dec01c_ir8_diag` (dec01c BSA tree; IR block 009c9fad, no `[ir] decode failed:` line)
+- `build_azahar/20261201-154312-bsa_dec01d_ir8_diag` (dec01d BSA tree; IR block 009c9d3a, no new `[ir]` line)
+- `build_azahar/20261201-155211-bsa_dec01e_ir12` (dec01e BSA tree; `[guest] backing nomem: swap_block`; fault 41c8b000)
+- `build_azahar/20261201-155346-bsa_dec01e_ir8` (dec01e BSA tree; `[ir] ... early arena_flush rc=-1`; fault 009f5a56)
+- `build_azahar/20261201-160527-bsa_dec01f_ir8_target16_budget24` (dec01f; swap 24/16, no fault, 712 Present, draws=0)
+- `build_azahar/20261201-162759-bsa_dec01g_ir8_target16_budget24` (dec01g; Clear=0, 177 Present, draws=0/tries=0, cellprobe inload=1)
+- `build_azahar/20261201-163504-sync_key_probe` (cfg key ignored; no 1800 sync run)
+- `build_azahar/20261201-164021-bsa_dec01h_ir8_target16_budget24_sync50` (sync50 applied; fault 00000000; io=0.2 MiB; 0 Present)
+- `build_azahar/20261201-170526-bsa_dec01i_hist600` (sem history h=504 only C, no release; thread 8 blocked; 600 s)
 
 ```powershell
 $link = Join-Path $env:APPDATA 'Azahar\sdmc\Skyrim'

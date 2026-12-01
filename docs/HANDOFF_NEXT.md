@@ -618,6 +618,27 @@ Next device profile to try: lower `N3DS_GUEST_TARGET_MB` (12) and raise
 resident; also worth checking whether the `base=0/page=4194304` slab is a real
 bug in the page-back path (s invalid) rather than plain heap pressure.
 
+### Native CRT fast paths: only a partial win (22:2x)
+
+The PC histogram of the slow init is dominated by CRT pages (`0xf52200` 37-44M
+blocks, `0xf52400` 36M, `0xf52e00` 22M) plus `0xa51c00` (43M).  Disassembly:
+`0xf52240` = `memset`, `0xf52e30` = `memcpy`, `0xf520f0` = `strchr`.
+
+A dispatcher fast path (`n3ds_rt_dispatch`) now executes `memset`/`memcpy`
+natively with exact cdecl effects (`eax=dst`, `esp+=4`) and a strict guard:
+only on a real `call` site (checked via `n3ds_rt_last_from`), never on a tail
+`jmp`.  The first version lacked that check and unwound a frame too many - the
+engine left the normal path and spun in `0xc68400` (413M blocks); after the fix
+the normal path is restored (`0x649820` at t=12.4 ms, `0x78a0a0`, `release
+h=504` all present).
+
+Measured limitation: the fast path fires (logged `[fastcrt] memset n=128 …`)
+but the histogram stays dominated by the same pages, because the bulk of these
+calls execute through the **AOT/container inline call cache**, which never
+enters `n3ds_rt_dispatch`.  To affect that traffic the hook has to sit at the
+call site/AOT level (or the container must call a host thunk), not at the
+function entry.
+
 ### Runtime fix: a thread body returning to -1 now exits the thread (18:5x)
 
 `n3ds_rt_dispatch()` was executing `0xffffffff` as guest code.  The clean-room

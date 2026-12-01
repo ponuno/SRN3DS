@@ -1448,6 +1448,9 @@ void rt_unimpl(CPU *c,uint32_t addr,const char *what) {
 }
 void n3ds_lift_exit(uint32_t code){exit_code=code;if(active)longjmp(active->jb,2);abort();}
 int n3ds_lift_exit_available(void){return active!=NULL;}
+/* Call site of the dispatch in progress (set by ir_exec.c).  Used by the
+ * native CRT fast paths to require a real `call`, not a tail `jmp`. */
+uint32_t n3ds_rt_last_from;
 
 /* ---- per-thread runtime state ------------------------------------------ */
 void n3ds_lift_thread_state_init(N3dsThreadRtState *s) {
@@ -1552,6 +1555,53 @@ static int forces_container(uint32_t addr) {
 
 int n3ds_rt_dispatch(CPU *c,uint32_t addr) {
     call_trace_enter(c, addr);
+    /* Native CRT fast paths.  The PC histogram of the slow device init shows
+     * the bulk of the blocks in the guest memset (0xf52240) and memcpy
+     * (0xf52e30) byte loops (43M/35M blocks in one 512-byte page).  Emulating
+     * these two cdecl functions natively is exact: same result, same stack
+     * effects.  A tail-call (no valid return address on the stack) falls
+     * through to the lifted code. */
+    if (memory && (addr == 0xf52240u || addr == 0xf52e30u)) {
+        uint32_t esp = c->r[4], dst = 0, arg2 = 0, n = 0, ret = 0, site = n3ds_rt_last_from;
+        /* Only a real `call` pushed a return address.  A tail `jmp memset`
+         * leaves the caller's own return address on the stack; popping it
+         * there would unwind one frame too many (measured: the engine left
+         * the normal path and spun in 0xc68400). */
+        uint32_t w5 = 0, w2 = 0;
+        int is_call = 0;
+        if (site >= 6u && !guest_read32(memory, site - 5u, &w5) &&
+            !guest_read32(memory, site - 2u, &w2)) {
+            if ((w5 & 0xffu) == 0xe8u) is_call = 1;
+            else if ((w2 & 0xffu) == 0xffu && ((w2 >> 8) & 0x38u) == 0x10u) is_call = 1;
+        }
+        if (is_call && ret == 0 &&
+            !guest_read32(memory, esp, &ret) &&
+            ret >= 0x00401000u && ret < 0x01000000u &&
+            !guest_read32(memory, esp + 4u, &dst) &&
+            !guest_read32(memory, esp + 8u, &arg2) &&
+            !guest_read32(memory, esp + 12u, &n)) {
+            void *d = n ? guest_ptr(memory, dst, n) : NULL;
+            void *s = (addr == 0xf52e30u && n) ? guest_ptr(memory, arg2, n) : NULL;
+            if (n == 0u || (d && (addr == 0xf52240u || s))) {
+                if (n) {
+                    if (addr == 0xf52240u) memset(d, (int)(arg2 & 0xffu), n);
+                    else memcpy(d, s, n);
+                }
+                c->r[0] = dst;        /* both return the destination */
+                c->r[4] = esp + 4u;   /* ret */
+                {
+                    static unsigned hits;
+                    if (hits < 4u) {
+                        ++hits;
+                        fprintf(stderr, "[fastcrt] %s n=%u dst=%08x site=%08x\n",
+                                addr == 0xf52240u ? "memset" : "memcpy",
+                                (unsigned)n, (unsigned)dst, (unsigned)site);
+                    }
+                }
+                return 0;
+            }
+        }
+    }
     if (addr == 0xffffffffu) {
         /* The clean-room thread stub returns to -1 when a guest thread body
          * finishes.  Unwind it as ExitThread(0).  Without this the dispatcher

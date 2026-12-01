@@ -196,8 +196,10 @@ static int refuse_target(uint32_t t) {
 }
 static void dispatch(CPU *c, uint32_t target, int indirect, uint32_t from) {
     HP_START(hp_t0);
+    extern uint32_t n3ds_rt_last_from;
     int probe = n3ds_call_probe_match(target);
     if (probe) n3ds_call_probe_log(c, target, "enter");
+    n3ds_rt_last_from = from;
     if (n3ds_rt_dispatch(c, target)) {
         HP_ADD(HP_DISPATCH, hp_t0);
         trace_indirect_ir(c, target, from);
