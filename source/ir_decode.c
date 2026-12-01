@@ -1092,7 +1092,25 @@ static const IrBlockHeader *cache_decode(CPU *c, uint32_t start, uint32_t func_e
              * capacity shortfall never turns into a spurious decode fault. */
             g_stats.flushes++;
             g_stats.evicted += g_used;
-            if (arena_flush()) return NULL;
+            {
+                int rc = arena_flush();
+                if (rc) {
+                    static unsigned early_logged;
+                    if (early_logged < 8u) {
+                        ++early_logged;
+                        fprintf(stderr,
+                                "[ir] decode failed: early arena_flush rc=%d used=%zu cap=%zu "
+                                "blocks=%llu live=%llu evicted=%llu (%08lx)\n",
+                                rc, g_used, g_cap,
+                                (unsigned long long)g_stats.blocks,
+                                (unsigned long long)n3ds_ir_blocks_live(),
+                                (unsigned long long)g_stats.evicted,
+                                (unsigned long)start);
+                        fflush(stderr);
+                    }
+                    return NULL;
+                }
+            }
             off = 0;
         }
         size_t cap = g_cap > off + sizeof(IrBlockHeader) ? (g_cap - off - sizeof(IrBlockHeader)) / 4 : 0;

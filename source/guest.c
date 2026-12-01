@@ -603,6 +603,15 @@ static void slab_trim_window(GuestMemory *m, GuestSlab *s,
         skips = 0;
     }
 }
+static void back_nomem_log(GuestMemory *m,const char *where,GuestSlab *s,uint32_t p){
+    static unsigned n;
+    if(n>=8u)return;
+    ++n;
+    fprintf(stderr,"[guest] backing nomem: %s used=%zu limit=%zu slab_backed=%llu "
+            "base=%08lx page=%u swap=%d\n",where,m->used,m->limit,
+            (unsigned long long)m->slab_backed,(unsigned long)(s?s->base:0),p,m->swap?1:0);
+    fflush(stderr);
+}
 static int page_back(GuestMemory *m, GuestSlab *s, uint32_t p) {
     if (s->page[p]) return 0;
     /* Anonymous slab with swap enabled.  A block comes from the recycled pool
@@ -611,6 +620,7 @@ static int page_back(GuestMemory *m, GuestSlab *s, uint32_t p) {
      * page is restored, its bytes come from the compressed store. */
     if (m->swap && !s->fill) {
         if (m->used + GUEST_PAGE_SIZE > m->limit) {
+            back_nomem_log(m,"limit",s,p);
             m->last_fault = GUEST_FAULT_NO_MEMORY;
             ++m->backing_failures;
             guest_swap_note_nomem(m);
@@ -618,6 +628,7 @@ static int page_back(GuestMemory *m, GuestSlab *s, uint32_t p) {
         }
         uint8_t *q = guest_swap_block(m);
         if (!q) {
+            back_nomem_log(m,"swap_block",s,p);
             m->last_fault = GUEST_FAULT_NO_MEMORY;
             ++m->backing_failures;
             guest_swap_note_nomem(m);
@@ -631,6 +642,7 @@ static int page_back(GuestMemory *m, GuestSlab *s, uint32_t p) {
         }
         if (!restored) memset(q, 0, GUEST_PAGE_SIZE);
         if (reg_add(s, q, GUEST_PAGE_SIZE, p, 1)) {
+            back_nomem_log(m,"reg_add",s,p);
             guest_swap_recycle(m, q);
             m->last_fault = GUEST_FAULT_NO_MEMORY;
             ++m->backing_failures;
@@ -657,6 +669,7 @@ static int page_back(GuestMemory *m, GuestSlab *s, uint32_t p) {
     }
     if (m->used + GUEST_PAGE_SIZE > m->limit) {
         if (!slab_evict_one(m, s, p) || m->used + GUEST_PAGE_SIZE > m->limit) {
+            back_nomem_log(m,"no-evict",s,p);
             m->last_fault = GUEST_FAULT_NO_MEMORY;
             ++m->backing_failures;
             return -1;
@@ -664,6 +677,7 @@ static int page_back(GuestMemory *m, GuestSlab *s, uint32_t p) {
     }
     uint8_t *q = (uint8_t *)calloc(1, GUEST_PAGE_SIZE);
     if (!q) {
+        back_nomem_log(m,"calloc",s,p);
         m->last_fault = GUEST_FAULT_NO_MEMORY;
         ++m->backing_failures;
         return -1;
