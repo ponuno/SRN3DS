@@ -244,6 +244,35 @@ main thread**, not an all-thread deadlock.  `dec01j` logs the guest caller of
 the create (`255231e`) so the creator's subsystem can be identified from the
 disassembly.
 
+Measured creator site (`dec01j`): `[sync] sem create h=504 caller=00a5b071
+thread=1 initial=0 max=1`.
+
+Disassembly of `0xa5b050` (the constructor): `CreateSemaphoreA(NULL, 0, 1, NULL)`
+stored at `[this+8]`, a counter at `[this+0xc]`, capacity at `[this+0x18]`, an
+array at `[this+0x20]`, vtable `0x110dc44`.  The matching post **exists** in the
+same class: `0xa59840` does `ReleaseSemaphore([esi+8], 1, NULL)`, and the
+"locked teardown" path `0xa5ac30` first does `WaitForSingleObject([ebx+8],
+INFINITE)`, then `InterlockedDecrement([ebx+0xc])`, then releases the queued
+objects.  So this is a producer/consumer queue whose producer never pushes
+anything - the consumer (thread 8) waits forever.
+
+The main thread's own wait (`0xb9f1ba`) is a different handshake: at `0xb9f180`
+it calls `CreateSemaphoreA(NULL, 0, 1, NULL)`, passes the handle to
+`0xb9a9d0` (async work with a completion semaphore) and then waits INFINITE for
+it; the completion path releases it at `0xb9da16`.  The dump shows that release
+did arrive for `0x50c` from thread 10 in an earlier run, so that handshake can
+complete; the queue post for `0x504` never does.
+
+### Sync-cap bug: the env was read once, before the device cfg (17:3x)
+
+`wait_common_raw()` cached `N3DS_SYNC_TIMEOUT_MS` on the **first** wait.  On the
+device the cfg is applied after some waits have already happened, so the cached
+"disabled" state persisted for the whole run - the dump showed thread 8
+`timed=0 ms=4294967295` while the cfg line was applied, and there was never a
+`WAIT_TIMEOUT`.  Fixed in `ce7b197`: the cap is re-checked until it applies and
+logs `[sync] INFINITE waits capped at 50 ms`.  A `dec01k` run tests whether the
+cap now reaches these waits.
+
 ### Device: rectangle depth clears were refused every frame (16:2x)
 
 The device console showed an endless stream of
