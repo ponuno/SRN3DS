@@ -386,10 +386,17 @@ static int budget_reserve(D9Device *d,size_t need){
      * closed (eviction must not run while draws are queued). */
     size_t now=d9_memory_used(d);
     if(now<=d->limit&&need<=d->limit-now)return D9_OK;
-    if(d->scene||d->teardown){
-        set_diagnosis(d,"budget trim is not allowed inside BeginScene/EndScene");
+    if(d->teardown){
+        set_diagnosis(d,"budget trim is not allowed during device teardown");
         return D9_MEMORY;
     }
+    /* Trimming inside BeginScene/EndScene is safe for unpinned entries: the
+     * only GPU storage a queued command can still reference is a texture the
+     * draw path pinned (frame_pin_draw_set) or one currently bound
+     * (key_is_bound), and budget_trim_candidate() excludes both.  Refusing the
+     * whole trim made CreateTexture fail at the loading screen, which creates
+     * textures mid-frame (the engine's budget-trim errors repeated 952 times
+     * once the render-target table stopped failing first). */
     size_t headroom=budget_trim_headroom(d);
     unsigned candidates=0,evicted=0;size_t evicted_bytes=0;
     for(;;){

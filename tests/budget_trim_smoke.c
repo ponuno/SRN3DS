@@ -193,6 +193,37 @@ int main(void){
     assert(d9_release_texture(d,T3)==D9_OK);
     assert(d9_memory_used(d)==0);
     assert(d9_destroy_device_ex(d)==D9_OK);
-    puts("budget trim: LRU eviction, bound/locked/RT skip, named OOM, rebind rehydrate");
+
+    /* A texture created mid-frame may trim unpinned GPU copies.  The loading
+     * screen does exactly this; before the fix budget_reserve() refused with
+     * "budget trim is not allowed inside BeginScene/EndScene" and the create
+     * failed.  A texture pinned by a submitted draw must still be preserved. */
+    memset(&ctx,0,sizeof ctx);
+    d=d9_create_device(&ops,&ctx,80u*1024u);assert(d);
+    D9Handle S1=0,S2=0,S3=0;
+    assert(d9_create_texture_ex(d,64,64,D9_A8R8G8B8,1,D9_POOL_MANAGED,0,0,&S1)==D9_OK);
+    assert(d9_create_texture_ex(d,64,64,D9_A8R8G8B8,1,D9_POOL_MANAGED,0,0,&S2)==D9_OK);
+    fill_texture(d,S1);
+    fill_texture(d,S2);
+    /* Bind before the frame: the bound slot must stay resident mid-scene. */
+    assert(d9_bind_texture(d,0,S2)==D9_OK);
+    assert(d9_begin_scene(d,0)==D9_OK);
+    size_t sg1=0;
+    /* S1 is the LRU unpinned copy; it is evicted to admit S3. */
+    assert(d9_create_texture_ex(d,64,64,D9_A8R8G8B8,1,D9_POOL_MANAGED,0,0,&S3)==D9_OK);
+    assert(d9_texture_resource_info(d,S1,NULL,NULL,NULL,NULL,NULL,&sg1,NULL,NULL)==D9_OK);
+    assert(sg1==0u);
+    /* The bound texture is never a trim candidate even mid-scene. */
+    size_t sg2=0;
+    assert(d9_texture_resource_info(d,S2,NULL,NULL,NULL,NULL,NULL,&sg2,NULL,NULL)==D9_OK);
+    assert(sg2>0u);
+    assert(d9_present(d)==D9_OK);
+    assert(d9_bind_texture(d,0,0)==D9_OK);
+    assert(d9_release_texture(d,S1)==D9_OK);
+    assert(d9_release_texture(d,S2)==D9_OK);
+    assert(d9_release_texture(d,S3)==D9_OK);
+    assert(d9_memory_used(d)==0);
+    assert(d9_destroy_device_ex(d)==D9_OK);
+    puts("budget trim: LRU eviction, bound/locked/RT skip, named OOM, rebind rehydrate, in-scene trim");
     return 0;
 }

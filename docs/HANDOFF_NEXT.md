@@ -62,7 +62,22 @@ the first place, so the deferred path is not even entered.
 
 `MAX_TARGETS` was then raised 128 -> 512 as a one-variable measurement (D3D9
 has no such table limit; on the device the 4.25 MiB target-VRAM budget is the
-real guard).  Result pending.
+real guard).  Result (measured, 600 s window):
+
+* table exhaustion is **0**; live render-target textures grow to **192** and
+  the guest starts freeing again (514 texture releases, 242 reaching refcount
+  zero), so 128 was simply below what the engine asks for;
+* the engine then loads `Interface/MessageBox.swf` twice (it never got that
+  far before) and the next refusal is different:
+  952 x `CreateTexture: budget trim is not allowed inside BeginScene/EndScene`
+  - the device memory budget needs to evict an unused texture, which the core
+  refused to do mid-frame.
+
+`budget_reserve()` now allows the trim inside a scene: the candidate scan
+already skips frame-pinned and bound textures, which are the only ones a
+queued command can still reference.  `tests/budget_trim_smoke.c` covers an
+in-scene create that evicts the unpinned LRU copy while the bound texture stays
+resident.  Result of the cell run with that fix: pending.
 
 ### Host cell path: which numbers are host time, not guest time
 
