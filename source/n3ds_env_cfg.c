@@ -34,6 +34,11 @@ static const char *const supported_keys[] = {
     "N3DS_DUMP_ADDR",
     "TESV_CLEANUP_PTR_GUARD",
     "N3DS_IR_CACHE_MB",
+    /* Scheduler diagnostic: caps INFINITE waits so a missed worker wakeup
+     * becomes WAIT_TIMEOUT and the engine re-checks (win32_sync.c).  Host cell
+     * runs always set it; the device cfg must be able to as well. */
+    "N3DS_SYNC_TIMEOUT_MS",
+    "N3DS_SYNC_DEADLOCK_RECOVER",
     "N3DS_MEM_EVERY",
     "N3DS_SWAP",
     "N3DS_SWAP_BUDGET_MB",

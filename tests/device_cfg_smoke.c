@@ -69,11 +69,13 @@ int main(void) {
         "N3DS_IRC_TRACE=0x6982c0,0x69ddf9\n"
         "N3DS_IRC_TRACE_LIMIT=64\n"
         "N3DS_MEM_EVERY=\n"
+        "N3DS_SYNC_TIMEOUT_MS=50\n"
         "UNKNOWN_DEVICE_CFG_KEY=ignored\n"
         "TESV_D3D9_CAPS_PROBE=1\n"
         "malformed line\n";
-    assert(n3ds_env_cfg_parse(text, &cfg, &ignored) == 9);
+    assert(n3ds_env_cfg_parse(text, &cfg, &ignored) == 10);
     assert(ignored == 3);
+    assert(!strcmp(n3ds_env_cfg_get(&cfg, "N3DS_SYNC_TIMEOUT_MS"), "50"));
     assert(!strcmp(n3ds_env_cfg_get(&cfg, "N3DS_TEX_GPU_LIMIT"), "6M"));
     assert(!strcmp(n3ds_env_cfg_get(&cfg, "N3DS_TEX_GUEST_LIMIT"), "12M"));
     assert(!strcmp(n3ds_env_cfg_get(&cfg, "N3DS_STREAM"), "1"));
