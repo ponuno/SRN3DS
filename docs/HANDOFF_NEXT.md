@@ -83,8 +83,28 @@ engine then creates render targets until the **512-slot** table is full
 loading point.  So the table size only moves the wall; the engine asks for a
 new render-target texture at a steady rate and never frees the successful ones.
 
-That pattern is a **VRAM probe**: a real D3D9 title sizes its render-target pool
-by creating targets until the device refuses.  On the host the null backend has
+### Reference counts at the 512-target wall (measured)
+
+At the first refusals the COM layer held:
+
+* 540 live TEXTURE objects, 505 of them render-target textures;
+* 395 live surface views; 150 textures at refcount 1, 2 at refcount 2, and
+  **388 at refcount 3** (no object above 3);
+* holders counted directly: bound sampler slots 0, live state blocks 0,
+  surface-view parents 395.
+
+So each long-lived render-target texture is kept by a **surface view** (one
+extra reference) plus one more reference that is neither a bound slot nor a
+state block.  The guest did issue 981 texture releases, but only 242 ever
+reached refcount zero, and the engine keeps creating a new render-target
+texture at a steady rate.  Whether the extra reference is the engine's own
+(surface/container handle) or ours is the open question; the next run raises
+`MAX_TARGETS` to 2048 to see whether the live count plateaus (engine needs a
+legitimate pool) or grows without bound (a leak on our side).
+
+That pattern is a **VRAM probe** hypothesis: a real D3D9 title sizes its
+render-target pool by creating targets until the device refuses.  On the host
+the null backend has
 400 MiB and `N3DS_TARGET_VRAM_LIMIT` unset, so every probe "succeeds" and its
 texture object is leaked by the probe loop; on the device the 4.25 MiB target
 budget refuses at ~17 targets, which is the behaviour the engine expects.  The
