@@ -416,6 +416,17 @@ with `from=00000002` (a stack word, not a return address).  `ad33948` prints the
 stack at that dispatch (`[menu] BAD-DISPATCH -1 esp=… d0..d7`) to identify which
 thread returned without exiting.
 
+### Runtime fix: a thread body returning to -1 now exits the thread (18:5x)
+
+`n3ds_rt_dispatch()` was executing `0xffffffff` as guest code.  The clean-room
+thread stub uses -1 as the fake return address, so a returning thread body was
+left running at -1 with a consumed stack (the source of the `from=00000002`
+menu entries).  `236d10c` unwinds the thread through the `ExitThread` path
+(`n3ds_lift_exit(0)`, guarded by `n3ds_lift_exit_available()`), and `36a469f`
+adds a bounded log line `[thread] guest thread body returned to -1; exiting the
+thread`.  `thread`, `sync` and `d3d9_texture_bind` tests pass.  `dec01q` tests
+the device effect.
+
 ### Device: rectangle depth clears were refused every frame (16:2x)
 
 The device console showed an endless stream of
