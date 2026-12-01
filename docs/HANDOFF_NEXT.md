@@ -165,6 +165,23 @@ Guest fault at 00000000: unmapped guest memory
   A missing cdecl cleanup / `ret N` mismatch is therefore **not** supported;
   the next lead is the value loaded at `0xce464e` (`[esp+0x60]`, arg5) in the
   faulting instance itself, not the cleanup.
+* **Correction to the "bad block index" reading.**  With the AOT caller, the
+  AOT callee and a probe inside the generated accessor, the accessor receives
+  `esp=1ce0fe54 arg=0 this=555bb360 cnt=1 entry0=557f4de8` and returns that
+  valid entry.  The fault then happens inside `0xceb2c0` (memory-stream buffer
+  resize): its virtual read fails, `[obj+0x40]` stays 0, and the caller
+  dereferences the null buffer.  So the block-index/ABI theory is wrong; the
+  real blocker is the **stream fill / memory-stream buffer**, not the block
+  table.  Generated-code probes are local build inputs (E:\...), not repo
+  changes; the repo diagnostics are the `N3DS_IP_WATCH` stack dump only.
+* Menu frame (graphics): a fresh `-Mode menu` build (`menunight`) runs on Azahar
+  and reports `MENU_FRAME_STATUS=SUBMISSION_PASS_FRAME_PRESENTED`
+  (`checks=36 errors=0`, `PICA_DRAW indices=86292` hash match,
+  `Present: frame=1 draws=1`).  The archived screenshot is however **white**
+  through both `PrintWindow` and `CopyFromScreen` on this host (the
+  2026-11-29 screenshot is not present here), so a visible frame is **not**
+  claimed; either the OpenGL capture path or the one-stage `menu_text` TEV
+  plan still loses the fill colour.
 * IP-watch on the stream call block (`N3DS_IP_WATCH=0xcd73df`, the block that
   pushes the 10 args to `0xce45d0`) with a 20-word stack dump per hit: 12 hits,
   all thread 9.  The request entries read
