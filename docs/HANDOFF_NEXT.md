@@ -416,7 +416,23 @@ with `from=00000002` (a stack word, not a return address).  `ad33948` prints the
 stack at that dispatch (`[menu] BAD-DISPATCH -1 esp=… d0..d7`) to identify which
 thread returned without exiting.
 
+### Trace contradiction: -1 row without the BAD-DISPATCH line (19:3x)
+
+In `dec01r` (fresh install, fresh logs, object verified to contain both strings)
+the old-format `[menu] t=… enter ffffffff from=00000002` row prints, but the
+`[menu] BAD-DISPATCH` line that sits immediately after the row in
+`menu_trace()` does not.  The address filter should also have rejected
+`0xffffffff` before the row, so the row's provenance is inconsistent with the
+linked code.  The check was moved to the top of `menu_trace()` (before the
+filter, `bb3b131`) so a -1 dispatch cannot slip past it; `dec01s` also verifies
+the strings in the linked ELF/NCCH, not only in the object file.
+
+Independently of that curiosity, the device still never enters `0x699100` (the
+pool post) and never releases `h=504`, while the host enters `0x699960` →
+`0x699100` right after the intro.
+
 ### Runtime fix: a thread body returning to -1 now exits the thread (18:5x)
+
 `n3ds_rt_dispatch()` was executing `0xffffffff` as guest code.  The clean-room
 thread stub uses -1 as the fake return address, so a returning thread body was
 left running at -1 with a consumed stack (the source of the `from=00000002`
