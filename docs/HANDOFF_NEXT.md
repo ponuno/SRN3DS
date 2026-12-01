@@ -3182,3 +3182,37 @@ So Azahar is useful for behaviour and logs, not for speed claims.
 | `sdmc:/cias/Skyrim_N3DS_tesv_dev29ao.cia` | 1 447 360 | `f6022f61...6dbd1c92` |
 
 Host suite at this commit: 235 passed, 0 diagnostic, 0 failed.
+
+### First real device draws (dec02h, measured)
+
+`dec02h` (HEAD `4ba892d`, exact host menu tree) is the first device run with
+nonzero successful draws:
+
+```
+[d3d9] Present: frame=13400 draws=13399 refused=13399 tries=26798 rc=0x0
+```
+
+`draws` is `g.draw_calls` (successful submissions), `refused` is
+`g.draw_refusals`, `tries = draws + refused`.  Before the fix every draw was
+refused; the UI `ps_3_0` plan (`version=0xffff0300 stages=4 textures=0
+flags=0x0`) reads `dcl_color`, which the generic TEV contract rejects
+("vertex colour input ... not provided by the generic path").  `4ba892d`
+validates such plans under the menu fixed-function contract
+(`D9TEV_PLAN_MENU_FIXED`) and routes the compact 16-bit indexed form, so the
+text/plan draws submit.
+
+Still open on this path:
+* the `00876f60` line is absent and `[cellprobe]` stays `singleton=0 view=0
+  inload=1` - the draws are the loading-screen UI, not the main menu;
+* the remaining refusals are the fixed-function shape batch:
+  `indexed=1 type=4 compact_ready=0 text_menu=0 count=3012 n=10038 prims=3346`
+  (no pixel-shader plan and outside the certified single-TEV subset), so the
+  >4,096-vertex path is still refused for those shapes;
+* `Guest fault at 64070040` still ends the loader thread: the diagnostic shows
+  a 59-page / 236 KiB bridge at a ~96 MiB arena with ~1.4 MiB free, i.e.
+  fragmentation at the heap cap, not the old 663-page bridge.  The startup
+  probe (`dec02f`) reports the granted region/linear free space to decide
+  whether a second guest page pool can be backed from the unused region.
+
+No menu/frame claim without `00876f60` or a real menu state; `Present draws>0`
+is measured, the main menu is not up.
