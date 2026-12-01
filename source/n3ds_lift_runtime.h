@@ -30,6 +30,10 @@ void n3ds_movs8(uint32_t dst, uint32_t src);
 void n3ds_movs16(uint32_t dst, uint32_t src);
 void n3ds_movs32(uint32_t dst, uint32_t src);
 void n3ds_lift_init_cpu(CPU *c,uint32_t stack_top,uint32_t teb);
+/* Diagnostic call probe (N3DS_CALL_PROBE): log stack args on entry and eax on
+ * exit for the listed guest addresses.  Used by both dispatch tiers. */
+int n3ds_call_probe_match(uint32_t addr);
+void n3ds_call_probe_log(CPU *c,uint32_t addr,const char *what);
 int n3ds_lift_invoke(CPU *c,uint32_t address,const uint32_t *args,size_t argc,uint32_t *result);
 /* Invoke a function through the interpreter even when the address is also an
  * AOT entry. `end` is exclusive; 0 asks the bound IR table. Used by the

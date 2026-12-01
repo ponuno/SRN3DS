@@ -1655,8 +1655,52 @@ static void call_trace_enter(CPU *c, uint32_t addr) {
             arg_readable, base_readable);
 }
 
+/* Diagnostic only (N3DS_CALL_PROBE=0xaddr[,0xaddr...]): log the stack
+ * arguments before and eax after a specific guest function call.  It never
+ * changes dispatch; a fault inside the call simply skips the "exit" line. */
+#define CALL_PROBE_MAX 4u
+static uint32_t call_probe_addrs[CALL_PROBE_MAX];
+static unsigned call_probe_n;
+static int call_probe_loaded;
+int n3ds_call_probe_match(uint32_t addr){
+    if(!call_probe_loaded){
+        call_probe_loaded=1;
+        const char *v=getenv("N3DS_CALL_PROBE");
+        if(v&&*v){
+            char buf[192];snprintf(buf,sizeof buf,"%s",v);
+            char *q=buf;
+            while(q&&*q&&call_probe_n<CALL_PROBE_MAX){
+                char *comma=strchr(q,',');
+                if(comma)*comma=0;
+                call_probe_addrs[call_probe_n++]=(uint32_t)strtoul(q,NULL,0);
+                if(!comma)break;
+                q=comma+1;
+            }
+            if(call_probe_n)fprintf(stderr,"[callprobe] tracing %u address(es)\n",call_probe_n);
+        }
+    }
+    for(unsigned i=0;i<call_probe_n;++i)if(call_probe_addrs[i]==addr)return 1;
+    return 0;
+}
+void n3ds_call_probe_log(CPU *c,uint32_t addr,const char *what){
+    static unsigned logged;
+    if(logged>=400u)return;
+    ++logged;
+    uint32_t a[6]={0};
+    if(memory&&c)for(unsigned i=0;i<6;++i)
+        (void)guest_read32(memory,c->r[4]+4u*(i+1u),&a[i]);
+    fprintf(stderr,"[callprobe] %s %08x esp=%08x eax=%08x ecx=%08x ebx=%08x edx=%08x esi=%08x edi=%08x args=%08x %08x %08x %08x %08x %08x\n",
+            what,(unsigned)addr,(unsigned)(c?c->r[4]:0),(unsigned)(c?c->r[0]:0),
+            (unsigned)(c?c->r[1]:0),(unsigned)(c?c->r[3]:0),(unsigned)(c?c->r[2]:0),
+            (unsigned)(c?c->r[6]:0),(unsigned)(c?c->r[7]:0),
+            a[0],a[1],a[2],a[3],a[4],a[5]);
+    fflush(stderr);
+}
 void rt_call(CPU *c,uint32_t addr) {
+    int probe=n3ds_call_probe_match(addr);
+    if(probe)n3ds_call_probe_log(c,addr,"enter");
     if(n3ds_rt_dispatch(c,addr)){trace_unknown_call(c,addr,"unknown function/import");rt_unimpl(c,addr,"unknown function/import");}
+    if(probe)n3ds_call_probe_log(c,addr,"exit");
 }
 /* Diagnostic only: N3DS_INDIRECT_TRACE=1 dumps the failing indirect target,
  * the caller (return address on the guest stack), all registers and, for a
@@ -1718,7 +1762,14 @@ static void trace_unknown_call(CPU *c, uint32_t addr, const char *what) {
         fprintf(stderr, "[unknown] bytes %02x %02x %02x %02x %02x %02x %02x %02x\n",
                 p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
 }
+static void rt_call_ic_body(CPU *c,uint32_t addr,const FnEntry **cache);
 void rt_call_ic(CPU *c,uint32_t addr,const FnEntry **cache) {
+    int probe=n3ds_call_probe_match(addr);
+    if(probe)n3ds_call_probe_log(c,addr,"enter");
+    rt_call_ic_body(c,addr,cache);
+    if(probe)n3ds_call_probe_log(c,addr,"exit");
+}
+static void rt_call_ic_body(CPU *c,uint32_t addr,const FnEntry **cache) {
     mem_sample_dispatch();
     if (tesv_cube_probe_dispatch && tesv_cube_probe_dispatch(c, addr)) return;
     menu_trace(c, addr);

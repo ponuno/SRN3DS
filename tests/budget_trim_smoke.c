@@ -30,6 +30,14 @@ static void fill_volume(D9Device *d,D9Handle volume){
     for(unsigned i=0;i<4*4*4;++i)pixels[i]=0xff000000u|i;
     assert(d9_volume_upload_level(d,volume,0,pixels,16,64,sizeof pixels)==D9_OK);
 }
+/* Lock/Unlock publishes a 2D level, which is what makes its GPU copy a real
+ * trim candidate (gpu_ready).  D3DX does this on every texture it loads. */
+static void fill_texture(D9Device *d,D9Handle texture){
+    void *px=NULL;size_t pitch=0;
+    assert(d9_texture_lock_level(d,texture,0,&px,&pitch)==D9_OK);
+    memset(px,0x5a,pitch*64u);
+    assert(d9_texture_unlock_level(d,texture,0)==D9_OK);
+}
 static void setup_decl(D9Device *d){
     D9VertexElement e[3]={
         {0,0,D9_DECL_FLOAT3,0,D9_USAGE_POSITION,0},
@@ -151,6 +159,38 @@ int main(void){
     assert(d9_release_cube_texture(d,B)==D9_OK);
     assert(d9_release_cube_texture(d,C)==D9_OK);
     assert(d9_release_cube_texture(d,rt)==D9_OK);
+    assert(d9_memory_used(d)==0);
+    assert(d9_destroy_device_ex(d)==D9_OK);
+
+    /* Standard 2D textures are rehydratable candidates as well: a cell load
+     * creates hundreds of MANAGED D3DX textures, so budget pressure must drop
+     * their GPU copies instead of refusing the create outright. */
+    memset(&ctx,0,sizeof ctx);
+    d=d9_create_device(&ops,&ctx,80u*1024u);assert(d);
+    D9Handle T1=0,T2=0,T3=0;
+    assert(d9_create_texture_ex(d,64,64,D9_A8R8G8B8,1,D9_POOL_MANAGED,0,0,&T1)==D9_OK);
+    assert(d9_create_texture_ex(d,64,64,D9_A8R8G8B8,1,D9_POOL_MANAGED,0,0,&T2)==D9_OK);
+    fill_texture(d,T1);
+    fill_texture(d,T2);
+    size_t tg1=0,tg2=0;
+    assert(d9_texture_resource_info(d,T1,NULL,NULL,NULL,NULL,NULL,&tg1,NULL,NULL)==D9_OK);
+    assert(d9_texture_resource_info(d,T2,NULL,NULL,NULL,NULL,NULL,&tg2,NULL,NULL)==D9_OK);
+    assert(tg1>0&&tg2>0);
+    /* T3 does not fit: evict the LRU 2D GPU copy (T1) instead of failing. */
+    assert(d9_create_texture_ex(d,64,64,D9_A8R8G8B8,1,D9_POOL_MANAGED,0,0,&T3)==D9_OK);
+    assert(d9_texture_cache_stats(d,&st)==D9_OK);
+    assert(st.budget_trims>=1&&st.budget_trim_evictions>=1);
+    assert(d9_texture_resource_info(d,T1,NULL,NULL,NULL,NULL,NULL,&tg1,NULL,NULL)==D9_OK);
+    assert(tg1==0u);
+    /* Rebinding the evicted 2D texture rehydrates its GPU copy. */
+    assert(d9_bind_texture(d,0,T1)==D9_OK);
+    assert(d9_texture_resource_info(d,T1,NULL,NULL,NULL,NULL,NULL,&tg1,NULL,NULL)==D9_OK);
+    assert(tg1>0u);
+    assert(d9_texture_cache_stats(d,&st)==D9_OK&&st.rehydrations>=1);
+    assert(d9_bind_texture(d,0,0)==D9_OK);
+    assert(d9_release_texture(d,T1)==D9_OK);
+    assert(d9_release_texture(d,T2)==D9_OK);
+    assert(d9_release_texture(d,T3)==D9_OK);
     assert(d9_memory_used(d)==0);
     assert(d9_destroy_device_ex(d)==D9_OK);
     puts("budget trim: LRU eviction, bound/locked/RT skip, named OOM, rebind rehydrate");

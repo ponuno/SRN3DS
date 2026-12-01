@@ -361,6 +361,30 @@ static void device_watchdog_entry(void *arg) {
 }
 #endif
 
+/* TESV_MSGBOX_TYPE_ALT=1: measurement-only.  The loading-screen update at
+ * 0x69b003 asks for message-box layout 0x1c; on this port that constructor
+ * (0xc91ba0) returns NULL while layouts 4 and 0x1a return objects.  Substituting
+ * 0x1a lets the loading screen proceed; it is NOT a fix, it hides the tip. */
+static int msgbox_type_patch(GuestMemory *m) {
+    const char *e = getenv("TESV_MSGBOX_TYPE_ALT");
+    if (!e || !*e || !strcmp(e, "0")) return 0;
+    uint8_t cur[2] = {0, 0};
+    if (!m || guest_read(m, 0x0069b003u, cur, 2) ||
+        cur[0] != 0x6Au || cur[1] != 0x1Cu) {
+        fprintf(stderr, "[msgbox-type] REFUSED: 0x69b003 is %02X %02X; expected 6A 1C\n",
+                cur[0], cur[1]);
+        return -1;
+    }
+    const uint8_t alt[2] = {0x6Au, 0x1Au};
+    if (guest_write(m, 0x0069b003u, alt, 2)) {
+        fprintf(stderr, "[msgbox-type] REFUSED: patch write failed\n");
+        return -1;
+    }
+    fprintf(stderr, "[msgbox-type] MEASUREMENT ONLY: loading message box type "
+                    "0x1c -> 0x1a (NULL constructor workaround)\n");
+    return 0;
+}
+
 static int run(const char *exe, const char *root, uint64_t steps, size_t budget, const char *log,               const D9Backend *backend, void *backend_ctx) {
     BootSession b;
     n3ds_boot_init(&b, budget);
@@ -511,6 +535,10 @@ static int run(const char *exe, const char *root, uint64_t steps, size_t budget,
     }
     if (msgbox_guard_patch(&b.memory)) {
         printf("msgbox-guard patch: refused; guest run not started\n");
+        goto out;
+    }
+    if (msgbox_type_patch(&b.memory)) {
+        printf("msgbox-type patch: refused; guest run not started\n");
         goto out;
     }
     /* Name the unresolved-import traps while the binding order is still

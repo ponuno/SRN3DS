@@ -324,8 +324,8 @@ static int budget_has_room(const D9Device *d,size_t bytes){
     size_t used=d9_memory_used(d);return used>d->limit||bytes>d->limit-used?D9_MEMORY:D9_OK;
 }
 /* Automatic budget-pressure trim.  The documented headroom is 1/64 of the
- * device limit, clamped to 512..65536 bytes.  Only rehydratable, non-render-
- * target cube/volume GPU copies that are not bound, locked, pinned or no_evict
+ * device limit, clamped to 512..65536 bytes.  Rehydratable, non-render-target
+ * cube/volume/2D GPU copies that are not bound, locked, pinned or no_evict
  * are candidates.  LRU order is the cache's last_use clock. */
 #define D9_BUDGET_TRIM_HEADROOM_MIN 512u
 #define D9_BUDGET_TRIM_HEADROOM_MAX 65536u
@@ -341,6 +341,20 @@ static int key_is_bound(const D9Device *d,D9Handle h){
 }
 static D9TexEntry *budget_trim_candidate(D9Device *d,D9Handle *key,unsigned *count){
     D9TexEntry *best=NULL;D9Handle best_key=0;unsigned seen=0;
+    /* Standard 2D textures first: they dominate a cell load and carry a guest
+     * copy plus a rehydrate token (MANAGED pool), so their GPU copy can be
+     * dropped and rebuilt on the next bind.  Without this the budget only ever
+     * shrank by cube/volume pages and a texture-heavy cell refused outright. */
+    for(unsigned i=0;i<MAX_TEXTURES;++i){
+        Texture *t=&d->textures[i];
+        if(!t->id||(t->usage&D9_USAGE_RENDERTARGET)||t->cpu_only||t->locked||
+           t->cache_pinned||!t->pixels||!t->native||key_is_bound(d,t->id))continue;
+        D9TexEntry *e=d9_texcache_find(&d->tex_cache,t->id);
+        if(!e||!e->has_gpu||!e->gpu_ready||!e->has_guest||!e->has_rehydrate||
+           e->no_evict||e->pins)continue;
+        ++seen;
+        if(!best||e->last_use<best->last_use){best=e;best_key=t->id;}
+    }
     for(unsigned i=0;i<MAX_CUBES;++i){
         CubeTexture *c=&d->cubes[i];
         if(!c->id||(c->usage&D9_USAGE_RENDERTARGET)||c->cpu_only||c->locked||

@@ -4,7 +4,6 @@ Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
 ## Continuation 2026-12-01 (night): the post-gate NULL is vertex-buffer creation
-
 The long-standing `Guest fault at 00000000` after `gate s0` is solved to the
 next layer.  Measured chain on the host trimmed-master + loose-data path:
 
@@ -33,6 +32,27 @@ next layer.  Measured chain on the host trimmed-master + loose-data path:
   `TESV_D3D9_BUDGET_MB=92` (the probe runner's value).  Host runs for
   diagnosis now use 400 MiB; `MAX_BUFFERS`/budget refusals are logged by a
   rate-limited `[buf]` probe.
+* Texture-budget gate fixed (measured 2026-12-01 09:0x): the automatic trim
+  only considered cube/volume GPU copies, so the ~260 D3DX MANAGED 2D textures
+  of a cell could never be evicted and the 92 MiB create failed at
+  `used=96468656 limit=96468992 bytes=700`.  `budget_trim_candidate()` in
+  `source/d3d9_core.c` now also walks `MAX_TEXTURES` (same guards: not RT,
+  not bound/locked/pinned, guest copy + rehydrate token present).  Re-run of
+  the trimmed master on the fast root (`E:\harness_fast2`, same 92 MiB cap):
+  **zero `[buf]` budget refusals**, `tex_trims=11`,
+  `tex_trim_evictions=52`, `tex_evictions_gpu=52`,
+  `guest_used=88213740/96468992`, `tex_gpu` peak `61229312` (was `76812800`).
+  `tests/budget_trim_smoke.c` now covers a MANAGED 2D texture (LRU evict +
+  rebind rehydrate) and passes.
+* MessageBox at the loading screen (still open): a call probe
+  (`N3DS_CALL_PROBE`, added to both dispatch tiers) shows
+  `0xc92330(type=0x1c) -> 0xc91ba0` returning 0, while earlier layouts
+  (4, 0x1a) returned objects.  Substituting the type (`TESV_MSGBOX_TYPE_ALT`,
+  0x1c -> 0x1a) only moves the NULL to other layouts (5, 0x15), so the box
+  constructor failure is state-dependent, not layout-specific.  The
+  `TESV_MSGBOX_GUARD` skip makes the loading screen continue but it then
+  measures text on a NULL format (`0xcabafc` -> `0xcb20e7`).  Both patches are
+  measurement-only and verify the original bytes before writing.
 * Next fault (0x98) was **a missing loose mesh**:
   `0x7482e4: or dword [eax+0x98], 0x200000` with `eax=0`, where `eax` is the
   file handle returned by the `GetFile`-style helper `0xaf5820`.  Its lookup
