@@ -3257,3 +3257,25 @@ device speed-up must target the slice tier (or the generator), not only the
 dispatcher.  The load wall time is also I/O/thread-wait bound: the engine's
 virtual t sat at ~4.8 s for many wall minutes while `CreateIndexBuffer` and
 file loads continued.
+
+### Main menu reached on the device with real draws (dec02i, 2026-12-02 ~02:35)
+
+Measured in Azahar (CIA dec02i, 96x40, 32 MiB page pool, exact host menu tree):
+
+```
+[menu] t=6213.591ms enter 00876f60 from=0069de0f mode=2/2 prog=0 inload=1 lstate=0 phase=0 singleton=00000000 ...
+[menu] t=6248.396ms enter 008779d0 from=00a5dc8a ... phase=2 singleton=41e9c850 ...
+[menupresent] frame=24000 singleton=41e9c850 view=424a0c10 flag94=0 mode=0/0 prog=0 inload=0 lstate=0 phase=2 tries=54635
+[cellprobe] frame=24500 holder=541db5e0 cell=00000000 ws=00000000 grid=547b0118 singleton=41e9c850 view=424a0c10 inload=0 latch=0
+[d3d9] Present: frame=24500 draws=24498 refused=32637 tries=57135 rc=0x0
+```
+
+So the device has the main-menu singleton (`41e9c850`) and GFx view (`424a0c10`),
+`inload=0`, and 24,498 successful citro draws.  `00876f60` is the real WinMain
+call site (`from=0069de0f`, `a0=1`) and the menu phase follows it.
+
+Remaining on this path: the fixed-function shape batch is still refused
+(`indexed draw exceeds the expanded 4,096-vertex limit`, `compact_ready=0
+text_menu=0`), so some UI geometry is missing from the frame; the text/plan
+draws succeed.  `cell=0` - the menu tree never loads the master, so
+`MainMenuCell` needs the normal data path (separate question).
