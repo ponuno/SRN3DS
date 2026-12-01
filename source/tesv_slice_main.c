@@ -568,6 +568,21 @@ static int run(const char *exe, const char *root, uint64_t steps, size_t budget,
                 fprintf(stderr, "[guest] MEASUREMENT ONLY null vtable: [0]=%08x "
                         "slots=%08x..%08x stub=%08x fake=0x3000 vtable=0x3100\n",
                         vtable, vtable, vtable + 0x0ffcu, stub);
+                /* The engine stores float defaults (-1.0f family) where the
+                 * text path expects a provider, then dereferences +0x30.  Map
+                 * the 0xbf800000 page and fill every word with the fake
+                 * provider pointer so those reads resolve to 0x3000 instead of
+                 * an unmapped address. */
+                if (!guest_map(&b.memory, 0xbf800000u, 0x1000u)) {
+                    for (uint32_t a = 0xbf800000u; a < 0xbf801000u; a += 4) {
+                        w[0] = 0x00; w[1] = 0x30; w[2] = 0x00; w[3] = 0x00;
+                        (void)guest_write(&b.memory, a, w, 4);
+                    }
+                    fprintf(stderr, "[guest] MEASUREMENT ONLY float page "
+                            "0xbf800000 filled with fake provider 0x3000\n");
+                } else {
+                    fprintf(stderr, "[guest] float page map refused\n");
+                }
             }
         }
     }
