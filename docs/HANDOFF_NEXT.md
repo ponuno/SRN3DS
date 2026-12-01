@@ -457,6 +457,13 @@ callback and the pool gets its first task.  On the device the loader threads are
 created (`h=607/608 start=00a4b4a0`) but evidently never reach `0xa4bb02`;
 `0xa4bad0` was added to the trace (`a1b36a1`) to confirm that.
 
+`dec01u` (coherent trace, 700 s): no `ffffffff` row any more, `t=` values are
+sane, but `00699960` = 0, `00699100` = 0, `release h=504` = 0, `Present`
+`frame=11000 draws=0`.  The last traced menu activity is `00a5d370 from=006f4045`
+repeating and `00649820 from=0069db92` after the intro.  (`stderr` lines from
+different threads are not strictly ordered, so the tail is not a timeline; the
+counts are the reliable part.)
+
 ### Runtime fix: a thread body returning to -1 now exits the thread (18:5x)
 
 `n3ds_rt_dispatch()` was executing `0xffffffff` as guest code.  The clean-room
