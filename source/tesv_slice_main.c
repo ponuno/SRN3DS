@@ -957,6 +957,15 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[probe] probe flags present: HW T&L + SM3 gate + shader skip "
                         "(measurement only, not shippable)\n");
     }
+    /* Separate caps-only flag: advertise HW T&L (to pass the renderer gate) but
+     * leave the shader-skip probe OFF, so real draws reach the renderer instead
+     * of being refused by the measurement probe. */
+    if (access("sdmc:/Skyrim/tesv_caps_only.flag", F_OK) == 0) {
+        setenv("TESV_D3D9_CAPS_PROBE", "1", 1);
+        setenv("TESV_D3D9_SHADER_SKIP_PROBE", "0", 1);
+        fprintf(stderr, "[probe] caps-only flag: HW T&L advertised, shader-skip "
+                        "probe OFF (measurement only)\n");
+    }
     if (access("sdmc:/Skyrim/tesv_depth_pair_probe.flag", F_OK) == 0)
         setenv("TESV_D3D9_DEPTH_PAIR_PROBE", "1", 1);
     /* Device-only diagnostics: the 3DS process cannot inherit host environment

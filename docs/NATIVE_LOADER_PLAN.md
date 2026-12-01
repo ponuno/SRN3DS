@@ -241,4 +241,32 @@ If the menu's current cell is `0x0006F3EB` and the trim lacks it, the first A/B
 is minimal: add exactly that CELL record (same FormID, no other inputs changed)
 to the prepared set and check whether the original engine resolves it.  The
 Riverwood door pair stays as the second test.
+
+Door A-side measurement (first attempt): `TESV_READ_WATCH` on the record body
+(`Skyrim.esm:18720219:92`) with the full master produced **0 hits**; the run
+faulted at `0x3cd0b1c6` (`last_call=0xff0000d0`, `irc_fn=0x00a4fc70`,
+`ir_ip=0x00a896d1`) at guest `t~197 s` while still `inload=1`.  Two open
+questions follow from the log: the engine rejected absolute
+`E:\harness_fulltest\DATA\...\Skyrim.esm` spellings (`[path] reject`) and its
+successful ESM reads may come through a mapping instead of `ReadFile`, so the
+read probe may not see them.  The A-side needs a stable full-master run plus an
+I/O-trace that covers mapped reads before the number is meaningful.
+
+### MainMenuCell measurement (2026-12-01 12:42) - premise not supported yet
+
+`TESV_CELL_PROBE` at the main menu (`singleton != 0`, `view != 0`,
+`inload=0`) reads `[[0x1b2e864]+0x6c] = 0` and `[holder+0xbc] = 0` in **both**:
+
+* full master, `frame=15500`, guest `t~260 s`;
+* the Riverwood trim **with** `MainMenuCell 0x0006F3EB` added via
+  `--keep-form` (7,324,358 B), `frame=12000`, guest `t~44.3 s`.
+
+The menu is reached and has a GFx view in both; adding the CELL record changes
+nothing measurable, and the trim reaches the menu about 6x faster.  So in this
+build the main menu does **not** attach a cell to the player holder - our menu
+path is GFx-only until the world renderer/scene path runs.  `MainMenuCell` is
+compressed in the master (flags `0x40000`, EDID + DATA=interior); the engine has
+no string/FormID constant for it in the image, so it must be reached through a
+scene/menu object that we have not identified.  The next cell-side target is
+that scene object, not the player holder.
 * The next AOT batch is on hold until M1/M2 answer the boundary question.
