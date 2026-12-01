@@ -977,6 +977,14 @@ int main(int argc, char **argv) {
         setenv("TESV_DRAW_PROBE", "1", 1);
         fprintf(stderr, "[probe] trace flag present: menu + draw probes\n");
     }
+    /* Cell tuple at Present: the device cannot inherit TESV_CELL_PROBE, so a
+     * flag file enables the same [cellprobe] line the host runs use.  It reads
+     * the player holder, the current cell/worldspace and the menu singleton;
+     * it never writes guest state. */
+    if (access("sdmc:/Skyrim/tesv_cell_probe.flag", F_OK) == 0) {
+        setenv("TESV_CELL_PROBE", "1", 1);
+        fprintf(stderr, "[probe] cell probe flag present: presenter reads the cell tuple\n");
+    }
     /* The 4 MiB default texture cache is too small for the real menu path;
      * host runs override it with TESV_D3D9_BUDGET_MB.  The device cannot
      * inherit host variables, so the same value comes from a one-line file. */
