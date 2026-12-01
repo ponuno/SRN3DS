@@ -417,7 +417,6 @@ stack at that dispatch (`[menu] BAD-DISPATCH -1 esp=… d0..d7`) to identify whi
 thread returned without exiting.
 
 ### Runtime fix: a thread body returning to -1 now exits the thread (18:5x)
-
 `n3ds_rt_dispatch()` was executing `0xffffffff` as guest code.  The clean-room
 thread stub uses -1 as the fake return address, so a returning thread body was
 left running at -1 with a consumed stack (the source of the `from=00000002`
@@ -426,6 +425,15 @@ menu entries).  `236d10c` unwinds the thread through the `ExitThread` path
 adds a bounded log line `[thread] guest thread body returned to -1; exiting the
 thread`.  `thread`, `sync` and `d3d9_texture_bind` tests pass.  `dec01q` tests
 the device effect.
+
+Host ordering with the same trace points (measured): `0x69d1d0` at 1.9 s,
+`0xb9f760` 22.7 s, `0xf500f0` 27.11 s, **`0x699100` 27.19 s** (called from
+`0x699974`), and the pool post follows immediately (`release h=504` once).
+Device ordering: `0x69d1d0` 24.3 s, `0xb9f760` 308.9 s, `0xf500f0` 469.9 s,
+`0x699100` never within 700 s.  So between the intro spawn and the pool-post
+function the device diverges from the host; `0x699530` (the function whose call
+site at `0x699974` enters `0x699100`) was added to the trace to see how far the
+device gets.
 
 ### Device: rectangle depth clears were refused every frame (16:2x)
 
