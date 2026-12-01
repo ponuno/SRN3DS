@@ -246,6 +246,12 @@ menu_trace(CPU *c,uint32_t addr){
         /* Loader thread body (start 0xa4b4a0): on the host it calls the init
          * callback 0x699960 from 0xa4bb02 right after the intro. */
         0x00a4bad0u,
+        /* Sub-init function 0x649820: the device enters it after the intro and
+         * never returns (0x78a0a0 is never entered), while the host passes
+         * through in ~1 ms.  Its callees are traced to name the blocking one. */
+        0x00649820u,0x00644e50u,0x006470d0u,0x0064b720u,0x0064b640u,
+        0x0064f0c0u,0x00bbaa90u,0x0064e9d0u,0x00ba7b40u,0x00bbedc0u,
+        0x00bbb1d0u,0x00649520u,0x00648f20u,0x00648f70u,
         0x00690f90u,0x008e1950u,0x00431b00u,0x00a4b470u,0x00a4b500u,0x00a4b5c0u,
         0x00876f60u,0x00876fc0u,0x00876b90u,0x00a60c80u,0x00a60c10u,
         0x00a5eaa0u,0x00a5ed20u,0x008779d0u,0x00877a50u,0x008765f0u,0x00876bf0u,
