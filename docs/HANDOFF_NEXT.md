@@ -521,6 +521,17 @@ the sub-init that on the host completes in about a millisecond.
 `0xbbb1d0`, `0x649520`, `0x648f20`, `0x648f70`); those entries were added to the
 trace (`d035c9c`) to name the one that blocks.
 
+Host profile caveat: the same BSA tree run through `tools/fast_slice.ps1`
+(different gen, no `N3DS_SYNC_TIMEOUT_MS`) **also** stalled after `00644e50`
+for the whole 120 s window, while the `run_cell_probe_devlike.ps1` run (which
+sets `N3DS_SYNC_TIMEOUT_MS=50`) passed `0x649820` and reached the pool init.
+That points at the missed-wakeup workaround again: the host may only pass this
+init because of the 50 ms cap, and the device (cap removed) blocks there.  A
+host run on the same tree **without** the cap is the discriminating test; if it
+blocks at `0x649820` too, the device stall is the same scheduler issue and the
+remaining work is a workaround that does not break the pool start (the plain
+50 ms cap made the pool starter exit prematurely, `dec01k`).
+
 ### Runtime fix: a thread body returning to -1 now exits the thread (18:5x)
 
 `n3ds_rt_dispatch()` was executing `0xffffffff` as guest code.  The clean-room
