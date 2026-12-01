@@ -553,6 +553,30 @@ with only ~157 log lines (39 `[io]` 64 KiB reads, 78 d3d9 lines, a few
 loads, not host-call latency; the BSA overlays themselves are parsed once per
 archive (`ov_archive_open` caches `state`).
 
+### Device passes the slow init in the 3600 s run (21:3x)
+
+The 1-hour run got through it and reached the pool init:
+
+```text
+enter 0078a0a0 from=0069db97     (return from 0x649820)
+enter 00691410 from=0069dd79     (spawn init task)
+enter 00699960 from=00a4bb02
+enter 00699100 from=00699974
+[sync] release h=504 count=1 thread=9 caller=00a59851
+```
+
+So the BSTaskManager pool finally receives its first task on the device.
+Progress markers at that point: `[cellprobe] holder=541d4a10` (player holder
+created; earlier it was 0), `cell=0 ws=0 singleton=0 view=0 inload=1`,
+`Present frame=191000 draws=0 tries=0`, and `Interface/LoadingMenu.swf` plus
+`Interface/KinectMenu.swf` loaded.  The run was still loading when sampled; the
+slow init alone accounted for tens of minutes of device wall time.
+
+Caveat: `[menu] t=` is `unsigned long` milliseconds since the first trace; it
+was observed at 4.7 s / 5.6 s late in a ~50-minute run, so the tracer base is
+reset at some re-init - use the event order and the counters, not `t=`, across
+re-inits.
+
 ### Runtime fix: a thread body returning to -1 now exits the thread (18:5x)
 
 `n3ds_rt_dispatch()` was executing `0xffffffff` as guest code.  The clean-room
