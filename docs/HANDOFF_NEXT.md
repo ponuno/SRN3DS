@@ -54,9 +54,14 @@ next layer.  Measured chain on the host trimmed-master + loose-data path:
   bytes and refuses otherwise.
 * Loose-data repair (measured): the all-NIF-replacement experiment had
   hard-linked 1,023 `meshes\*.nif` files to one farmhouse door.  All were
-  re-extracted from the Meshes BSA.  The loose set still holds only ~1,034
-  NIFs (all textures, few meshes), so more missing-mesh NULLs are expected;
-  a full `--prefix meshes\` extraction is the next data task.
+  re-extracted from the Meshes BSA.  The loose set was then completed with a
+  full `--prefix meshes\` extraction: **42,047/42,050 files, 3,988,512,624 B**
+  from 13 archives (~21.5k NIF/DDS/HKX; the three `markarthtemp.txt` entries
+  fail with a truncated stream in the retail BSA).  Before that the set had
+  ~1,034 NIFs, so every missing mesh was a potential NULL-file crash.
+* Update.esm was tested (added to `Plugins.txt`): the MessageBox failure does
+  not change, so a missing official master is not the trigger.  It was removed
+  again to keep the run reproducible.
 * Note: `E:\harness_loose_all`/`_all2`/`_ok` are the **pre-fix** extraction
   (NIFs start with zlib bytes, `clouds.nif` absent) - do not use them.
 
