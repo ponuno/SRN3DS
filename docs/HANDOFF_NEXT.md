@@ -129,6 +129,19 @@ the 178 MiB process region, not the guest budget (92 MiB) and not the IR cache.
 The diagnostic value of IR 8 is that it is the only configuration that prints
 the real decode-cache failure reason; that run is next.
 
+Named cause (`dec01e` + `[guest] backing nomem:` log): at IR 12 the failure is
+**`swap_block`** - `guest_swap_block()`'s 4 KiB `calloc` returned NULL while
+`swap=1`.  So the process is at the host heap ceiling for a single page
+allocation, not hitting the 92 MiB guest limit and not the 32 MiB swap target
+(`resident=7320` pages < `target=8192`, `out=0` - no page was ever evicted).
+The lever is free host memory: a lower `N3DS_GUEST_TARGET_MB` makes the swap
+evict earlier, and a smaller IR arena frees 4-8 MiB.
+
+IR 8 itself is different: the arena fill forces `arena_flush()`, which
+allocates a **second** arena of the same size when another thread is executing
+a block; with 8 MiB that transient allocation is exactly what the memory
+headroom cannot provide.  The new early-flush log names that path.
+
 ### Device: the loose tree starves in directory enumeration (15:0x)
 
 Measured on the `dec01b` run (fast loose tree, both flags, IR 8 MiB) from
