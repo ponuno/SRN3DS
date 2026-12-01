@@ -786,8 +786,11 @@ static int target_activate(D9Device *d,Target *t){
 }
 /* Release one target slot.  A cube-face target owns only its backend view; the
  * cube texture keeps the colour storage and is released separately. */
+static unsigned target_live_count(D9Device *d);
+static void rt_trace_note(const char *tag,const Target *t,unsigned live);
 static void destroy_target_slot(D9Device *d,Target *t){
     if(!d||!t||!t->id)return;
+    rt_trace_note("-",t,target_live_count(d)-1);
     if(d->target==t->id)d->target=0;
     if(!d->teardown&&t->resident&&!t->is_cube_face&&d->ops.target_delete&&d->target_pool_limit&&
        d->target_pool_count<d->target_pool_limit){
@@ -2086,6 +2089,21 @@ int d9_bind_volume_texture(D9Device *d,unsigned stage,D9Handle h){
     return D9_OK;
 }
 static Target *target(D9Device *d,D9Handle h){if(d&&h)for(unsigned i=0;i<MAX_TARGETS;++i)if(d->targets[i].id==h)return &d->targets[i];return NULL;}
+/* N3DS_RT_TRACE=1: bounded create/destroy trace with the live slot count, to
+ * tell a legitimate render-target pool from a leak when the table fills. */
+static int rt_trace_enabled(void);
+static unsigned target_live_count(D9Device *d){
+    unsigned n=0;
+    if(d)for(unsigned i=0;i<MAX_TARGETS;++i)if(d->targets[i].id)++n;
+    return n;
+}
+static void rt_trace_note(const char *tag,const Target *t,unsigned live){
+    static unsigned shown;
+    if(!rt_trace_enabled()||shown>=400u)return;
+    ++shown;
+    fprintf(stderr,"[rt-life] %s %ux%u(bytes=%zu depth=%u) live=%u\n",tag,
+            t?t->w:0u,t?t->h:0u,t?t->bytes:0u,t?(unsigned)t->has_depth:0u,live);
+}
 /* A backend either attaches depth to each colour target itself (PICA) or keeps
  * separate depth objects (null backend).  The per-target pair is preferred:
  * PICA creates explicit targets colour-only and allocates DEPTH24_STENCIL8 only
@@ -2365,7 +2383,9 @@ static int create_target_sized(D9Device *d,unsigned w,unsigned h,
             return drc;
         }
     }
-    *out=id;return D9_OK;
+    *out=id;
+    rt_trace_note("+",slot,target_live_count(d));
+    return D9_OK;
 }
 /* bounded=0 is the retained back buffer: it is already created at its native
  * power-of-two size and keeps the existing corner-viewport/present path.
