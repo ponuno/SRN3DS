@@ -377,6 +377,26 @@ is therefore failing silently on the device, and that is the next thing logged
 (`2a6bc07`: every failure prints `reason=stack-too-large|no-slot|
 guest-stack-teb|host-context`).
 
+Correction (`dec01n`): the logo thread **is** created after all -
+`[thread] CreateThread h=60b start=00f4f240 flags=4 suspends=1
+caller=00f5010e`, then `resume h=60b prev=1 now=0`, and the video stub reports
+`_BinkOpen ... empty clip`.  The thread signals completion:
+`[sync] release h=539 count=1 thread=13 caller=00f4fc61`, the engine continues
+(`Present` restarts at `frame=1` and climbs to `frame=18200`) and menu traces
+resume with `prog=1`.
+
+Two anomalies appear right after the video:
+
+* the `[menu] t=` values become nonsense (e.g. `t=68946251009228800ms`) - the
+  host clock used for the trace went backwards relative to `menu_t0`
+  (unsigned underflow), so the trace timing after the intro is unusable;
+* the tracer reports `enter ffffffff from=00000002` with impossible state
+  (`mode=2/0 prog=1`), i.e. a dispatch to `0xffffffff` happens after the intro.
+
+Still `draws=0 refused=0 tries=0`, `holder=0 inload=1`, StartMenu 0.  So the
+`CreateThread` hypothesis is disproven; the next question is what the engine
+does after the intro's `release h=539` and why it never issues a draw.
+
 ### Device: rectangle depth clears were refused every frame (16:2x)
 
 The device console showed an endless stream of
