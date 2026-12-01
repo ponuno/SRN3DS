@@ -247,6 +247,32 @@ static int quiet_allows(const char *method,const char *reason){
     return 1; /* table full: never drop a message that was not seen yet */
 }
 static void d3d_log(const char *method,const char *reason){
+    /* Hard per-method rate limit for the create/state methods that can be
+     * called once per object or once per frame.  The text-keyed quiet table
+     * cannot dedupe messages that embed byte counts, and on the device every
+     * line is also an SD write.  This cap is independent of N3DS_D3D9_QUIET. */
+    {
+        static const char *capped[]={
+            "CreateTexture","CreateRenderTarget","CreateDepthStencilSurface",
+            "CreateVertexBuffer","CreateIndexBuffer","SetTextureStageState",
+            "SetSamplerState","SetPixelShaderConstantF","SetVertexShaderConstantF"};
+        static unsigned long long seen[sizeof capped/sizeof capped[0]];
+        const char *m=method?method:"";
+        for(unsigned i=0;i<sizeof capped/sizeof capped[0];++i){
+            if(strcmp(m,capped[i]))continue;
+            unsigned long long n=++seen[i];
+            if(n==65ull)
+                fprintf(stderr,"[d3d9] %s: further messages capped at 64 per run "
+                        "(N3DS_D3D9_QUIET does not cover byte-count text)\n",m);
+            else if(n>65ull){
+                if((n%100000ull)==0ull)
+                    fprintf(stderr,"[d3d9] %s: %llu calls, messages capped\n",
+                            m,n);
+                return;
+            }
+            break;
+        }
+    }
     if(!quiet_allows(method,reason))return;
     const char *m=method?method:"D3D9",*r=reason?reason:"";
     size_t n=strlen(m);
