@@ -43,7 +43,7 @@ void stream_host_frame_tick(GuestMemory *mem);
 #define OBJ_BASE (BASE+0x2000)
 #define LOCK_BASE 0x31000000u
 #define LOCK_STRIDE 0x00400000u
-#define MAX_OBJECTS 2048u
+#define MAX_OBJECTS 8192u
 #define OBJ_MAP_BYTES (0x2000u + MAX_OBJECTS * 16u)
 #define MAX_SLOTS 119u
 #define SURFACE_BUDGET (8u<<20)

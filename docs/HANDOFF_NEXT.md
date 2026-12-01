@@ -53,6 +53,24 @@ next layer.  Measured chain on the host trimmed-master + loose-data path:
   `TESV_MSGBOX_GUARD` skip makes the loading screen continue but it then
   measures text on a NULL format (`0xcabafc` -> `0xcb20e7`).  Both patches are
   measurement-only and verify the original bytes before writing.
+* Why the box was NULL (measured 2026-12-01 09:3x, block trace + shim log):
+  - `CreateTexture: render-target creation failed`: the message-box backdrop RT
+    is created **inside EndScene**, and `d9_create_render_texture()` /
+    `create_target_sized()` refused `d->scene`.  D3D9 permits resource
+    creation there; the guard was removed (the active target is untouched).
+  - next: `texture table exhausted (128 entries)` - `MAX_TEXTURES` raised to
+    1024 and `D9TEXCACHE_MAX_ENTRIES` to 2048 (`budget_trim`,
+    `texcache_limits_core`, `texcache_pinning` tests still pass);
+  - next: `COM object table exhausted (2048 objects)` - `MAX_OBJECTS` raised
+    to 8192.
+  - after those the box object is created; the next NULL is the GFx text
+    metrics provider in `0xcb20a0` (`0xcabaf0` returns 0 -> `[eax]` at
+    `0xcb20e7`).  A measurement-only fake NULL vtable
+    (`N3DS_NULL_VTABLE=1`: map 0..0x4000, `[0]=0x1000`, every slot ->
+    image stub `0x5eadd0` = `xor eax,eax; ret`) gets past it.  With it the
+    loading screen continues: `[menu] enter 006f3f00 ... mode=1/1 prog=75
+    inload=0 phase=1` at guest `t=46.6 s` (run cut at 340 s wall).  No world
+    frame is claimed yet; the longer run is in progress.
 * MESG discriminator (measured 2026-12-01 09:2x): a trim built without the
   MESG signature (`esm_trim.py ... --keep-sig GMST,GLOB,RACE,CLAS,WRLD,QUST`,
   7,270,067 B, 118 nodes) removes the MessageBox fault entirely but reproduces

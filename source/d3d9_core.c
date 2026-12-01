@@ -10,7 +10,7 @@
 #include <stdio.h>
 #include <math.h>
 
-enum {MAX_BUFFERS=1024,MAX_TEXTURES=128,MAX_CUBES=32,MAX_VOLUMES=32,
+enum {MAX_BUFFERS=1024,MAX_TEXTURES=1024,MAX_CUBES=32,MAX_VOLUMES=32,
       MAX_TEX_ENTRIES=MAX_TEXTURES+MAX_CUBES+MAX_VOLUMES,
       MAX_TARGETS=128,MAX_DEPTHS=32,MAX_DRAW_VERTICES=4096,MAX_LEVELS=11,
       /* Indexed menu draws are not expanded into MAX_DRAW_VERTICES; the
@@ -2241,7 +2241,9 @@ static int create_target_sized(D9Device *d,unsigned w,unsigned h,
                                int lockable,int want_depth,
                                D9Handle *out){
     if(out)*out=0;
-    if(!d||d->scene||d->teardown||!out||!d->next||w<1||h<1||w>1024||h>1024||
+    /* Same rule as d9_create_render_texture: a resource create is legal inside
+     * a scene; only the *binding* of a new target would disturb it. */
+    if(!d||d->teardown||!out||!d->next||w<1||h<1||w>1024||h>1024||
        nw<8||nh<8||nw>1024||nh>1024||(nw&(nw-1))||(nh&(nh-1))||
        (format!=D9_X8R8G8B8&&format!=D9_A8R8G8B8)||
        !d->ops.target_create||!d->ops.target_delete||!d->ops.target_bind||!d->ops.target_clear||
@@ -2386,7 +2388,10 @@ int d9_create_render_target(D9Device *d,unsigned w,unsigned h,unsigned format,in
 int d9_create_render_texture(D9Device *d,unsigned w,unsigned h,unsigned format,
                              unsigned pool,unsigned usage,D9Handle *out){
     if(out)*out=0;
-    if(!d||d->scene||d->teardown||!out||!d->next||pool!=D9_POOL_DEFAULT||
+    /* D3D9 allows resource creation inside BeginScene/EndScene; the message box
+     * creates its backdrop RT mid-frame, so refusing on d->scene made the box
+     * constructor return NULL.  The active target is untouched here. */
+    if(!d||d->teardown||!out||!d->next||pool!=D9_POOL_DEFAULT||
        usage!=D9_USAGE_RENDERTARGET||(format!=D9_X8R8G8B8&&format!=D9_A8R8G8B8)||
        w<1||h<1||w>1024||h>1024)
         return D9_INVALID;

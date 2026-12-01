@@ -504,6 +504,36 @@ static int run(const char *exe, const char *root, uint64_t steps, size_t budget,
                 fprintf(stderr, "[guest] null page map refused\n");
         }
     }
+    /* Measurement-only: N3DS_NULL_VTABLE=1 maps 0..0x4000 and installs a fake
+     * vtable for guest NULL objects: [0] -> 0x1000, every slot at 0x1000..0x1ffc
+     * -> a `xor eax,eax; ret` stub at 0x2000.  A NULL text/metrics provider then
+     * returns 0 instead of faulting; used only to measure the next layer. */
+    {
+        const char *nv = getenv("N3DS_NULL_VTABLE");
+        if (nv && *nv && strcmp(nv, "0")) {
+            if (guest_map(&b.memory, 0, 0x4000)) {
+                fprintf(stderr, "[guest] null-vtable: map refused (already mapped?)\n");
+            } else {
+                uint8_t w[4];
+                uint32_t vtable = 0x1000u;
+                /* The image already has a `xor eax,eax; ret` stub at 0x5eadd0
+                 * (used by real RTTI default methods), so slots point there. */
+                uint32_t stub = 0x005eadd0u;
+                w[0] = 0x00; w[1] = 0x10; w[2] = 0x00; w[3] = 0x00;
+                (void)guest_write(&b.memory, 0, w, 4);        /* [0] = 0x1000 */
+                for (uint32_t a = vtable; a < vtable + 0x1000u; a += 4) {
+                    w[0] = (uint8_t)(stub & 0xffu);
+                    w[1] = (uint8_t)((stub >> 8) & 0xffu);
+                    w[2] = (uint8_t)((stub >> 16) & 0xffu);
+                    w[3] = (uint8_t)((stub >> 24) & 0xffu);
+                    (void)guest_write(&b.memory, a, w, 4);    /* slots = stub */
+                }
+                fprintf(stderr, "[guest] MEASUREMENT ONLY null vtable: [0]=%08x "
+                        "slots=%08x..%08x stub=%08x\n",
+                        vtable, vtable, vtable + 0x0ffcu, stub);
+            }
+        }
+    }
     if (tesv_sm3_gate_probe(&b.memory)) {
         printf("sm3 probe: refused; guest run not started\n");
         goto out;

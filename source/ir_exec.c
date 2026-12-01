@@ -1702,6 +1702,44 @@ void n3ds_ir_run(CPU *c, uint32_t addr, uint32_t func_end) {
         extern CPU *n3ds_irc_current_cpu;
         n3ds_irc_current_cpu = c;
         n3ds_ir_note_pc(ip, c->r[4], c->r[1], c->r[0]);
+        /* Diagnostic (N3DS_BLOCK_TRACE=0xlo-0xhi): one line per IR block start
+         * inside a guest range, with the registers the branch depends on. */
+        {
+            static int bt_state = -1;
+            static uint32_t bt_lo = 0, bt_hi = 0;
+            static unsigned bt_n = 0;
+            if (bt_state < 0) {
+                bt_state = 0;
+                const char *v = getenv("N3DS_BLOCK_TRACE");
+                if (v && *v) {
+                    char *end = NULL;
+                    unsigned long lo = strtoul(v, &end, 0);
+                    if (end && *end == '-') {
+                        unsigned long hi = strtoul(end + 1, NULL, 0);
+                        if (hi >= lo && hi <= 0xfffffffful) {
+                            bt_lo = (uint32_t)lo; bt_hi = (uint32_t)hi;
+                            bt_state = 1;
+                            fprintf(stderr, "[btrace] range %08x..%08x\n",
+                                    bt_lo, bt_hi);
+                        }
+                    }
+                }
+            }
+            if (bt_state == 1 && ip >= bt_lo && ip <= bt_hi && bt_n < 12000u) {
+                ++bt_n;
+                uint32_t bret = 0;
+                const uint8_t *bp = n3ds_lift_peek(c->r[4], 4);
+                if (bp) bret = (uint32_t)bp[0] | ((uint32_t)bp[1] << 8) |
+                               ((uint32_t)bp[2] << 16) | ((uint32_t)bp[3] << 24);
+                fprintf(stderr, "[btrace] %08x eax=%08x ebx=%08x ecx=%08x "
+                        "edx=%08x esi=%08x edi=%08x ebp=%08x esp=%08x ret=%08x\n",
+                        (unsigned)ip, (unsigned)c->r[0], (unsigned)c->r[3],
+                        (unsigned)c->r[1], (unsigned)c->r[2], (unsigned)c->r[6],
+                        (unsigned)c->r[7], (unsigned)c->r[5], (unsigned)c->r[4],
+                        (unsigned)bret);
+                fflush(stderr);
+            }
+        }
         HP_START(hp_fetch);
         if (n3ds_ir_fetch_block(c, ip, func_end, &b)) {
             HP_ADD(HP_FETCH, hp_fetch);
