@@ -184,6 +184,24 @@ QueryInterface reference is not the keeper - the engine's own `AddRef` is.
 Releases reaching zero rose from 242 to 420, but the render-target growth
 continued.  The switch stays as an opt-in diagnostic only.
 
+### Who creates the render-target textures: Gamebryo rendered textures (15:4x)
+
+A per-call-site histogram (`[rt-site]`) shows **one** caller for every
+`CreateTexture(D3DUSAGE_RENDERTARGET)`:
+
+* return address `0x00ceca5e`, the call after `call [eax+0x5c]` in the helper
+  whose failure path logs the string at VA `0x115a390`:
+  **`NiDX9RenderedTextureData::CreateSurf> Failed CreateImageSurface - %s`**;
+* first calls: 1024x1024, `levels=1`, `pool=0`, format `0x6f` (R16F) and
+  `0x15` (A8R8G8B8).
+
+So these are Gamebryo `NiRenderedTexture` objects from loaded NIFs, not a
+renderer/pool probe.  The failure path only logs the message and returns 0
+(non-fatal), so the later table/budget refusals are tolerated by the engine;
+they are a symptom of loading many NIFs, not proof of the loading stall.
+This also means the device's small VRAM budget will simply refuse them and log,
+which is the engine's normal path.
+
 ### Reference counts at the 512-target wall (measured)
 
 At the first refusals the COM layer held:
