@@ -433,6 +433,12 @@ earlier "thread returned to -1" theory is withdrawn (the exit fix stays as a
 guarded correctness measure but is not the device blocker), and the
 `t=` underflow was never a clock problem.
 
+Correction: `force_align_arg_pointer` is x86-only; `dec01t`'s `.text` is
+byte-identical to `dec01s` and the ARM prologue is unchanged.  The actual fix
+(`3726827`) removes every 64-bit vararg from the row - `t=` prints as two
+32-bit values (`%lu.%03lums`) - so a misaligned caller can no longer corrupt
+the remaining arguments.
+
 The real open question is unchanged: the device never enters `0x699960` /
 `0x699100`, so the pool post never happens.
 
