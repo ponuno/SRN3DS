@@ -210,6 +210,18 @@ static void menu_gate_trace(void){
 }
 static void menu_trace(CPU *c,uint32_t addr){
     if(!menu_trace_on()||!c)return;
+    if(addr==0xffffffffu){
+        /* Dispatch to -1 (checked before the address filter so a bad address
+         * cannot slip past it): a guest thread body returned without
+         * ExitThread.  Print the stack to show the caller chain. */
+        uint32_t esp=c->r[4];
+        fprintf(stderr,"[menu] BAD-DISPATCH -1 esp=%08x",(unsigned)esp);
+        for(unsigned k=0;k<8u&&esp;++k){
+            uint32_t d=0;guest_read32(memory,esp+4u*k,&d);
+            fprintf(stderr," %08x",(unsigned)d);
+        }
+        fputc('\n',stderr);
+    }
     static const uint32_t va[]={
         0x0069de08u,0x006982c0u,0x006f3e20u,0x006f3ea0u,0x006ebc10u,
         0x006f3f00u,0x006f3f80u,0x0069cbd0u,0x004352d0u,0x00696810u,
@@ -265,18 +277,6 @@ static void menu_trace(CPU *c,uint32_t addr){
             (unsigned)sing,(unsigned)(flag94&0xffu),
             (unsigned)a0,(unsigned)a1,(unsigned)c->r[1]);
     if(addr==0x006982c0u)menu_gate_trace();
-    if(addr==0xffffffffu){
-        /* Dispatch to -1: normally the return address a thread body uses, but
-         * executing it means a thread's start returned without ExitThread.
-         * Print the stack so the caller chain is visible. */
-        uint32_t esp=c?c->r[4]:0;
-        fprintf(stderr,"[menu] BAD-DISPATCH -1 esp=%08x",(unsigned)esp);
-        for(unsigned k=0;k<8u&&esp;++k){
-            uint32_t d=0;guest_read32(memory,esp+4u*k,&d);
-            fprintf(stderr," %08x",(unsigned)d);
-        }
-        fputc('\n',stderr);
-    }
     if(addr==0x00f500f0u||addr==0x0069db7cu){
         /* The conditional renderer spawn: the string at 0x1272b38 decides
          * whether 0xf500f0 is called at all (empty/null skips it). */
