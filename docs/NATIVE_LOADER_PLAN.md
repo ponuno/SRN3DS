@@ -242,6 +242,26 @@ Consequence for the Azahar test: the caps-only CIA (shader-skip OFF) is the
 correct comparison; a `draws=0` result there would be a real renderer result,
 not the probe.
 
+### The menu path does not load the master (2026-12-01 13:1x)
+
+Instrumented `TESV_READ_WATCH` and a new `[mapping] create master` probe:
+
+* trim menu path (no `sStartingCell`, menu up, `singleton/view != 0`,
+  `draws` large with the probe off): **0** `ReadFile` reads of the master and
+  **0** mappings for any `.esm`; page-fill watch for the `MainMenuCell` record
+  also 0;
+* the engine's ESM open attempts it does log are the absolute host paths
+  (`...\DATA\DATA\Skyrim.esm` and `...\DATA\Skyrim.esm`) and both are
+  **rejected** by `path_for()`; no other path is visible in the first 60 opens.
+
+So in this build the main menu runs **without loading `Skyrim.esm`** (GFx only,
+no forms), which explains `cell=0` at the menu.  The cell path
+(`sStartingCell`) does load asset data, so the master must load through a route
+that is still being identified; a targeted `[file] ESM name=... rc=...` log was
+added in `create_file()` and is being run on the cell path.  If the master open
+fails there too, the loading-screen MessageBox is likely the engine's own
+"master missing" dialog.
+
 ## 8. First test: `MainMenuCell` (measured 2026-12-01)
 
 The engine uses a dedicated cell while the main menu is shown.  Measured with

@@ -2430,6 +2430,21 @@ static int file_trace_on(void){
     return v;
 }
 static uint32_t file_caller(CPU *c){uint32_t r=0;if(mem&&c)(void)guest_read32(mem,c->r[4],&r);return r;}
+/* Case-insensitive substring (the engine opens the master as Skyrim.ESM). */
+static int ci_contains(const char *h,const char *n){
+    if(!h||!n||!*n)return 0;
+    for(;*h;++h){
+        const char *a=h,*b=n;
+        while(*a&&*b){
+            int ca=(*a>='A'&&*a<='Z')?*a+32:*a;
+            int cb=(*b>='A'&&*b<='Z')?*b+32:*b;
+            if(ca!=cb)break;
+            ++a;++b;
+        }
+        if(!*b)return 1;
+    }
+    return 0;
+}
 /* Record-read watch (TESV_READ_WATCH="name:file_offset:length"), measurement
  * only.  It answers "did the engine read this record's body from this file,
  * and how many times" for the native-loader A/B (source substitution check). */
@@ -2465,22 +2480,7 @@ static void recwatch_note(const char *path, int64_t start, uint32_t n,
                           uint32_t got, CPU *c) {
     recwatch_init();
     if (g_recwatch.state != 1 || !path || start < 0) return;
-    /* Case-insensitive: the engine opens the master as "Skyrim.ESM". */
-    {
-        const char *h = path, *w = g_recwatch.name;
-        int found = 0;
-        for (; *h && !found; ++h) {
-            const char *a = h, *b = w;
-            while (*a && *b) {
-                int ca = (*a >= 'A' && *a <= 'Z') ? *a + 32 : *a;
-                int cb = (*b >= 'A' && *b <= 'Z') ? *b + 32 : *b;
-                if (ca != cb) break;
-                ++a; ++b;
-            }
-            if (!*b) found = 1;
-        }
-        if (!found) return;
-    }
+    if (!ci_contains(path, g_recwatch.name)) return;
     uint64_t s = (uint64_t)start, e = s + got;
     uint64_t ws = g_recwatch.off, we = ws + g_recwatch.len;
     if (e <= ws || s >= we) return;
@@ -2627,7 +2627,10 @@ static void create_file(CPU *c,const char *name){
     int wr=(access&0x40000000u)!=0;
     if(disp==5 && !wr)FAIL(ERR_ACCESS_DENIED,INVALID_HANDLE,7);
     char path[1024];
-    if(!name || path_for(name,path,sizeof path))FAIL(ERR_INVALID_PARAMETER,INVALID_HANDLE,7);
+    int prc = (!name || !*name) ? -1 : path_for(name,path,sizeof path);
+    if (ci_contains(name, ".esm"))
+        fprintf(stderr,"[file] ESM name='%s' path='%s' rc=%d\n",name?name:"",prc==0?path:"",prc);
+    if(prc)FAIL(ERR_INVALID_PARAMETER,INVALID_HANDLE,7);
     unsigned i;for(i=0;i<MAX_FILES && (files[i]||vfiles[i].used);++i){}if(i==MAX_FILES)FAIL(ERR_NO_MEMORY,INVALID_HANDLE,7);
     const char *mode;
     switch(disp){
@@ -2954,7 +2957,8 @@ typedef struct {
     char name[64];
 } Mapping;
 static Mapping mappings[MAX_MAPPINGS];
-static struct { uint32_t base; FILE *f; } views[MAX_VIEWS];
+typedef struct { uint32_t base; FILE *f; char path[1024]; } ViewCtx;
+static ViewCtx views[MAX_VIEWS];
 static unsigned view_count;
 
 static Mapping *mapping_for(uint32_t h) {
@@ -2971,15 +2975,18 @@ static int mapping_close(uint32_t h) {
 }
 static int file_page_fill(void *ctx, uint64_t off, uint8_t *dst, size_t n,
                           size_t *got) {
-    FILE *f = (FILE *)ctx;
+    ViewCtx *v = (ViewCtx *)ctx;
+    FILE *f = v->f;
     if (file_seek(f, (int64_t)off, SEEK_SET)) return -1;
     size_t r = fread(dst, 1, n, f);
     if (ferror(f)) return -1;
     *got = r;
+    recwatch_note(v->path, (int64_t)off, (uint32_t)n, (uint32_t)r, NULL);
     return 0;
 }
 static int file_page_flush(void *ctx, uint64_t off, const uint8_t *src, size_t n) {
-    FILE *f = (FILE *)ctx;
+    ViewCtx *v = (ViewCtx *)ctx;
+    FILE *f = v->f;
     if (file_seek(f, (int64_t)off, SEEK_SET)) return -1;
     if (fwrite(src, 1, n, f) != n) return -1;
     return fflush(f);
@@ -3041,6 +3048,9 @@ static void s_CreateFileMappingA(CPU *c) {
     mp->writable=(baseprot!=2);
     if (!anon) snprintf(mp->path,sizeof mp->path,"%s",file_path[h-0x100]);
     if (nm && *nm) snprintf(mp->name,sizeof mp->name,"%s",nm);
+    if (!anon && ci_contains(mp->path,".esm"))
+        fprintf(stderr,"[mapping] create master path='%s' size=%llu\n",
+                mp->path,(unsigned long long)mp->size);
     set_error(c,0);RET(MAPPING_HANDLE_BASE+i,6);
 }
 static void s_MapViewOfFile(CPU *c) {
@@ -3066,20 +3076,24 @@ static void s_MapViewOfFile(CPU *c) {
         f=fopen(mp->path,writable?"r+b":"rb");
         if (!f) { guest_slab_release(mem,base); FAIL(ERR_FILE_NOT_FOUND,0,5); }
     }
-    if (guest_slab_set_provider(mem,base,writable?4:2,writable,
-                                f?file_page_fill:NULL,
-                                (f&&writable)?file_page_flush:NULL,f,off)) {
-        if (f) fclose(f);
-        guest_slab_release(mem,base);
-        FAIL(ERR_NO_MEMORY,0,5);
-    }
+    ViewCtx *vc=NULL;
     if (f) {
         if (view_count>=MAX_VIEWS) {
             fclose(f); guest_slab_release(mem,base); FAIL(ERR_NO_MEMORY,0,5);
         }
-        views[view_count].base=base; views[view_count].f=f; ++view_count;
+        vc=&views[view_count];
+        vc->base=base; vc->f=f;
+        snprintf(vc->path,sizeof vc->path,"%s",mp->path);
+        ++view_count;
     }
-    if (size>=(1u<<20))
+    if (guest_slab_set_provider(mem,base,writable?4:2,writable,
+                                vc?file_page_fill:NULL,
+                                (vc&&writable)?file_page_flush:NULL,vc,off)) {
+        if (f) { fclose(f); if (view_count) --view_count; }
+        guest_slab_release(mem,base);
+        FAIL(ERR_NO_MEMORY,0,5);
+    }
+    if (size>=(1u<<20) || (!mp->anon && ci_contains(mp->path,".esm")))
         fprintf(stderr,"[mapping] view %lu KiB at %08lx file='%s' offset=%lu KiB (%s)\n",
                 (unsigned long)(size>>10),(unsigned long)base,
                 mp->anon?"<pagefile>":mp->path,
