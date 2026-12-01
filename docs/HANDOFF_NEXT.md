@@ -26,6 +26,13 @@ Read this first, then `docs/HANDOFF.md` (current-state section),
   caps-only block overrides the shader-skip probe to 0).  0 StartMenu/Present
   in 300 s (startup time).  The 1200 s fast-tree run uses this flag
   combination.
+* Fast-tree run (both flags, 1200 s, start 13:34:45, fault log 13:54:35):
+  gate passed, then `[menu] name="Interface/LoadingMenu.swf"` - and a new
+  blocker: `Guest fault at 0094a9ce: IR: block does not fit the decode cache`.
+  StartMenu 0, Present 0.  The device cfg had no `N3DS_IR_CACHE_MB`, so the
+  runtime default **4 MiB** arena was used; the next run raises it to 8 MiB
+  (16 MiB fallback).  This is the first device run that reaches LoadingMenu.swf
+  with shader-skip off - a startup-time/IR-cache issue, not a renderer refusal.
 * Fast tree for the next Azahar run: loose `Data` (73,489 files, 7.54 GB) +
   7,324,358 B trimmed master + empty `[Archive]` + no `sStartingCell`; host
   measurements say this reaches the menu ~6x faster than the full master.
