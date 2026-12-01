@@ -93,8 +93,21 @@ next layer.  Measured chain on the host trimmed-master + loose-data path:
     the deadlock into real forward progress.
   - `TESV_TEXT_METRICS_ZERO=1` (measurement-only, verifies the 13-byte
     `0xcabaf0` prologue) forces that accessor to `xor eax,eax; ret`, making all
-    text metrics zero so the layout does not dereference a garbage handle.  A
-    run with it plus the null vtable and the 1 s wait cap is in progress.
+    text metrics zero so the layout does not dereference a garbage handle.
+    Measured: the patch does **not** take effect on this path - the fault line
+    still reports `last_call=0xcabaf0 ir_ip=0xcabaf0 irc_block=0xcb20b7`, because
+    the function is executed from the **predecoded IR container**, not from
+    guest memory.  The fault moves to `0xbf80008c` (`[ecx+4]` holds
+    `0xbf80005c`, a float-bit pointer).  So guest-code patches only affect
+    AOT/freshly decoded code, not container-owned blocks.
+  - next measurement: `N3DS_IRC_ENABLE=0` disables the container, forcing
+    decode from patched guest memory (the metrics stub and the force-menu
+    patches then apply).  Measured: it is **not usable** - the run fails at
+    0.1 s with `Guest fault at 01016d70: unknown indirect function`, so the
+    slice build depends on container preentries for normal dispatch.
+    Guest-code measurement patches therefore cannot reach
+    container-owned blocks; a real fix has to be in the data/Gfx path, not in
+    a guest-code stub.
   - `TESV_AUTO_ENTER_MS` gained `TESV_AUTO_ENTER_EVERY_MS` (periodic real
     VK_RETURN through `g.down[]`/DirectInput, `source/win32_input.c`) for the
     case where the loading screen does poll input and a dialog must be
