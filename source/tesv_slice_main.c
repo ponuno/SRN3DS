@@ -34,6 +34,7 @@
 #ifdef __3DS__
 #include <3ds.h>
 #include <unistd.h>
+#include <malloc.h>
 #include "d3d9_citro3d.h"
 #endif
 
@@ -915,6 +916,19 @@ int main(int argc, char **argv) {
     bool n3ds = false; APT_CheckNew3DS(&n3ds);
     size_t region = osGetMemRegionSize(MEMREGION_APPLICATION);
     size_t free_mem = osGetMemRegionFree(MEMREGION_APPLICATION);
+    /* stderr copy: the console printf above is not captured by the emulator
+     * logs, and the newlib arena ceiling depends on what the loader actually
+     * granted.  `linearSpaceFree` reports the libctru linear heap. */
+    {
+        struct mallinfo mi0 = mallinfo();
+        fprintf(stderr, "[mem] region=%u MiB free=%u MiB n3ds=%d heap=%u MiB "
+                        "linear=%u MiB arena=%u KiB linear_free=%u KiB\n",
+                (unsigned)(region >> 20), (unsigned)(free_mem >> 20), n3ds ? 1 : 0,
+                (unsigned)TESV_HEAP_MIB, (unsigned)TESV_LINEAR_MIB,
+                (unsigned)((size_t)mi0.arena >> 10),
+                (unsigned)(linearSpaceFree() >> 10));
+        fflush(stderr);
+    }
     /* Guest mappings come from the newlib application heap.  The guest budget is
      * heap - reserve: explicit, logged, and never larger than the heap. */
     size_t reserve_bytes = (size_t)TESV_RESERVE_MIB << 20;
