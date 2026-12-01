@@ -481,6 +481,24 @@ frames, `draws=0`, `holder=0 inload=1`, io 28.8 MiB.
 (`[menu]   init-helper esi=… vtable=… slot1=…`) so the device's actual virtual
 target can be compared with the host's `0x699960`.
 
+`dec01x` (probe reads `ecx` = `this`): the four entries are **identical on host
+and device** - `this=010cdd60 vtable=00691000 slot1=003ba5b8`,
+`this=01124a4c vtable=00b9f650 slot1=8b573446`,
+`this=010d0cdc vtable=006f3d30 slot1=e8404e8d` (twice).  The "vtable" is a
+*code pointer* and "slot1" is code bytes, i.e. the entry object is pre-init:
+`0xa4bad0` reads `ecx` into `esi` and then calls `[[esi]+4]`, which is only
+meaningful after the object installs its real table (inside the `0x6ebc10` call
+or a later iteration).  So the entry probe cannot distinguish the platforms,
+and `0x699960` (if it ever runs) is downstream of that call - a probe belongs at
+`0xa4bb00`, after `0x6ebc10`.
+
+Important profile difference: the host run that showed `enter 00699960 from=
+00a4bb02` used the loose trim tree (`E:\harness_fast2`), while the device runs
+the full BSA tree (`E:\azahar_sd\Skyrim`, 249 MB master + archives).  The
+agent's host run with a different gen (`cell_fcd3`) drew 6,357 primitives at
+frame 2,100 - i.e. host rendering depends on the profile/tree, another reason
+the two sides must be compared on the same tree.
+
 ### Runtime fix: a thread body returning to -1 now exits the thread (18:5x)
 
 `n3ds_rt_dispatch()` was executing `0xffffffff` as guest code.  The clean-room
