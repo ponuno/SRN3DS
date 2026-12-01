@@ -208,7 +208,12 @@ static void menu_gate_trace(void){
     }
     fputc('\n',stderr);
 }
-static void menu_trace(CPU *c,uint32_t addr){
+/* force_align_arg_pointer: the trace prints a 64-bit `t=` first; on AAPCS a
+ * 4-mod-8 stack garbles every vararg (measured: an `enter ffffffff` row with
+ * nonsense t/from/flag94 was a valid dispatch printed from a misaligned
+ * frame).  Realigning here keeps the trace trustworthy. */
+static void __attribute__((force_align_arg_pointer))
+menu_trace(CPU *c,uint32_t addr){
     if(!menu_trace_on()||!c)return;
     if(addr==0xffffffffu){
         /* Dispatch to -1 (checked before the address filter so a bad address
