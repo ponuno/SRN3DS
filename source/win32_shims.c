@@ -2430,6 +2430,54 @@ static int file_trace_on(void){
     return v;
 }
 static uint32_t file_caller(CPU *c){uint32_t r=0;if(mem&&c)(void)guest_read32(mem,c->r[4],&r);return r;}
+/* Record-read watch (TESV_READ_WATCH="name:file_offset:length"), measurement
+ * only.  It answers "did the engine read this record's body from this file,
+ * and how many times" for the native-loader A/B (source substitution check). */
+static struct {
+    int state;                /* -1 = unparsed, 0 = off, 1 = on */
+    char name[96];
+    uint64_t off, len;
+    unsigned reads, covering;
+} g_recwatch;
+static void recwatch_init(void) {
+    if (g_recwatch.state >= 0) return;
+    g_recwatch.state = 0;
+    const char *v = getenv("TESV_READ_WATCH");
+    if (!v || !*v) return;
+    char buf[192];
+    snprintf(buf, sizeof buf, "%s", v);
+    char *c1 = strchr(buf, ':');
+    if (!c1) return;
+    *c1 = 0;
+    char *c2 = strchr(c1 + 1, ':');
+    if (!c2) return;
+    *c2 = 0;
+    snprintf(g_recwatch.name, sizeof g_recwatch.name, "%s", buf);
+    g_recwatch.off = strtoull(c1 + 1, NULL, 0);
+    g_recwatch.len = strtoull(c2 + 1, NULL, 0);
+    if (!g_recwatch.name[0] || !g_recwatch.len) return;
+    g_recwatch.state = 1;
+    fprintf(stderr, "[recwatch] watching %s off=%llu len=%llu\n",
+            g_recwatch.name, (unsigned long long)g_recwatch.off,
+            (unsigned long long)g_recwatch.len);
+}
+static void recwatch_note(const char *path, int64_t start, uint32_t n,
+                          uint32_t got, CPU *c) {
+    recwatch_init();
+    if (g_recwatch.state != 1 || !path || start < 0) return;
+    if (!strstr(path, g_recwatch.name)) return;
+    uint64_t s = (uint64_t)start, e = s + got;
+    uint64_t ws = g_recwatch.off, we = ws + g_recwatch.len;
+    if (e <= ws || s >= we) return;
+    int covers = s <= ws && e >= we;
+    ++g_recwatch.reads;
+    if (covers) ++g_recwatch.covering;
+    if (g_recwatch.reads <= 64u)
+        fprintf(stderr, "[recwatch] read path=%s off=%llu n=%lu got=%u covers=%d "
+                "caller=%08x\n", path, (unsigned long long)s,
+                (unsigned long)n, got, covers,
+                (unsigned)file_caller(c));
+}
 
 /* ---- IO telemetry (hang-dump + N3DS_IO_TRACE) --------------------------- */
 /* Counters are always on: they are a handful of adds per ReadFile, and a hang
@@ -2672,12 +2720,14 @@ static void s_ReadFile(CPU *c){
     if(ov){M32(ov)=0;M32(ov+4)=0;}
     if(vf){
         if(ov_off>=0)vf->pos=(uint64_t)ov_off;
+        uint64_t wstart = vf->pos;
         void *dst=guest_ptr(mem,A(1),n);uint32_t staged=0;
         if(stream_host_note_read && vf->pos<0x100000000ull &&
            stream_host_note_read(file_path[h-0x100],(uint32_t)vf->pos,dst,n,&staged)){
             vf->pos+=staged;
             if(bytes)M32(bytes)=staged;
             if(ov)M32(ov+4)=staged;
+            recwatch_note(file_path[h-0x100],(int64_t)wstart,n,staged,c);
             io_note(h,file_path[h-0x100],n,staged,file_caller(c));
             if(n>=65536u){static unsigned io;if(io<80u){++io;fprintf(stderr,"[io] stream read %lu bytes -> %u\n",(unsigned long)n,staged);}}
             set_error(c,0);RET(1,5);
@@ -2686,6 +2736,7 @@ static void s_ReadFile(CPU *c){
         if(got<0)FAIL(ERR_READ_FAULT,0,5);
         if(bytes)M32(bytes)=(uint32_t)got;
         if(ov)M32(ov+4)=(uint32_t)got;
+        recwatch_note(file_path[h-0x100],(int64_t)wstart,n,(uint32_t)got,c);
         io_note(h,file_path[h-0x100],n,(uint32_t)got,file_caller(c));
         if(n>=65536u){static unsigned io;if(io<80u){++io;fprintf(stderr,"[io] bsa read %lu bytes -> %d\n",(unsigned long)n,got);}}
         if(file_trace_on() && file_trace_path(file_path[h-0x100])){
@@ -2699,7 +2750,10 @@ static void s_ReadFile(CPU *c){
         set_error(c,0);RET(1,5);
     }
     if(ov_off>=0 && file_seek(f,ov_off,SEEK_SET))FAIL(ERR_READ_FAULT,0,5);
+    int64_t wstart = (ov_off >= 0) ? ov_off : (int64_t)ftell(f);
     size_t read=n?fread(guest_ptr(mem,A(1),n),1,n,f):0;
+    recwatch_note((A(0)-0x100)<MAX_FILES?file_path[A(0)-0x100]:NULL,
+                  wstart,n,(uint32_t)read,c);
     if(bytes)M32(bytes)=(uint32_t)read;
     if(ov)M32(ov+4)=(uint32_t)read;
     { uint32_t hi=A(0)-0x100;

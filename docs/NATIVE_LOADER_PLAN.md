@@ -180,4 +180,42 @@ after it should be promised before the form-table probe in §4 is answered.
 * The plan does not yet remove any part of the existing start; the measured
   split (menu/GFx/BSA vs data) must be re-taken with the ESM present before
   claiming a saving.
+
+## 7. A/B for one door (agreed 2026-12-01)
+
+Goal: prove that **only the source of `REFR 0x00013419` changes** while the
+engine still registers the same reference and resolves the same destination.
+Known pair (measured from `Skyrim.esm`): `REFR 0x00013419`, flags `0x400`
+(uncompressed), base `DOOR 0x00029CB0`, `XTEL -> 0x00013424`; the reverse door
+`0x00013424` points back.  Record body file offset in the 249 MB master:
+`0x11DA5DB` (18,720,219), 92 bytes.
+
+Both runs use the **full `Skyrim.esm` and the same loose asset set**.  The only
+difference is where the reference body comes from.
+
+| Check | A - reference | B - prepared record |
+|---|---|---|
+| Where the stock loader got `0x00013419` | `Skyrim.esm` | package; reads of this record's body from the ESM must be **0** |
+| What the engine saw after registration | `REFR 00013419`, base `DOOR 00029CB0`, `XTEL -> 00013424` | the same values, sampled at the same engine point |
+| What the next stock FormID lookup returned | the registered door | the same logical door; pointer identity between runs is not required |
+
+Instrumentation: `TESV_READ_WATCH="Skyrim.esm:<offset>:<length>"` in
+`source/win32_shims.c` logs every `ReadFile`/mapped-stream read that overlaps
+the record body and whether it covers it (`covers=1`), plus the guest caller.
+It is measurement-only and silent unless the env is set.
+
+Negative control (the cheapest decisive check): remove `0x00013419` from the
+package in B and require an explicit "record missing from package" error.  If
+the door is still found, a hidden ESM path remains and the test is invalid.
+
+Result boundary, named before the run:
+
+* package returns the **raw REFR bytes** to the old ESM parser -> this proves
+  **data-source substitution**, not a new loader;
+* package returns **already parsed fields** and the engine then finds the
+  registered door and its destination by itself -> this proves the **first
+  working section of the new loader**.
+
+For one door the time saving may be invisible; the value is knowing which work
+can be moved to the PC without changing game behaviour.
 * The next AOT batch is on hold until M1/M2 answer the boundary question.
