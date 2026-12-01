@@ -222,6 +222,28 @@ release events and prints the history of any semaphore that blocks an INFINITE
 wait at count 0 (`d307fac`), naming the threads and guest callers of the last
 operations.  That is the next device run.
 
+Measured with `dec01i` (600 s):
+
+```text
+[sync] block thread=8 n=1 all=0 ms=4294967295 caller=00a5ac42 h=504(sem)
+[sync] sem history h=504 (6 events, oldest first)
+[sync]   C count=0 thread=1 caller=00000000
+```
+
+* `0x504` was **created at count 0 by thread 1**, and there is **no acquire and
+  no release** for it anywhere in the run - nobody ever posts it, so thread 8's
+  INFINITE wait can never complete;
+* `0x50c` is not the problem: thread 10 releases it (`caller=00b9da1c`), as do
+  `0x535`/`0x537` from thread 1;
+* the dump again shows main thread 1 waiting on `0x50c`, thread 8 on `0x504`,
+  thread 9 running; `live_threads=9`; `Present` 321 lines, all `draws=0
+  tries=0`; io 29.2 MiB; no fault.
+
+So the no-draws state is a **missing post on a count-0 semaphore created by the
+main thread**, not an all-thread deadlock.  `dec01j` logs the guest caller of
+the create (`255231e`) so the creator's subsystem can be identified from the
+disassembly.
+
 ### Device: rectangle depth clears were refused every frame (16:2x)
 
 The device console showed an endless stream of
