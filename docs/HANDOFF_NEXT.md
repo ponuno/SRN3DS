@@ -145,6 +145,17 @@ next layer.  Measured chain on the host trimmed-master + loose-data path:
     Enter (`TESV_AUTO_ENTER_MS=20000`, `TESV_AUTO_ENTER_EVERY_MS=8000`) plus
     the 50 ms wait cap is testing that hypothesis; the `[input] auto Enter`
     lines prove the injection reaches the game's DirectInput path.
+  - Enter-test result (measured): the periodic Enter fired (222 `[input]`
+    lines), and the run then faults at `0x1072aae1` (one byte past the mapped
+    image end, `0x106a31a`) on worker 9: `last_call=0xff06001c`,
+    `irc_fn=0x00a6b110`, `ir_ip=0x00a6995b`.  So dismissing the box reaches a
+    callback/function pointer that lies just outside the image - a new layer
+    (dialog OK action), not the text layout.
+  - performance measurement: with the 1 s wait cap the engine presents at
+    ~1.5 s/frame (frame=600 in 900 s wall); the 50 ms cap is still slow
+    because every `INFINITE` wait is polled.  The cap is a diagnostic
+    workaround; a real deadlock recovery (only when no thread is runnable)
+    is required before any device run can be timed.
   - `TESV_AUTO_ENTER_MS` gained `TESV_AUTO_ENTER_EVERY_MS` (periodic real
     VK_RETURN through `g.down[]`/DirectInput, `source/win32_input.c`) for the
     case where the loading screen does poll input and a dialog must be
