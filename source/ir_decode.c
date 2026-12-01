@@ -1084,6 +1084,7 @@ static IrSlot *slot_insert(uint32_t start, uint32_t off, uint32_t bytes) {
 #define IR_CACHE_RESERVE 8192u /* a basic block larger than this is rejected */
 
 static const IrBlockHeader *cache_decode(CPU *c, uint32_t start, uint32_t func_end, uint32_t *stream_words) {
+    static unsigned idx_full_seen;
     for (int attempt = 0; attempt < 2; ++attempt) {
         size_t off = (g_used + 3u) & ~(size_t)3u;
         if (off + sizeof(IrBlockHeader) + IR_CACHE_RESERVE > g_cap && off) {
@@ -1115,6 +1116,7 @@ static const IrBlockHeader *cache_decode(CPU *c, uint32_t start, uint32_t func_e
                     return h;
                 }
                 /* index full: treat like an arena flush */
+                ++idx_full_seen;
             }
         }
         /* Whole-arena flush: deterministic and bounded; decoded code is a pure
@@ -1123,7 +1125,27 @@ static const IrBlockHeader *cache_decode(CPU *c, uint32_t start, uint32_t func_e
          * arena_flush() preserves. */
         g_stats.flushes++;
         g_stats.evicted += g_used;
-        if (arena_flush()) return NULL;
+        {
+            int rc = arena_flush();
+            if (rc) {
+                static unsigned why_logged;
+                if (why_logged < 8u) {
+                    ++why_logged;
+                    fprintf(stderr,
+                            "[ir] decode failed: arena_flush rc=%d used=%zu cap=%zu "
+                            "blocks=%llu live=%llu evicted=%llu misses=%llu idx_full=%u (%08lx)\n",
+                            rc, g_used, g_cap,
+                            (unsigned long long)g_stats.blocks,
+                            (unsigned long long)n3ds_ir_blocks_live(),
+                            (unsigned long long)g_stats.evicted,
+                            (unsigned long long)g_stats.misses,
+                            idx_full_seen,
+                            (unsigned long)start);
+                    fflush(stderr);
+                }
+                return NULL;
+            }
+        }
     }
     return NULL;
 }
