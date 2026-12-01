@@ -117,6 +117,19 @@ The measured holders were still: bound sampler slots 0, live state blocks 0,
 view parents 576.  A per-site reference bitmask probe was added to name the
 remaining reference; result pending.
 
+Result of the bitmask probe (same 2,048 run): per-site retain totals were
+`view=766 bind=13696 qi=747 addref=1227 gettex=0 stateblock=0 container=0
+other=0`, and **every one of the 569 textures at refcount 3 had the mask
+`view + QueryInterface + AddRef`**.  `QueryInterface` was called exactly 747
+times - once per render-target texture - and `AddRef` 1,227 times.  So the
+engine takes a QueryInterface reference and an AddRef reference on each
+render-target texture during the load and does not release them while the
+loading screen is still active; the surface view is the third reference.  That
+is consistent with an engine wrapper that holds both the texture and base
+texture interfaces for the duration of the load, not with a leak in one of our
+Get* returns.  Whether those references are dropped when the loading screen
+finishes cannot be observed until the load completes.
+
 ### Reference counts at the 512-target wall (measured)
 
 At the first refusals the COM layer held:

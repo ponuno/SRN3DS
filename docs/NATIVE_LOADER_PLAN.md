@@ -284,6 +284,23 @@ or the device.  The next cheap test is the trim master with `MainMenuCell`
 (`E:\harness_menu_trim\DATA\Skyrim.esm`, 7,324,358 B, record body at 1,623,845)
 with the same read watch.
 
+### Device finding (2026-12-01 15:0x): the loose tree is not viable on Azahar
+
+The device run on the fast **loose** tree (73,489 files) spent over two hours
+with `io=0.0MiB frames=0 draws=0` inside
+`kernel32.dll!FindNextFileA`/`FindFirstFileA`; `[slow] host call ...
+FindNextFileA blocked 615..1267 ms` means about one second per directory
+entry, and the tree's largest directories hold 6,120 files
+(`textures/terrain/tamriel`, `dlc2solstheimworld`).  The device enumerator is
+`opendir/readdir + stat` per entry, so the loose tree costs hours before the
+first read.
+
+Consequence for the loader plan: on Azahar the archive/BSA tree is the only
+practical data layout.  The loose tree stays a host-only convenience.  The
+device run was switched to the full BSA tree (249,371,467 B master + archives)
+with the same `dec01b` CIA, both caps flags and `N3DS_IR_CACHE_MB=8`; it reads
+data (`io` grows) instead of enumerating.
+
 ## 8. First test: `MainMenuCell` (measured 2026-12-01)
 
 The engine uses a dedicated cell while the main menu is shown.  Measured with

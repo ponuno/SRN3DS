@@ -203,6 +203,7 @@ unresolved-import list), not a menu frame. The harness result is not used here.
 |---|---|---|---|
 | dec01 (caps probe) | 1,795,008 B, SHA-256 `9b9ba3ec163caaca24cb39f6c0699725e9f471c49074bd4b161e5f4a4495e84a` | `1a0d62fe.app`, 1,765,376 B, SHA-256 `ac33416f13727660dfc2ef3c6c3928ade41ea148c3d4f685ddbb54f08e553441` | ELF 14,657,656 B, SHA-256 `49f35b6466b8ebf4fc88c887fe7a93ce182976760ea81e364e88055f71ef5e84`; built 12:34:48; source `ccbb0224…` |
 | caps-only | 1,795,520 B, SHA-256 `48fb23651448bdc89a2c011e0d95b4dcbb1c46b2caec493d92d7701d439ff665` | `26b94e31.app`, 1,765,888 B, SHA-256 `f0fa976a87734cff04b3523b8bf03b3b203825e70e188361b9e19fc4a988ac54` | ELF 14,662,456 B, SHA-256 `6ca95f829d79df4c3f9c2075a46d7357c524478e3935c106307f77d339d1c97d`; built 12:40:21; source `431e3fd4…` |
+| dec01b (current source) | 1,797,568 B, SHA-256 `47a1a0f24ddf8c096b42bb2270c3824de3dc5f25f29430248ad2a5a31127eb68` | `24bd3eed.app`, 1,767,936 B, SHA-256 `1b7d1b1d541a828e22764b5ff7b3bd00dd42671073425aa916122fc05e525b44` | ELF 14,672,008 B, SHA-256 `42071aa97c99b38044521ac1f37ad1b113310c0a7ff250dfc0025426d74fb32b`; built 14:43:16; source `e2c0f7d4…` |
 | fast tree | — | same `26b94e31.app` (no reinstall) | Data: 73,489 files, 7,543,692,767 B; `Skyrim.esm` 7,324,358 B, SHA-256 `f7b6025a720475013bce4f2e521948035ceb3b05516037e58e936afe707d0084` |
 
 The fast tree uses the loose `E:\harness_loose_ok2\Data` copy, the trimmed
@@ -297,6 +298,26 @@ only what was captured before the close.
   (loose-tree file scanning) when the emulator was closed. The watchdog log is
   append-only; older `ExitProcess` beats in it are from earlier runs, not IR8.
 - The 16 MiB retry was **not started**, per instruction.
+
+### Loose-tree device run: directory enumeration pathology (aborted)
+
+The `dec01b` 1800 s loose-tree run (`24bd3eed.app`) was stopped by us at
+**16 m 56 s** because it was still enumerating the loose tree, not rendering.
+Captured:
+
+```text
+[slow] host call kernel32.dll!FindNextFileA (ff00012c) blocked 782 ms
+[slow] host call kernel32.dll!FindNextFileA (ff00012c) blocked 950 ms
+[slow] host call kernel32.dll!FindNextFileA (ff00012c) blocked 798 ms
+[beat] ... io=0.0MiB ... frames=0 draws=0 refused=0 tries=0 ... inside=kernel32.dll!FindNextFileA@ff00012c
+```
+
+No `[file] ESM`, `[mapping]`, `[menu] name=`, `[menu] enter 00876f60`,
+`[d3d9] Present`, or `Guest fault`/`IR: block` line appeared. This is directory
+enumeration at roughly one second per entry, not a renderer or IR result. The
+watchdog's 64-bit `host`/`stall` fields are known-garbled; the wall time above is
+from the runner. The loose tree is a host-side convenience and is not used for
+further device runs.
 
 ### What changed against earlier runs
 
