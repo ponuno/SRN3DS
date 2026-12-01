@@ -3216,3 +3216,30 @@ Still open on this path:
 
 No menu/frame claim without `00876f60` or a real menu state; `Present draws>0`
 is measured, the main menu is not up.
+
+### Second page pool removes the 64070040 bridge fault (dec02i, measured)
+
+Profile `96x40` (heap 96, linear 40) and a 32 MiB guest page pool carved from the
+linear heap.  Startup:
+
+```
+[mem] region=178 MiB free=35 MiB n3ds=1 heap=96 MiB linear=40 MiB arena=140 KiB linear_free=34776 KiB
+[mem] guest page pool 32 MiB at 0x1460a000 (linear free 2008 KiB)
+```
+
+`64070040` is now served instead of fatal:
+
+```
+[guest] bridge 59 pages (236 KiB) at 64070040 access=237735 bytes
+```
+
+No `Guest fault` in a ~10-minute window; the loader thread survives; draws
+continue (`Present: frame=10800 draws=10799 refused=10799 tries=21598`).
+Newlib at `map step used=40 MiB` is `arena=80330752 used=79563096
+free=767656` - the guest pages now come from both pools.
+
+Still open: the fixed-function indexed shape batch
+(`compact_ready=0 text_menu=0 count=3012 n=10038`), and the menu itself
+(`00876f60` returns 0, `singleton=0 inload=1`; engine virtual t≈4.8 s at
+~12 min wall, while the host menu path reached t≈42.8 s - the load needs a
+long wall time at the current emulation rate).
