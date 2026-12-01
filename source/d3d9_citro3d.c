@@ -1128,20 +1128,22 @@ static int draw_menu_ex(void *ctx,const D9ColorVertex *vertices,size_t count,
     if(native0)C3D_TexBind(0,&native0->tex);
     if(native1)C3D_TexBind(1,&native1->tex);
     d9_pica_citro3d_restore_tev();
+    char tev_why[192]="";
     if(d9_pica_citro3d_apply_tev_ex(state->pixel_shader,
                                     native0?&native0->tex:NULL,
                                     native1?&native1->tex:NULL,
-                                    constants,D9_TEV_CONSTANT_ROWS,NULL,0)){
+                                    constants,D9_TEV_CONSTANT_ROWS,
+                                    tev_why,sizeof tev_why)){
         static unsigned tev_logged;
         if(tev_logged<8u){++tev_logged;
             fprintf(stderr,"[d3d9-citro] menu draw refused: TEV apply "
                            "plan_ver=0x%08x stages=%u textures=%u flags=0x%x "
-                           "tex0=%p tex1=%p\n",
+                           "tex0=%p tex1=%p why=%s\n",
                     (unsigned)state->pixel_shader->version,
                     (unsigned)state->pixel_shader->stages,
                     (unsigned)state->pixel_shader->textures,
                     (unsigned)state->pixel_shader->backend_flags,
-                    (void*)native0,(void*)native1);}
+                    (void*)native0,(void*)native1,tev_why);}
         d9_pica_citro3d_restore_tev();
         prepare_draw(c);
         return -1;

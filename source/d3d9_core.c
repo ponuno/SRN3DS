@@ -5077,6 +5077,24 @@ static int draw(D9Device *d,unsigned type,int32_t base,unsigned start,unsigned p
      * precondition), so it gets its own pointer. */
     const D9TevProgram *compact_plan=menu_plan;
     D9TevProgram text_plan,ff_plan;int text_menu=0;
+    /* UI ps_3_0 programs read dcl_color.  The generic TEV contract refuses a
+     * vertex-colour input even though the menu colour vertex program supplies
+     * PRIMARY; validate such a plan under the menu fixed-function contract so
+     * the backend can submit it (and its compact indexed form).  Measured
+     * device refusal: plan_ver=0xffff0300 stages=4 textures=0 flags=0x0. */
+    D9TevProgram menu_tagged;
+    const D9TevProgram *menu_use=menu_plan;
+    int menu_any=0;
+    if(menu_plan&&(d->ops.draw_menu||d->ops.draw_menu_indexed)&&
+       (menu_plan->textures>1||menu_plan->constants>0||menu_plan->uses_vertex_color)){
+        menu_any=1;
+        if(!(menu_plan->backend_flags&(D9TEV_PLAN_MENU_LIGHT|D9TEV_PLAN_MENU_FIXED|
+                                        D9TEV_PLAN_MENU_TEXT))){
+            menu_tagged=*menu_plan;
+            menu_tagged.backend_flags|=D9TEV_PLAN_MENU_FIXED;
+            menu_use=&menu_tagged;
+        }
+    }
     int cand=!menu_plan&&(d->ops.draw_menu||d->ops.draw_menu_indexed)&&has_color&&t&&t->format==D9_A8&&
        !d->texture1&&d->second.stage_colorop==D9_TOP_DISABLE&&
        state.stage_colorop==D9_TOP_MODULATE&&
@@ -5110,7 +5128,8 @@ static int draw(D9Device *d,unsigned type,int32_t base,unsigned start,unsigned p
      * the decoded window is [base+min, base+min+count).  Anything else (32-bit
      * UP indices, no callback, another plan) keeps the expanded path and its
      * 4,096-output-vertex bound. */
-    int compact_ready=text_menu&&indexed&&type==D9_TRIANGLELIST&&!cube_mode&&!lit&&
+    if(menu_any) compact_plan=menu_use;
+    int compact_ready=(text_menu||menu_any)&&indexed&&type==D9_TRIANGLELIST&&!cube_mode&&!lit&&
                       d->ops.draw_menu_indexed;
     if(compact_ready&&!(up&&up->indices&&up->index_size==4)&&n<=MAX_INDEXED_MENU_INDICES){
         D9DrawState indexed_state=state;indexed_state.pixel_shader=compact_plan;
@@ -5265,15 +5284,15 @@ static int draw(D9Device *d,unsigned type,int32_t base,unsigned start,unsigned p
     }
     /* Menu TEV plans can need a second texture unit, color0 and an external
      * constant bank.  Route those before the fixed-function two-stage path. */
-    if(menu_plan&&d->ops.draw_menu&&
-       (menu_plan->textures>1||menu_plan->constants>0||
-        menu_plan->uses_vertex_color)){
-        if((menu_plan->backend_flags&D9TEV_PLAN_MENU_TEXT)&&
+    if(menu_use&&d->ops.draw_menu&&
+       (menu_use->textures>1||menu_use->constants>0||
+        menu_use->uses_vertex_color)){
+        if((menu_use->backend_flags&D9TEV_PLAN_MENU_TEXT)&&
            (!t||t->format!=D9_A8)){
             set_diagnosis(d,"menu text TEV plan requires an A8 texture unit");
             return D9_UNSUPPORTED;
         }
-        if((menu_plan->backend_flags&D9TEV_PLAN_MENU_TEXT)&&
+        if((menu_use->backend_flags&D9TEV_PLAN_MENU_TEXT)&&
            (d->texture1||d->second.stage_colorop!=D9_TOP_DISABLE)){
             set_diagnosis(d,"menu text TEV plan accepts exactly one texture unit");
             return D9_UNSUPPORTED;
@@ -5283,7 +5302,7 @@ static int draw(D9Device *d,unsigned type,int32_t base,unsigned start,unsigned p
             return D9_UNSUPPORTED;
         }
         Texture *second=NULL;
-        if(menu_plan->textures>1){
+        if(menu_use->textures>1){
             second=texture(d,d->texture1);
             if(!second||!second->native||second->locked||!second->level[0].uploaded){
                 set_diagnosis(d,"menu TEV plan requires a ready texture unit 1");
@@ -5294,11 +5313,11 @@ static int draw(D9Device *d,unsigned type,int32_t base,unsigned start,unsigned p
                 return D9_UNSUPPORTED;
             }
         }
-        if(menu_plan->textures>0&&(!t||!t->native)) {
+        if(menu_use->textures>0&&(!t||!t->native)) {
             set_diagnosis(d,"menu TEV plan requires a ready texture unit 0");
             return D9_UNSUPPORTED;
         }
-        D9DrawState menu_state=state;menu_state.pixel_shader=menu_plan;
+        D9DrawState menu_state=state;menu_state.pixel_shader=menu_use;
         if(d->ops.draw_menu(d->ctx,d->color_scratch,n,&clip,
                             t?t->native:NULL,second?second->native:NULL,
                             &menu_state,(const float (*)[4])d->tev_constants)){
@@ -5308,10 +5327,10 @@ static int draw(D9Device *d,unsigned type,int32_t base,unsigned start,unsigned p
                 fprintf(stderr, "[d3d9] menu TEV refusal: n=%zu has_color=%d "
                         "plan_ver=0x%08x stages=%u textures=%u flags=0x%x tex=%p "
                         "native=%p second=%p\n", n, has_color,
-                        (unsigned)menu_plan->version,
-                        (unsigned)menu_plan->stages,
-                        (unsigned)menu_plan->textures,
-                        (unsigned)menu_plan->backend_flags, (void *)t,
+                        (unsigned)menu_use->version,
+                        (unsigned)menu_use->stages,
+                        (unsigned)menu_use->textures,
+                        (unsigned)menu_use->backend_flags, (void *)t,
                         t ? t->native : NULL, (void *)second);
             }
             set_diagnosis(d,"menu TEV draw rejected by the backend");
