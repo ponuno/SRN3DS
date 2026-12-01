@@ -92,12 +92,28 @@ sResourceArchiveList2 = Voices, VoicesExtra
 
 Measured on device: parsing them costs ~10.4 s (Misc 0.7, Textures 1.4,
 Animations 1.0, Meshes 3.0, Sounds 1.2, Voices 3.4) and every miss scans all
-nine (`resolve 'NullStream'` took 10.9 s).  Their in-memory indexes are part of
-the ~23 MiB non-guest newlib usage that starves `page_back`; the menu path only
-needs `Interface` (SWFs/fonts), `Shaders`, and possibly `Misc` (scripts).
-Trimming the two archive lists to those is the next one-variable test if
-dec02c still hits a host-heap `calloc` wall; it also cuts ~10 s and one 10.9 s
-resolve from every run.
+nine (`resolve 'NullStream'` took 10.9 s).
+
+Measured on the host with `TESV_BSA_OVERLAY_TRACE=1`, the complete in-memory
+index for all nine archives is only **1,467,448 B (~1.4 MiB)**:
+
+```
+Misc        16,434 files   168,036 B
+Shaders        122 files     1,396 B
+Textures    18,670 files   184,752 B
+Interface      197 files     1,616 B
+Animations   7,366 files   131,168 B
+Meshes      23,424 files   202,420 B
+Sounds       4,917 files    97,996 B
+Voices      61,211 files   674,788 B
+VoicesExtra    438 files     5,276 B
+```
+
+So trimming the archive list is a **speed** lever (~10 s parse + the 10.9 s
+scan per miss), not a memory lever.  The ~35 MiB non-guest newlib usage must
+come from elsewhere: the texture CPU copies (`t->pixels`, host `calloc`, capped
+by `N3DS_TEX_GUEST_LIMIT=16M`), the IR decode cache (`N3DS_IR_CACHE_MB=8`), the
+IR container cache and thread stacks.
 
 No menu/frame claim without `00876f60` or `Present draws>0` from Azahar.
 
