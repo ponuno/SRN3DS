@@ -263,12 +263,18 @@ static uint32_t wait_common_raw(CPU *c, const uint32_t *h, unsigned n, int all,
      * instead of a silent deadlock. */
     static int cap_state = -1;
     static uint32_t cap_ms;
-    if (cap_state < 0) {
+    if (cap_state < 0 || cap_state == 0) {
+        /* Re-check while disabled: the device applies the cfg file after the
+         * first waits, so a one-shot read here silently kept the cap off. */
         cap_state = 0;
         const char *v = getenv("N3DS_SYNC_TIMEOUT_MS");
         if (v && *v) {
             unsigned long cap = strtoul(v, NULL, 0);
-            if (cap >= 10ul && cap <= 60000ul) { cap_ms = (uint32_t)cap; cap_state = 1; }
+            if (cap >= 10ul && cap <= 60000ul) {
+                cap_ms = (uint32_t)cap; cap_state = 1;
+                fprintf(stderr, "[sync] INFINITE waits capped at %lu ms\n", cap);
+                fflush(stderr);
+            }
         }
     }
     for (;;) {
