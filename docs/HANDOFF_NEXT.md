@@ -361,6 +361,22 @@ to see whether the device's loader handshake returns and whether the logo string
 is empty.  The pool post (`release h=504`) still comes from *some* thread on the
 host (thread 12) and never on the device.
 
+Measured (`dec01m`, device, ~16x slower than the host):
+
+```text
+t=304585ms enter 00b9a9d0 / 00b9f760     (host: 19.084 s)
+t=466659ms enter 00f500f0 a0=010cd560    (host: 22.865 s)
+[menu]   str1272b38=010cd560 "BGS_LOGO.BIK"
+enter 00f4f240 = 0   enter 0069db7c = 0   second 00b9a9d0 = never
+```
+
+So the device **does** reach the spawner with the same non-empty logo string,
+but the thread is never created: `0xf50108` calls `CreateThread`, and the
+engine then waits forever on the video completion semaphore.  Our `CreateThread`
+is therefore failing silently on the device, and that is the next thing logged
+(`2a6bc07`: every failure prints `reason=stack-too-large|no-slot|
+guest-stack-teb|host-context`).
+
 ### Device: rectangle depth clears were refused every frame (16:2x)
 
 The device console showed an endless stream of
