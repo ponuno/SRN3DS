@@ -264,7 +264,6 @@ did arrive for `0x50c` from thread 10 in an earlier run, so that handshake can
 complete; the queue post for `0x504` never does.
 
 ### Sync-cap bug: the env was read once, before the device cfg (17:3x)
-
 `wait_common_raw()` cached `N3DS_SYNC_TIMEOUT_MS` on the **first** wait.  On the
 device the cfg is applied after some waits have already happened, so the cached
 "disabled" state persisted for the whole run - the dump showed thread 8
@@ -272,6 +271,26 @@ device the cfg is applied after some waits have already happened, so the cached
 `WAIT_TIMEOUT`.  Fixed in `ce7b197`: the cap is re-checked until it applies and
 logs `[sync] INFINITE waits capped at 50 ms`.  A `dec01k` run tests whether the
 cap now reaches these waits.
+
+Result (`dec01k`, 600 s): the line prints once and the cap **works** (399
+worker waits on `h=505` returned with no release), but it is **not a usable
+workaround**:
+
+* thread 8 (the BSTaskManager pool starter) times out on `h=504`, resumes all
+  six suspended workers and calls `ExitThread(0)`;
+* the workers then spin on the empty `h=505` queue (`Sleep(1)` loops);
+* `Present` = 0, `[cellprobe]` = 0 lines, `io` collapses to 0.2 MiB (against
+  29.2 MiB without the cap) and the run ends in `Guest fault at 00000000:
+  unmapped guest memory`.
+
+So the missing piece is a **task submission**: `h=504` is the pool's "work
+available" semaphore, created at count 0 by the main thread, and neither it nor
+`h=505` is ever posted because no BSTask is queued.  The main thread is itself
+blocked on its own completion semaphore `0x50c` (created in the submit helper at
+`0xb9f180`, released from `0xb9da16`).  The next comparison is the host cell
+path, which does render: the same create/post call sites (`0xa5b071` create,
+`0xa5984b` post) must appear there, naming the submission that never happens on
+the device.
 
 ### Device: rectangle depth clears were refused every frame (16:2x)
 
