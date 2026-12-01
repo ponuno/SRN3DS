@@ -63,7 +63,6 @@ the first place, so the deferred path is not even entered.
 `MAX_TARGETS` was then raised 128 -> 512 as a one-variable measurement (D3D9
 has no such table limit; on the device the 4.25 MiB target-VRAM budget is the
 real guard).  Result (measured, 600 s window):
-
 * table exhaustion is **0**; live render-target textures grow to **192** and
   the guest starts freeing again (514 texture releases, 242 reaching refcount
   zero), so 128 was simply below what the engine asks for;
@@ -101,6 +100,17 @@ texture at a steady rate.  Whether the extra reference is the engine's own
 (surface/container handle) or ours is the open question; the next run raises
 `MAX_TARGETS` to 2048 to see whether the live count plateaus (engine needs a
 legitimate pool) or grows without bound (a leak on our side).
+
+Result (`MAX_TARGETS=2048`, 700 s window): no table exhaustion, but the live
+count does **not** plateau - it reaches **747 render-target textures / 782 live
+textures** and then hits the host device budget instead
+(`budget trim: ... used 419,287,166/419,430,400 ... no rehydratable candidates
+remain`, 21,737 refusals), plus
+`sampleable texture table exhausted (1024 entries)` 528 times.  The run still
+stops at the same loading point (host `t~41 s`, `prog=86`).  So the engine asks
+for render-target textures without bound in this phase; a larger table only
+moves the wall to the next resource.  This looks like a reference we never
+release, not a legitimate pool.
 
 That pattern is a **VRAM probe** hypothesis: a real D3D9 title sizes its
 render-target pool by creating targets until the device refuses.  On the host
