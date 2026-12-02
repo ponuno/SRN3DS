@@ -91,7 +91,9 @@ Measured saving: `(1620 - 220) x 8192 = 11,468,800 B = 10.94 MiB`, minus
 `tests/com_object_table_smoke.c` now asserts the measured slot size and exact
 table size (it had been stale since `MAX_OBJECTS` went 2048 -> 8192; it failed
 before this change and passes now: `8186 handles, 280 B/slot` on the 64-bit
-host).
+host).  ARM ELF check (`dist/Skyrim_N3DS_tesv_memobj`, 96x48):
+`d9_com_start` contains `mov r0,#8192; mov r1,#220; bl calloc`, i.e. the device
+build allocates 1,802,240 B for the table (was 13,271,040 B).
 
 ### New mem-tag visibility
 
