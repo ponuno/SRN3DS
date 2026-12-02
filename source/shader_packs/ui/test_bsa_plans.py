@@ -28,7 +28,8 @@ for _p in (HERE, REPO, os.path.join(REPO, "tools"),
 import bsa_pack_plans as P  # noqa: E402
 
 #: Keep in sync with emit_runtime_tables.py.
-DECLARED_APPROX = {"ui.vs.0c652cc5", "ui.vs.7d4ce3f5", "ui.vs.5abb071a"}
+DECLARED_APPROX = {"ui.vs.0c652cc5", "ui.vs.7d4ce3f5", "ui.vs.5abb071a",
+                   "ui.vs.48dd9028"}
 
 
 def _load(name):
@@ -128,7 +129,7 @@ class BsaPlanCatalog(unittest.TestCase):
 
     def test_vs_runtime_subset_is_certified(self):
         runtime = [e for e in self.vs if e.get("runtime") == 1]
-        self.assertEqual(len(runtime), 8)
+        self.assertEqual(len(runtime), 9)
         self.assertTrue(all(e["draw_enabled"] == 1
                             and e["codegen"] == "emitted-verified"
                             and (e["quality"] == "exact"
@@ -140,7 +141,7 @@ class BsaPlanCatalog(unittest.TestCase):
     def test_runtime_table_covers_every_emitted_program(self):
         for name, macro, count in (
                 ("d3d9_pica_vs_ui_table.inc",
-                 "#define D9_PICA_VS_UI_ENTRY_COUNT", 17),
+                 "#define D9_PICA_VS_UI_ENTRY_COUNT", 18),
                 ("d3d9_pica_vs_contract_table.inc",
                  "#define D9_PICA_VS_CONTRACT_ENTRY_COUNT", 10)):
             path = os.path.join(REPO, "source", name)

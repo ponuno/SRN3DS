@@ -14,8 +14,8 @@
   "vs": 119
  },
  "coverage": {
-  "translated": 32,
-  "draw-enabled": 81,
+  "translated": 31,
+  "draw-enabled": 82,
   "refused": 0,
   "contract_only": 0
  },
@@ -294,7 +294,7 @@
   },
   {
    "id": "ui.vs.48dd9028",
-   "status": "translated",
+   "status": "draw-enabled",
    "kind": "pica_vs",
    "family": "ui",
    "sha256": "48dd9028d744afd34a3320da8d336054b4d5b989856f471079a62c01abe9e8ed"

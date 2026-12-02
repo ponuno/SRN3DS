@@ -93,36 +93,50 @@ run was started.
   Taylor).  It is outside the six-pack census by design; the host menu tree
   did not draw it (only `19a5aa4f` was submitted), so its device effect is
   unmeasured.
-* `cd34e497680e...` (390 words, keys `0x7/0x8`) emits at 126 instructions but
-  the PICA envelope **drops color1**; it is recorded in
-  `docs/menu3d_update_report.json` as not enabled until a color1 carrier /
-  paired-PS measurement exists.
+* `cd34e497680e...` (390 words, keys `0x7/0x8`) is now enabled through the
+  same menu3d tier with a **paired-PS color carrier**: `primary_color=1`
+  maps `color1` to `outclr` and drops `color0` (126 instructions, shbin
+  `65bf09b6…`).  The paired PS `b8f4e53c` declares `color1` and `texcoord3`;
+  its TEV approximation is draw-enabled and replaces the rcp result with
+  1.0.  `texcoord0/1/3` remain emitted; this is a declared approximation.
 * `5e26c2ae` (exact) was already in the UI runtime table; its plan metadata
-  was stale (`runtime: 0`).  `5abb071a` is now promoted as a declared
-  approximation (texcoord3->texcoord2), as are the already-committed
-  `0c652cc5`/`7d4ce3f5` (texcoord2->texcoord1).  `48dd9028` stays
-  `runtime: 0`: it maps color1->color, so a PS reading color0 would receive
-  the fog colour.
+  was stale (`runtime: 0`).  `5abb071a` (texcoord3->texcoord2) and
+  `48dd9028` (color1->color; paired PS `b81f407f` reads color1 only) are
+  now promoted, as are the already-committed `0c652cc5`/`7d4ce3f5`
+  (texcoord2->texcoord1).
 * The six-pack census is unchanged (`Update.bsa` is not added to the global
   manifest scan; it adds 1,726 chunks and would change every pack partition).
   The Update menu tier has its own table and report.
+* **rcp**: the runtime preflight rejected PS `9864ff47…`
+  (`shadersfx\lighting\059\p401.fxp`, key `0x431`, 440 words / 64
+  instructions) with `reason=24` (`rcp-source-not-representable`).  It
+  contains `rep/endrep`, two `texld`, `rsq`+`rcp` on a normalized temporary,
+  `pow`, `cmp` and `lrp`; `rcp` sources are computed `r5.w`/`r7.w`, not a
+  `def` literal.  The exact `rcp`-literal fold in
+  `shader_packs/lighting/rcp_lowering.py` cannot apply, and TEV has no
+  per-pixel reciprocal/loop/pow/cmp.  A runtime path would need a fragment
+  program or a precomputed lookup texture; neither exists in the current
+  single-pass TEV plan.  The named refusal stands with the exact hash.
 
 ### Follow-up host run (same tree, after the Update/UI promotion)
 
 ```text
-hostvs10 (before this round): Present frame=2600 draws=4566 refused=6532 tries=11098
-hostvs11 (after):             Present frame=2600 draws=4652 refused=6704 tries=11356
-verified PICA VS submission recorded: 2560 lines
+hostvs10 (before): Present frame=2600 draws=4566 refused=6532 tries=11098
+hostvs13 (final):  Present frame=2600 draws=4648 refused=6696 tries=11344
+verified PICA VS submission recorded: 2531 lines
 member is not the fixed CPU transform: 0 lines
 [menu-vs] pica draw #1 vs=lit.vs.19a5aa4f ps=6fef9f9b…
+[shader] PICA preflight reject sha=9864ff47… words=440 reason=24
 ```
 
-The 2D-only frames are identical in both runs (`frame=100..500`:
+The 2D-only frames are identical in the before/after runs (`frame=100..500`:
 `draws=frame refused=frame`); the extra draws/refusals from frame ~550 are
-the menu 3D member.  `bfb524a4`/`5abb071a` were not drawn by this menu tree
-(no `pica draw` line), so their runtime contracts are host-unit-tested
-(`pica_vs_flat_draw`: 106 checks, including the 7-input/14-row bfb submit;
-`pica_vs_texcoord_index`: 49 checks) but not visually measured.
+the menu 3D member.  `bfb524a4`/`cd34e497`/`5abb071a`/`48dd9028` were not
+drawn by this menu tree (no `pica draw` line), so their runtime contracts
+are host-unit-tested (`pica_vs_flat_draw`: 106 checks incl. the 7-input/14-row
+bfb submit; `pica_vs_texcoord_index`: 49 checks; `pica_vs_runtime`: 328)
+but not visually measured.  The only draw diagnostic is the pre-existing
+`menu indexed draw rejected by the backend`.
 
 No device result is claimed from these host numbers.  The active Riverwood
 run was not touched.

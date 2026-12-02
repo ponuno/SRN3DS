@@ -38,7 +38,7 @@ static int checks, failures;
 /* Fingerprint of the committed catalog's declaration mapping and packed
  * vertices (see catalog_fingerprint()).  Recomputed only from values the
  * loader returns; a drift is a real behaviour change. */
-#define CATALOG_FINGERPRINT 0x725c1eceab9627c2ull
+#define CATALOG_FINGERPRINT 0x7df52db3b718fe33ull
 
 static D9VertexElement entry(unsigned stream, unsigned offset, unsigned type,
                              unsigned usage, unsigned usage_index) {

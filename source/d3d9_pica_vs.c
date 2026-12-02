@@ -699,6 +699,8 @@ static const struct {
     {"ui.vs.0c652cc5", "texcoord2->texcoord1 remap"},
     {"ui.vs.7d4ce3f5", "texcoord2->texcoord1 remap"},
     {"ui.vs.5abb071a", "texcoord3->texcoord2 remap"},
+    {"ui.vs.48dd9028", "color1->primary; paired PS b81f407f reads color1"},
+    {"lit.vs.cd34e497", "color1->primary, color0 dropped; paired PS b8f4e53c reads color1+texcoord3"},
 };
 
 const char *d9_pica_vs_approximation(const D9PicaVsProgram *program) {

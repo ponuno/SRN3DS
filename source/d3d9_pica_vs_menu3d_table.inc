@@ -21,5 +21,24 @@ static const D9PicaVsProgram d9_pica_vs_menu3d_entries[] = {
         {D9_PICA_VS_ATTR_COLOR, D9_DECL_UBYTE4N, 4, D9_PICA_VS_FMT_UBYTE_NORM, 1u, 0u},
         },
     },
+    {
+        "lit.vs.cd34e497",
+        "cd34e497680e52e353780ee3c276e18431006083d10969569a79802158f06d14",
+        "lit.vs.cd34e497.v.pica",
+        "lit.vs.cd34e497.shbin",
+        "65bf09b66847c523f694b49720858c4db65e5f6182f7cc491fad72ff25441e15",
+        d9_pica_vs_menu3d_shbin_cd34e497, 1436,
+        126u, 14u, 0u, 0u, 14u,
+        7u,
+        {
+        {D9_PICA_VS_ATTR_POSITION, D9_DECL_FLOAT3, 3, D9_PICA_VS_FMT_FLOAT, 0u, 0u},
+        {D9_PICA_VS_ATTR_TEXCOORD, D9_DECL_FLOAT2, 2, D9_PICA_VS_FMT_FLOAT, 2u, 0u},
+        {D9_PICA_VS_ATTR_TEXCOORD, D9_DECL_FLOAT2, 2, D9_PICA_VS_FMT_FLOAT, 3u, 1u},
+        {D9_PICA_VS_ATTR_TEXCOORD, D9_DECL_FLOAT2, 2, D9_PICA_VS_FMT_FLOAT, 4u, 2u},
+        {D9_PICA_VS_ATTR_TEXCOORD, D9_DECL_FLOAT2, 2, D9_PICA_VS_FMT_FLOAT, 5u, 3u},
+        {D9_PICA_VS_ATTR_TEXCOORD, D9_DECL_FLOAT2, 2, D9_PICA_VS_FMT_FLOAT, 6u, 4u},
+        {D9_PICA_VS_ATTR_COLOR, D9_DECL_UBYTE4N, 4, D9_PICA_VS_FMT_UBYTE_NORM, 1u, 0u},
+        },
+    },
 };
 #define D9_PICA_VS_MENU3D_ENTRY_COUNT (sizeof(d9_pica_vs_menu3d_entries)/sizeof(d9_pica_vs_menu3d_entries[0]))

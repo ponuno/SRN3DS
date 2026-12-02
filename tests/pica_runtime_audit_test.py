@@ -48,8 +48,8 @@ def main() -> int:
     check(report["draw_enabled"] == report["runtime_matched"],
           "draw-enabled %d != runtime matched %d"
           % (report["draw_enabled"], report["runtime_matched"]))
-    check(report["vs_programs"] == 44,
-          "PICA VS catalog has %d programs, expected 44"
+    check(report["vs_programs"] == 46,
+          "PICA VS catalog has %d programs, expected 46"
           % report["vs_programs"])
     check(report["vs_valid"] == report["vs_programs"],
           "only %d of %d PICA VS programs are valid"

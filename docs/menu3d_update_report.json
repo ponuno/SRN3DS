@@ -25,23 +25,23 @@
    "words": 384
   },
   {
-   "approximation": "PICA varying envelope: remapped texcoord3->texcoord2; dropped color1; sincos lowered to a range-reduced degree 17/16 Taylor polynomial (max |sin/cos| error < 1e-8)",
-   "decision": "not enabled: the PICA varying envelope drops color1 (the second raster colour); needs a color1 carrier / measured paired-PS evidence before a draw",
+   "approximation": "PICA varying envelope: remapped texcoord3->texcoord2, color1->color; dropped color0; sincos lowered to a range-reduced degree 17/16 Taylor polynomial (max |sin/cos| error < 1e-8)",
+   "decision": "paired-PS path: color1->color, color0 dropped; the paired PS b8f4e53c reads color1 and texcoord3 (TEV approximation replaces its rcp with 1.0); texcoord0/1/3 stay emitted",
    "dropped_outputs": [
     {
      "usage": 10,
-     "usage_index": 1,
+     "usage_index": 0,
      "usage_name": "color"
     }
    ],
-   "enable": false,
+   "enable": true,
    "id": "lit.vs.cd34e497",
    "instructions": 126,
    "quality": "approx",
    "sha1": "3bfe5b3829f16d6eb1b3e59bc399756b3b67b278",
    "sha256": "cd34e497680e52e353780ee3c276e18431006083d10969569a79802158f06d14",
    "shbin_bytes": 1436,
-   "shbin_sha256": "73662e2c682984d2552b80378013296313f841f233b0ba31117cbf685690df18",
+   "shbin_sha256": "65bf09b66847c523f694b49720858c4db65e5f6182f7cc491fad72ff25441e15",
    "source_key": "0x00000007",
    "source_package": "shadersfx\\shaders002.fxp",
    "status": "emitted-verified",

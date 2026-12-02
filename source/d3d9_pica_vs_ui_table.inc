@@ -74,6 +74,20 @@ static const D9PicaVsProgram d9_pica_vs_ui_entries[] = {
         },
     },
     {
+        "ui.vs.48dd9028",
+        "48dd9028d744afd34a3320da8d336054b4d5b989856f471079a62c01abe9e8ed",
+        "ui.vs.48dd9028.v.pica",
+        "ui.vs.48dd9028.shbin",
+        "ccc59fea148030cb74f102d8f6b68d4021d43985dd4e6b72f45311b1987b9ef5",
+        d9_pica_vs_ui_shbin_48dd9028, 524,
+        37u, 8u, 0u, 0u, 8u,
+        2u,
+        {
+        {D9_PICA_VS_ATTR_POSITION, D9_DECL_FLOAT3, 3, D9_PICA_VS_FMT_FLOAT, 0u, 0u},
+        {D9_PICA_VS_ATTR_TEXCOORD, D9_DECL_FLOAT2, 2, D9_PICA_VS_FMT_FLOAT, 1u, 0u},
+        },
+    },
+    {
         "ui.vs.5abb071a",
         "5abb071a9b3e4dba5c0dd320468a4798d13be81fd0e65f10a2eadf8f227b907b",
         "ui.vs.5abb071a.v.pica",

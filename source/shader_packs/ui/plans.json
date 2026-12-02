@@ -25042,7 +25042,7 @@
     6,
     7
    ],
-   "draw_enabled": 0,
+   "draw_enabled": 1,
    "dropped_output_regs": [],
    "emitted_asm": "generated/ui.vs.48dd9028.v.pica",
    "emitter": {
@@ -25166,7 +25166,7 @@
    ],
    "instructions": 19,
    "kind": "pica_vs",
-   "note": "PICA VS emitted and numerically verified against the vs_3_0 IR (256 samples, max |dpos| 0.0e+00, picasso pass); draw disabled: the runtime upload/bind contract only carries skinning and GFx menu programs",
+   "note": "PICA VS emitted and numerically verified; runtime-enabled as a DECLARED UI approximation (PICA varying envelope: remapped texcoord5->texcoord1, color1->color); the paired pixel plan must read the moved varying",
    "outputs": [
     {
      "d3d_usage": 0,
@@ -25219,7 +25219,7 @@
     "runtime_upload_path_pending"
    ],
    "quality": "approx",
-   "runtime": 0,
+   "runtime": 1,
    "sha1": "da96b3a346560a89301defd6d704553125ee38f8",
    "sha256": "48dd9028d744afd34a3320da8d336054b4d5b989856f471079a62c01abe9e8ed",
    "skinning": false,

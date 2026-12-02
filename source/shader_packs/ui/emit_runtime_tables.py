@@ -52,6 +52,8 @@ DECLARED_APPROX = {
     "ui.vs.7d4ce3f5",
     # texcoord3->texcoord2: position/texcoord0/texcoord1 stay natural.
     "ui.vs.5abb071a",
+    # color1->color: the paired PS b81f407f reads color1 only.
+    "ui.vs.48dd9028",
 }
 
 

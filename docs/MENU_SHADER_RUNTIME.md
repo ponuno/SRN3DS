@@ -230,12 +230,21 @@ Follow-up (same host tree): `tools/menu3d_update_emit.py` now scans
 `lit.vs.bfb524a4` (384 words, 125 PICA instructions) into a **separate**
 `d3d9_pica_vs_menu3d_table.inc` tier, outside the six-pack census.  It is a
 declared approximation: color1 is packed into texcoord2 and `sincos` uses the
-Taylor lowering; the gate logs it like the fog family.  `cd34e497` emits at
-126 instructions but drops color1, so it is recorded as not enabled in
-`docs/menu3d_update_report.json`.  The UI pack also promoted `5abb071a`
-(texcoord3->texcoord2), `0c652cc5`/`7d4ce3f5` (texcoord2->texcoord1) and
-corrected the stale `5e26c2ae` metadata; `48dd9028` remains `runtime: 0`
-because it maps color1->color.
+Taylor lowering; the gate logs it like the fog family.  `cd34e497` is enabled
+with a paired-PS carrier: `primary_color=1` maps color1 to `outclr` and drops
+color0; the paired PS `b8f4e53c` reads color1 and texcoord3 and its TEV plan
+is draw-enabled (rcp result replaced by 1.0).  The UI pack also promoted
+`5abb071a` (texcoord3->texcoord2), `48dd9028` (color1->color; paired PS
+`b81f407f` reads color1 only), `0c652cc5`/`7d4ce3f5` (texcoord2->texcoord1)
+and corrected the stale `5e26c2ae` metadata.
+
+The runtime `rcp` refusal is a different, larger PS: `9864ff47`
+(`shadersfx\lighting\059\p401.fxp`, 440 words / 64 instructions) with a
+`rep/endrep` loop, two `texld`, `rsq`+`rcp` on normalized temporaries, `pow`,
+`cmp` and `lrp`.  The `rcp` sources are computed `r5.w`/`r7.w`, so the exact
+literal fold in `shader_packs/lighting/rcp_lowering.py` cannot apply; TEV has
+no per-pixel reciprocal/loop/pow/cmp.  It remains a named
+`rcp-source-not-representable` refusal (preflight `reason=24`).
 
 ## 2. `D3DXCompileShader` is not the SM3 menu path
 

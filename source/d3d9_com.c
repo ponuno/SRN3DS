@@ -3755,6 +3755,16 @@ static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
         if(d9_pica_tev_preflight_pixel(code,words,&reason,backend_why,sizeof backend_why)){
             snprintf(g.last_shader_rejection,sizeof g.last_shader_rejection,"PICA200 backend: %s",backend_why);
             fprintf(stderr,"D3D9 shader rejected: %s\n",g.last_shader_rejection);shader_note_rejection();
+            {
+                static unsigned preflight_logged;
+                if(preflight_logged<8u){
+                    char sha[65];
+                    shader_plan_sha256_hex(code,stream_words,sha);
+                    ++preflight_logged;
+                    fprintf(stderr,"[shader] PICA preflight reject sha=%s words=%lu reason=%d\n",
+                            sha,(unsigned long)stream_words,(int)reason);
+                }
+            }
             if(reason==D9_PICA_TEV_MALFORMED||reason==D9_PICA_TEV_PROGRAM_VERSION){
                 d9_menu_closure_commit_failed(&closure,g.last_shader_rejection);
                 free(code);return INVALID;

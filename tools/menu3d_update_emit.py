@@ -53,11 +53,12 @@ TARGETS = {
     },
     "cd34e497680e52e353780ee3c276e18431006083d10969569a79802158f06d14": {
         "id": "lit.vs.cd34e497",
-        "enable": False,
+        "enable": True,
+        "primary_color": 1,
         "decision": (
-            "not enabled: the PICA varying envelope drops color1 (the second "
-            "raster colour); needs a color1 carrier / measured paired-PS "
-            "evidence before a draw"),
+            "paired-PS path: color1->color, color0 dropped; the paired PS "
+            "b8f4e53c reads color1 and texcoord3 (TEV approximation replaces "
+            "its rcp with 1.0); texcoord0/1/3 stay emitted"),
     },
 }
 
@@ -137,7 +138,8 @@ def main() -> int:
             try:
                 entry, shbin = E.emit_contract(
                     "lighting", ir.sha256, ir, package.path,
-                    "0x%08x" % chunk.meta)
+                    "0x%08x" % chunk.meta,
+                    primary_color=target.get("primary_color", 0))
             except Exception as exc:  # noqa: BLE001 - report the refusal
                 row.update({"status": "refused", "reason": str(exc)})
                 report["targets"].append(row)

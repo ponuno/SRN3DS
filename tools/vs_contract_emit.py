@@ -131,14 +131,23 @@ def _mapped(output: dict, usage: int, index: int, name: str,
     return item
 
 
-def lower_varyings(plan: dict) -> dict:
-    """Assign D3D outputs to PICA's position / texcoord0..2 / color slots."""
+def lower_varyings(plan: dict, primary_color: int = 0) -> dict:
+    """Assign D3D outputs to PICA's position / texcoord0..2 / color slots.
+
+    ``primary_color`` selects which D3D colour output becomes the single PICA
+    ``outclr`` (0 = color0, 1 = color1).  A paired PS that reads only color1
+    can therefore keep its value while color0 is the dropped output.
+    """
     outputs = plan["outputs"]
     position = [o for o in outputs if o["usage"] == 0]
     texcoords = sorted((o for o in outputs if o["usage"] == 5),
                        key=lambda o: (o["usage_index"], o["reg_index"]))
     colors = sorted((o for o in outputs if o["usage"] == 10),
                     key=lambda o: (o["usage_index"], o["reg_index"]))
+    if primary_color < 0 or primary_color >= len(colors):
+        raise Refusal("primary_color_%d_of_%d" % (primary_color, len(colors)))
+    primary = colors[primary_color]
+    others = [c for c in colors if c is not primary]
     if len(position) != 1:
         raise Refusal("position_output_count_%d" % len(position))
     free = [0, 1, 2]
@@ -179,11 +188,11 @@ def lower_varyings(plan: dict) -> dict:
         index = free.pop(0)
         mode = "natural" if index == output["usage_index"] else "remap"
         add(output, 5, index, "outtc%d" % index, mode)
-    for position_index, output in enumerate(colors):
-        if position_index == 0:
-            mode = "natural" if output["usage_index"] == 0 else "remap"
-            add(output, 10, 0, "outclr", mode)
-        elif free:
+    for output in [primary]:
+        mode = "natural" if output["usage_index"] == 0 else "remap"
+        add(output, 10, 0, "outclr", mode)
+    for output in others:
+        if free:
             index = free.pop(0)
             add(output, 5, index, "outtc%d" % index, "packed_color")
         else:
@@ -246,11 +255,11 @@ def _refusal_reason(ir: C.IR) -> Optional[str]:
 
 
 def emit_contract(pack: str, sha: str, ir: C.IR, package: str,
-                  key: str) -> Tuple[dict, Optional[bytes]]:
+                  key: str, primary_color: int = 0) -> Tuple[dict, Optional[bytes]]:
     plan, _cls, why = C.plan_vs(ir)
     if plan is None:
         raise Refusal("plan_vs_%s" % why)
-    lowered = lower_varyings(plan)
+    lowered = lower_varyings(plan, primary_color=primary_color)
     dropped_regs = [[o["type"], o["reg_index"]]
                     for o in lowered["dropped"]]
     plan_id = _plan_id(pack, sha)
