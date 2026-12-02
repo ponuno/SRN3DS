@@ -2583,20 +2583,17 @@ At host ~79 min the run was at frame 1400; the full-diag run later reached
 frame 3800 (41 Present lines), about 7x slower than dec02w, so it was stopped.
 The cfg now keeps only `TESV_FAULT_REGS=1` (PC_RING/PC_HIST/IP_WATCH
 removed); run `bsa_dec02x_riverwood_budget128_regs_14400`, budget 128, 4 h.
-The first-5-min rate check found **0 Present lines**, and the archived log
-contains the hang dump: `[hang] timed device dump after 300034 ms`
-(`TESV_HANG_WATCHDOG_MS=0`), `current=1 last_call=00f52394 ir_ip=00f523de
-live_threads=7`; six workers ready but `switched=0`; thread 8 blocked on
-`wait=504` (`caller=00a5ac42`, `irc_depth=1`); `[io] totals: 6.1 MiB / 53
-reads, 9 handles, 0.02 MiB/s over 295.4s`; repeated `[slow] host call
-kernel32.dll!FindNextFileA blocked 531-933 ms`; `host calls total=134249ms,
-max=10892ms@GetFileAttributesExA`. This is a **file/init hang and disk
-contention**, not the ring/hist. The full-diag run at least reached `Present
-frame=3800` (41 lines); with only `TESV_FAULT_REGS` the run hangs in file
-enumeration. The budget-128 cell attempt needs a shorter path, and the
-concurrent host replay must be stopped before the next attempt. Log archived
-at
-`build_azahar\20261202-155747-bsa_dec02x_riverwood_budget128_regs_14400\budget128_regs_stopped_stderr.log`.
+The first-5-min rate check found **0 Present lines**. The 300 s dump is
+`TESV_DUMP_AFTER_MS=300000`, **not** a hang: the main thread was still in the
+boot file enumeration (`FindNextFileA` 0.5-0.9 s each, one 10.9 s
+`GetFileAttributesExA`, `[io] 6.1 MiB / 53 reads over 295.4 s`), and the tree
+has ~1,023 loose `meshes\*.nif` entries, so the scan alone can take 10-15 min.
+The full-diag run needed ~10-12 min to pass it; the 5-min check stopped too
+early. Rerun with a 25-min boot window, no host replay, budget 128,
+`TESV_FAULT_REGS` only: `bsa_dec02x_riverwood_budget128_regs_boot25_14400`.
+Wait for the first Present, then measure 5 min; if there is still no Present
+at 25 min with the same file-enumeration state, change the tree (drop the
+loose `meshes` directory) as a separate one-variable experiment.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
