@@ -3297,3 +3297,27 @@ compact 16-bit indexed path was never selected and the expanded path refused
 samples white) and tags it `D9TEV_PLAN_MENU_FIXED`, so the compact indexed
 submit accepts the batch.  dec02k tests whether the refusal disappears and
 whether the menu frame becomes visually complete.
+
+### dec02k: shape batch submits; remaining refusals named (measured)
+
+With the untextured fixed-function plan (`5d06861`):
+
+```
+[d3d9] Present: frame=28600 draws=57195 refused=20296 tries=77491
+[menupresent] frame=22000 singleton=41e9c850 view=424a1810 ... inload=0 phase=2 tries=44491
+[cellprobe] frame=28000 ... singleton=41e9c850 view=424a1810 inload=0
+```
+
+`indexed refusal` and `menu TEV refusal` are both 0; draws exceed refusals.
+Remaining refusals are named:
+* 14,762 x `menu indexed draw rejected by the backend`, whose first eight are
+  `TEV apply ... flags=0x2 why=TEV stage 0 needs external constant c2 but the
+  bank is absent/short`.  Cause: `draw_menu_indexed_text()` called
+  `d->ops.draw_menu_indexed(..., state, NULL)` and dropped the TEV constant
+  bank.  `27eda64` passes `d->tev_constants` through.
+* 7,379 x `pixel plan ui.ps.6fef9f9b: pass 0 texture stage 0 is not bound`
+  (the engine draws that plan with no texture in stage 0).
+* one shader rejected (`rcp source r5 ... no per-pixel reciprocal`).
+
+`[d3d9-capture] first-draw capture enabled` is logged but no capture file was
+written; `pica-lab/captures` still holds only the old fill test.
