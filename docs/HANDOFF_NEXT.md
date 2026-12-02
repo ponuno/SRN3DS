@@ -3279,3 +3279,21 @@ Remaining on this path: the fixed-function shape batch is still refused
 text_menu=0`), so some UI geometry is missing from the frame; the text/plan
 draws succeed.  `cell=0` - the menu tree never loads the master, so
 `MainMenuCell` needs the normal data path (separate question).
+
+### Shape batch refusal named (dec02j) and fixed (5d06861)
+
+`dec02j` (state fields) gives the exact fixed-function state of the refused
+3,012-vertex/10,038-index batch:
+
+```
+[d3d9] indexed refusal: ... | c=1/2/1 a=2/2/1 uv=0 decl=1 fmt=0x0 t=0x0 second=1
+```
+
+colorop=DISABLE, alpha=SELECTARG1(TEXTURE), and **no texture bound**: solid
+GFx shapes.  The old fixed-function plan required `t` and a texture, so the
+compact 16-bit indexed path was never selected and the expanded path refused
+>4,096 vertices.  `5d06861` builds the plan for an untextured draw
+(textures=0, a TEXTURE source behaves like the primary/diffuse because D3D9
+samples white) and tags it `D9TEV_PLAN_MENU_FIXED`, so the compact indexed
+submit accepts the batch.  dec02k tests whether the refusal disappears and
+whether the menu frame becomes visually complete.
