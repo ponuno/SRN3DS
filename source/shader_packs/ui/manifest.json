@@ -14,8 +14,8 @@
   "vs": 119
  },
  "coverage": {
-  "translated": 36,
-  "draw-enabled": 77,
+  "translated": 32,
+  "draw-enabled": 81,
   "refused": 0,
   "contract_only": 0
  },
@@ -70,7 +70,7 @@
   },
   {
    "id": "ui.vs.0c652cc5",
-   "status": "translated",
+   "status": "draw-enabled",
    "kind": "pica_vs",
    "family": "ui",
    "sha256": "0c652cc5a5fde0f461337836cc7e2cbe48c1158e7715f1aeccf1d37dbc6de292"
@@ -350,7 +350,7 @@
   },
   {
    "id": "ui.vs.5abb071a",
-   "status": "translated",
+   "status": "draw-enabled",
    "kind": "pica_vs",
    "family": "ui",
    "sha256": "5abb071a9b3e4dba5c0dd320468a4798d13be81fd0e65f10a2eadf8f227b907b"
@@ -378,7 +378,7 @@
   },
   {
    "id": "ui.vs.5e26c2ae",
-   "status": "translated",
+   "status": "draw-enabled",
    "kind": "pica_vs",
    "family": "ui",
    "sha256": "5e26c2ae4f5039ee2b5b27443a2f9870aab0c537c70d7e310015a1e66cb0cee8"
@@ -448,7 +448,7 @@
   },
   {
    "id": "ui.vs.7d4ce3f5",
-   "status": "translated",
+   "status": "draw-enabled",
    "kind": "pica_vs",
    "family": "ui",
    "sha256": "7d4ce3f5cd5c1306790ca7506c8bc69c1d9d971432fcb53469958b394787dbdd"

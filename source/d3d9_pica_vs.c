@@ -12,6 +12,7 @@
 #include "d3d9_pica_vs_contract_shbin.inc"
 #include "d3d9_pica_vs_blit_shbin.inc"
 #include "d3d9_pica_vs_wide_shbin.inc"
+#include "d3d9_pica_vs_menu3d_shbin.inc"
 
 /* Verified emitted programs (exact vs_3_0 SHA-256 keys). */
 #include "d3d9_pica_vs_table.inc"
@@ -25,6 +26,8 @@
 #include "d3d9_pica_vs_blit_table.inc"
 /* Wide-varying world VS: packed D3D TEXCOORD rank map, paired PS contract. */
 #include "d3d9_pica_vs_wide_table.inc"
+/* Update.bsa menu-3D wind VS: separate runtime tier outside the pack census. */
+#include "d3d9_pica_vs_menu3d_table.inc"
 /* Emitted-verified programs the owning pack left draw-disabled: selectable by
  * exact hash, never executable, named draw refusal. */
 #include "d3d9_pica_vs_plan_table.inc"
@@ -126,7 +129,8 @@ unsigned d9_pica_vs_count(void) {
                       D9_PICA_VS_UI_ENTRY_COUNT +
                       D9_PICA_VS_CONTRACT_ENTRY_COUNT +
                       D9_PICA_VS_BLIT_ENTRY_COUNT +
-                      D9_PICA_VS_WIDE_ENTRY_COUNT);
+                      D9_PICA_VS_WIDE_ENTRY_COUNT +
+                      D9_PICA_VS_MENU3D_ENTRY_COUNT);
 }
 
 const D9PicaVsProgram *d9_pica_vs_at(unsigned index) {
@@ -144,8 +148,11 @@ const D9PicaVsProgram *d9_pica_vs_at(unsigned index) {
     if (index < D9_PICA_VS_BLIT_ENTRY_COUNT)
         return &d9_pica_vs_blit_entries[index];
     index -= D9_PICA_VS_BLIT_ENTRY_COUNT;
-    if (index >= D9_PICA_VS_WIDE_ENTRY_COUNT) return NULL;
-    return &d9_pica_vs_wide_entries[index];
+    if (index < D9_PICA_VS_WIDE_ENTRY_COUNT)
+        return &d9_pica_vs_wide_entries[index];
+    index -= D9_PICA_VS_WIDE_ENTRY_COUNT;
+    if (index >= D9_PICA_VS_MENU3D_ENTRY_COUNT) return NULL;
+    return &d9_pica_vs_menu3d_entries[index];
 }
 
 const D9PicaVsProgram *d9_pica_vs_lookup(const char *sha256_hex) {
@@ -171,6 +178,10 @@ const D9PicaVsProgram *d9_pica_vs_lookup(const char *sha256_hex) {
         if (d9_pica_vs_sha256_equal(d9_pica_vs_wide_entries[i].sha256,
                                     sha256_hex))
             return &d9_pica_vs_wide_entries[i];
+    for (unsigned i = 0; i < D9_PICA_VS_MENU3D_ENTRY_COUNT; ++i)
+        if (d9_pica_vs_sha256_equal(d9_pica_vs_menu3d_entries[i].sha256,
+                                    sha256_hex))
+            return &d9_pica_vs_menu3d_entries[i];
     return NULL;
 }
 
@@ -684,6 +695,10 @@ static const struct {
     {"lit.vs.9ed41037", "texcoord5->texcoord1, color1->color"},
     {"lit.vs.d6017dc6", "texcoord5->texcoord1, color1->texcoord2 packed"},
     {"lit.vs.20d17633", "exact 4-output contract"},
+    {"lit.vs.bfb524a4", "Update.bsa wind: color1->texcoord2 packed, sincos Taylor"},
+    {"ui.vs.0c652cc5", "texcoord2->texcoord1 remap"},
+    {"ui.vs.7d4ce3f5", "texcoord2->texcoord1 remap"},
+    {"ui.vs.5abb071a", "texcoord3->texcoord2 remap"},
 };
 
 const char *d9_pica_vs_approximation(const D9PicaVsProgram *program) {

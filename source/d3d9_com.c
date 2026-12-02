@@ -4182,6 +4182,30 @@ static int plan_draw_state(void){
                      "PICA VS %s: could not record the draw contract",pv->id);
             return D9_UNSUPPORTED;
         }
+        {
+            /* Bounded census of the (VS, PS) pairs that actually reach the
+             * PICA VS submit.  Distinct pairs only, so the log stays readable;
+             * used to decide whether a moved varying is consumed. */
+            static const char *seen_vs[16];
+            static char seen_ps[16][65];
+            static unsigned seen_count;
+            char psha[65];
+            if(g.ps&&g.ps->code&&g.ps->words)
+                shader_plan_sha256_hex(g.ps->code,g.ps->words,psha);
+            else
+                snprintf(psha,sizeof psha,"(none)");
+            unsigned i;
+            for(i=0;i<seen_count;++i)
+                if(seen_vs[i]==pv->id&&!strcmp(seen_ps[i],psha))break;
+            if(i==seen_count&&seen_count<16u){
+                seen_vs[seen_count]=pv->id;
+                snprintf(seen_ps[seen_count],sizeof seen_ps[seen_count],"%s",psha);
+                ++seen_count;
+                fprintf(stderr,"[menu-vs] pica draw #%u vs=%s ps=%s\n",
+                        seen_count,pv->id,psha);
+                fflush(stderr);
+            }
+        }
         return 0;
     }
     if(g.vs&&g.vs->plan){

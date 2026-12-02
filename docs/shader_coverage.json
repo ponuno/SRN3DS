@@ -8,8 +8,8 @@
    "owner": "sm3-agent-ui",
    "chunks": 314,
    "unique_hashes": 113,
-   "translated": 36,
-   "draw_enabled": 77,
+   "translated": 32,
+   "draw_enabled": 81,
    "refused": 0,
    "contract_only": 0,
    "refused_classes": {},
@@ -95,8 +95,8 @@
   }
  },
  "total": {
-  "translated": 6538,
-  "draw-enabled": 99,
+  "translated": 6534,
+  "draw-enabled": 103,
   "refused": 22,
   "chunks": 10475,
   "unique_hashes": 6659

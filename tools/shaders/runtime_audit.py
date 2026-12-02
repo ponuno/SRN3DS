@@ -53,7 +53,7 @@ PLAN_TABLE_PATH = os.path.join(REPO, "source", "d3d9_shader_plan_table.inc")
 
 MAX_VARYINGS = 7
 MAX_UNIFORM_ROWS = 32          # PICA VS bank c0..c31
-MAX_VS_ATTRS = 5
+MAX_VS_ATTRS = 7               # loader budget: D9_PICA_VS_MAX_VARYINGS
 MAX_TEV_STAGES = 6
 MAX_TEV_TEXTURES = 3
 MAX_TEV_CONSTANTS = 8

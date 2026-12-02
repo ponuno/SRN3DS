@@ -1,0 +1,52 @@
+{
+ "archives": [
+  "Skyrim - Shaders.bsa",
+  "Update.bsa"
+ ],
+ "note": "Host-only emitter audit. No device result, no frame and no capability change is claimed.",
+ "schema": "menu3d-update/1",
+ "targets": [
+  {
+   "approximation": "PICA varying envelope: packed color1->texcoord2; sincos lowered to a range-reduced degree 17/16 Taylor polynomial (max |sin/cos| error < 1e-8)",
+   "decision": "declared approximation: all outputs are emitted; color1 is packed into texcoord2 and sincos uses the Taylor lowering",
+   "dropped_outputs": [],
+   "enable": true,
+   "id": "lit.vs.bfb524a4",
+   "instructions": 125,
+   "quality": "approx",
+   "sha1": "48d21f48d549e9503df0c83cea72b13c94d0fb98",
+   "sha256": "bfb524a4f36ae53a5ce2d7c6542738e572b9756c0ca762be1e23b16e2541e6a7",
+   "shbin_bytes": 1424,
+   "shbin_sha256": "faeedd2bdae97d3dcda7d555cf2e916f6a6056afa85cf7ce287f52996d0317e2",
+   "source_key": "0x00000000",
+   "source_package": "shadersfx\\shaders002.fxp",
+   "status": "emitted-verified",
+   "uniform_rows": 14,
+   "words": 384
+  },
+  {
+   "approximation": "PICA varying envelope: remapped texcoord3->texcoord2; dropped color1; sincos lowered to a range-reduced degree 17/16 Taylor polynomial (max |sin/cos| error < 1e-8)",
+   "decision": "not enabled: the PICA varying envelope drops color1 (the second raster colour); needs a color1 carrier / measured paired-PS evidence before a draw",
+   "dropped_outputs": [
+    {
+     "usage": 10,
+     "usage_index": 1,
+     "usage_name": "color"
+    }
+   ],
+   "enable": false,
+   "id": "lit.vs.cd34e497",
+   "instructions": 126,
+   "quality": "approx",
+   "sha1": "3bfe5b3829f16d6eb1b3e59bc399756b3b67b278",
+   "sha256": "cd34e497680e52e353780ee3c276e18431006083d10969569a79802158f06d14",
+   "shbin_bytes": 1436,
+   "shbin_sha256": "73662e2c682984d2552b80378013296313f841f233b0ba31117cbf685690df18",
+   "source_key": "0x00000007",
+   "source_package": "shadersfx\\shaders002.fxp",
+   "status": "emitted-verified",
+   "uniform_rows": 14,
+   "words": 390
+  }
+ ]
+}

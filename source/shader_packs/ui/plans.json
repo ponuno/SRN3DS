@@ -21798,7 +21798,7 @@
     8,
     9
    ],
-   "draw_enabled": 0,
+   "draw_enabled": 1,
    "dropped_output_regs": [],
    "emitted_asm": "generated/ui.vs.0c652cc5.v.pica",
    "emitter": {
@@ -21930,7 +21930,7 @@
    ],
    "instructions": 11,
    "kind": "pica_vs",
-   "note": "PICA VS emitted and numerically verified against the vs_3_0 IR (256 samples, max |dpos| 0.0e+00, picasso pass); draw disabled: the runtime upload/bind contract only carries skinning and GFx menu programs",
+   "note": "PICA VS emitted and numerically verified; runtime-enabled as a DECLARED UI approximation (PICA varying envelope: remapped texcoord2->texcoord1); the paired pixel plan must read the moved varying",
    "outputs": [
     {
      "d3d_usage": 0,
@@ -21983,7 +21983,7 @@
     "runtime_upload_path_pending"
    ],
    "quality": "approx",
-   "runtime": 0,
+   "runtime": 1,
    "sha1": "316e1af83e98b22cb33b785e8c386e3f9dde8e4e",
    "sha256": "0c652cc5a5fde0f461337836cc7e2cbe48c1158e7715f1aeccf1d37dbc6de292",
    "skinning": false,
@@ -25803,7 +25803,7 @@
     6,
     7
    ],
-   "draw_enabled": 0,
+   "draw_enabled": 1,
    "dropped_output_regs": [],
    "emitted_asm": "generated/ui.vs.5abb071a.v.pica",
    "emitter": {
@@ -25949,7 +25949,7 @@
    ],
    "instructions": 27,
    "kind": "pica_vs",
-   "note": "PICA VS emitted and numerically verified against the vs_3_0 IR (256 samples, max |dpos| 0.0e+00, picasso pass); draw disabled: the runtime upload/bind contract only carries skinning and GFx menu programs",
+   "note": "PICA VS emitted and numerically verified; runtime-enabled as a DECLARED UI approximation (PICA varying envelope: remapped texcoord3->texcoord2); the paired pixel plan must read the moved varying",
    "outputs": [
     {
      "d3d_usage": 0,
@@ -26002,7 +26002,7 @@
     "runtime_upload_path_pending"
    ],
    "quality": "approx",
-   "runtime": 0,
+   "runtime": 1,
    "sha1": "fcc8f61a7a9a74f488b94eaf07b45cf0b522cc35",
    "sha256": "5abb071a9b3e4dba5c0dd320468a4798d13be81fd0e65f10a2eadf8f227b907b",
    "skinning": false,
@@ -26500,7 +26500,7 @@
     6,
     7
    ],
-   "draw_enabled": 0,
+   "draw_enabled": 1,
    "dropped_output_regs": [],
    "emitted_asm": "generated/ui.vs.5e26c2ae.v.pica",
    "emitter": {
@@ -26637,7 +26637,7 @@
    ],
    "instructions": 26,
    "kind": "pica_vs",
-   "note": "PICA VS emitted and numerically verified against the vs_3_0 IR (256 samples, max |dpos| 0.0e+00, picasso pass); draw disabled: the runtime upload/bind contract only carries skinning and GFx menu programs",
+   "note": "PICA VS emitted and numerically verified; the runtime table already carried this exact program; plan metadata corrected to runtime-enabled",
    "outputs": [
     {
      "d3d_usage": 0,
@@ -26679,7 +26679,7 @@
     "runtime_upload_path_pending"
    ],
    "quality": "exact",
-   "runtime": 0,
+   "runtime": 1,
    "sha1": "fbd0556496cf4f084703023ccb07e922da486304",
    "sha256": "5e26c2ae4f5039ee2b5b27443a2f9870aab0c537c70d7e310015a1e66cb0cee8",
    "skinning": false,
@@ -27000,7 +27000,7 @@
     9,
     10
    ],
-   "draw_enabled": 0,
+   "draw_enabled": 1,
    "dropped_output_regs": [],
    "emitted_asm": "generated/ui.vs.7d4ce3f5.v.pica",
    "emitter": {
@@ -27136,7 +27136,7 @@
    ],
    "instructions": 11,
    "kind": "pica_vs",
-   "note": "PICA VS emitted and numerically verified against the vs_3_0 IR (256 samples, max |dpos| 0.0e+00, picasso pass); draw disabled: the runtime upload/bind contract only carries skinning and GFx menu programs",
+   "note": "PICA VS emitted and numerically verified; runtime-enabled as a DECLARED UI approximation (PICA varying envelope: remapped texcoord2->texcoord1); the paired pixel plan must read the moved varying",
    "outputs": [
     {
      "d3d_usage": 0,
@@ -27189,7 +27189,7 @@
     "runtime_upload_path_pending"
    ],
    "quality": "approx",
-   "runtime": 0,
+   "runtime": 1,
    "sha1": "1e03ba06aaa02bd11ebc4dd3c171edeae47e8b7e",
    "sha256": "7d4ce3f5cd5c1306790ca7506c8bc69c1d9d971432fcb53469958b394787dbdd",
    "skinning": false,

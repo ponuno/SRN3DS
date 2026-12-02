@@ -27,6 +27,9 @@ for _p in (HERE, REPO, os.path.join(REPO, "tools"),
 
 import bsa_pack_plans as P  # noqa: E402
 
+#: Keep in sync with emit_runtime_tables.py.
+DECLARED_APPROX = {"ui.vs.0c652cc5", "ui.vs.7d4ce3f5", "ui.vs.5abb071a"}
+
 
 def _load(name):
     with open(os.path.join(HERE, name), encoding="utf-8") as handle:
@@ -125,19 +128,21 @@ class BsaPlanCatalog(unittest.TestCase):
 
     def test_vs_runtime_subset_is_certified(self):
         runtime = [e for e in self.vs if e.get("runtime") == 1]
-        self.assertEqual(len(runtime), 6)
+        self.assertEqual(len(runtime), 8)
         self.assertTrue(all(e["draw_enabled"] == 1
                             and e["codegen"] == "emitted-verified"
-                            and e["quality"] == "exact" for e in runtime))
+                            and (e["quality"] == "exact"
+                                 or e["id"] in DECLARED_APPROX)
+                            for e in runtime))
         self.assertTrue(all(e["draw_enabled"] == 0
                             for e in self.vs if e.get("runtime") != 1))
 
     def test_runtime_table_covers_every_emitted_program(self):
         for name, macro, count in (
                 ("d3d9_pica_vs_ui_table.inc",
-                 "#define D9_PICA_VS_UI_ENTRY_COUNT", 16),
+                 "#define D9_PICA_VS_UI_ENTRY_COUNT", 17),
                 ("d3d9_pica_vs_contract_table.inc",
-                 "#define D9_PICA_VS_CONTRACT_ENTRY_COUNT", 6)):
+                 "#define D9_PICA_VS_CONTRACT_ENTRY_COUNT", 10)):
             path = os.path.join(REPO, "source", name)
             self.assertTrue(os.path.exists(path), name)
             with open(path, encoding="ascii") as handle:

@@ -85,18 +85,44 @@ run was started.
 
 ### Remaining measured gaps
 
-* `bfb524a4f36a...` (384 words) and `cd34e497680e...` (390 words) come from
-  `Update.bsa shadersfx\shaders002.fxp` (keys `0x0..0x8`).  They are the
-  wind/sincos 3D scene members.  `fxp_compile._load_packages()` does not read
-  `Update.bsa` (`include_update=False`), so they have no `ui`/`lighting` plan
-  at all; `vs_contract_emit.py` has the sincos Taylor lowering, but the Update
-  package must be added to the scan first.  They also carry two colour outputs.
-* `5abb071a` / `48dd9028` (approx) and `5e26c2ae` (exact) are emitted in
-  `ui/plans.json` but `runtime: 0`; `emit_runtime` never promoted them because
-  `runtime_candidates()` restricts exact rows to texcoord0 only.
-* `d6017dc6`/`9ed41037` use `pow`/`rcp`/`rsq` in the *vertex* stage; the PICA
-  VS emitter lowers `pow` through `lg2`/`ex2` (verified `max |dpos| 0`), so no
-  ISA gap remains there.
+* `bfb524a4f36a...` (384 words, 7 Update.bsa keys) is now emitted by
+  `tools/menu3d_update_emit.py` (which scans `Update.bsa` with
+  `_load_packages(include_update=True)`) and enabled through a separate
+  `d3d9_pica_vs_menu3d_table.inc` tier: 125 instructions, shbin
+  `faeedd2b…`, `quality: approx` (color1 packed into texcoord2, sincos
+  Taylor).  It is outside the six-pack census by design; the host menu tree
+  did not draw it (only `19a5aa4f` was submitted), so its device effect is
+  unmeasured.
+* `cd34e497680e...` (390 words, keys `0x7/0x8`) emits at 126 instructions but
+  the PICA envelope **drops color1**; it is recorded in
+  `docs/menu3d_update_report.json` as not enabled until a color1 carrier /
+  paired-PS measurement exists.
+* `5e26c2ae` (exact) was already in the UI runtime table; its plan metadata
+  was stale (`runtime: 0`).  `5abb071a` is now promoted as a declared
+  approximation (texcoord3->texcoord2), as are the already-committed
+  `0c652cc5`/`7d4ce3f5` (texcoord2->texcoord1).  `48dd9028` stays
+  `runtime: 0`: it maps color1->color, so a PS reading color0 would receive
+  the fog colour.
+* The six-pack census is unchanged (`Update.bsa` is not added to the global
+  manifest scan; it adds 1,726 chunks and would change every pack partition).
+  The Update menu tier has its own table and report.
+
+### Follow-up host run (same tree, after the Update/UI promotion)
+
+```text
+hostvs10 (before this round): Present frame=2600 draws=4566 refused=6532 tries=11098
+hostvs11 (after):             Present frame=2600 draws=4652 refused=6704 tries=11356
+verified PICA VS submission recorded: 2560 lines
+member is not the fixed CPU transform: 0 lines
+[menu-vs] pica draw #1 vs=lit.vs.19a5aa4f ps=6fef9f9b…
+```
+
+The 2D-only frames are identical in both runs (`frame=100..500`:
+`draws=frame refused=frame`); the extra draws/refusals from frame ~550 are
+the menu 3D member.  `bfb524a4`/`5abb071a` were not drawn by this menu tree
+(no `pica draw` line), so their runtime contracts are host-unit-tested
+(`pica_vs_flat_draw`: 106 checks, including the 7-input/14-row bfb submit;
+`pica_vs_texcoord_index`: 49 checks) but not visually measured.
 
 No device result is claimed from these host numbers.  The active Riverwood
 run was not touched.

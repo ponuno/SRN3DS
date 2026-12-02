@@ -223,8 +223,19 @@ Host measurement on `E:\harness_menu_trim` (null backend, no pixel claim):
 `verified PICA VS submission recorded` lines and zero
 `member is not the fixed CPU transform`.  The 2D UI draw count is unchanged
 (`draws=700` at `frame=700` in both runs).  The Update.bsa wind/sincos members
-(`bfb524a4`, `cd34e497`) are still outside the scanned package set; see
-`docs/HANDOFF_NEXT.md` for that measured gap.
+(`bfb524a4`, `cd34e497`) needed the follow-up scan below.
+
+Follow-up (same host tree): `tools/menu3d_update_emit.py` now scans
+`Update.bsa` (`_load_packages(include_update=True)`) and emits
+`lit.vs.bfb524a4` (384 words, 125 PICA instructions) into a **separate**
+`d3d9_pica_vs_menu3d_table.inc` tier, outside the six-pack census.  It is a
+declared approximation: color1 is packed into texcoord2 and `sincos` uses the
+Taylor lowering; the gate logs it like the fog family.  `cd34e497` emits at
+126 instructions but drops color1, so it is recorded as not enabled in
+`docs/menu3d_update_report.json`.  The UI pack also promoted `5abb071a`
+(texcoord3->texcoord2), `0c652cc5`/`7d4ce3f5` (texcoord2->texcoord1) and
+corrected the stale `5e26c2ae` metadata; `48dd9028` remains `runtime: 0`
+because it maps color1->color.
 
 ## 2. `D3DXCompileShader` is not the SM3 menu path
 

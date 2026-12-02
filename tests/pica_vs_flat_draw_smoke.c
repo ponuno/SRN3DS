@@ -31,6 +31,10 @@
  * texcoord2), enabled by tools/vs_contract_emit.py emit-runtime. */
 #define LIT_19A5AA4F_SHA \
     "19a5aa4f57be45fd4aa72a66b181b177ccef31a6ff1babf5cdcf35b56408a508"
+/* Measured Update.bsa menu-3D wind VS (declared approximation: color1 packed
+ * into texcoord2, sincos Taylor).  It is the separate menu3d runtime tier. */
+#define LIT_BFB524A4_SHA \
+    "bfb524a4f36ae53a5ce2d7c6542738e572b9756c0ca762be1e23b16e2541e6a7"
 
 static int checks, failures;
 #define CHECK(condition, text) do { ++checks; if (!(condition)) { \
@@ -309,6 +313,61 @@ int main(void) {
             }
             CHECK(d9_set_pixel_shader(d, NULL) == D9_OK,
                   "fragment plan clears");
+        }
+    }
+
+    /* --- Update.bsa bfb524a4: 7 inputs, 14-row identity bank ------------- */
+    {
+        const D9PicaVsProgram *wind = d9_pica_vs_lookup(LIT_BFB524A4_SHA);
+        CHECK(wind != NULL, "Update.bsa menu-3D wind VS is in the runtime tier");
+        if (wind) {
+            CHECK(d9_pica_vs_approximation(wind) != NULL,
+                  "the Update.bsa row names its declared approximation");
+            D9VertexElement e[7];
+            e[0] = entry(0, D9_DECL_FLOAT3, D9_USAGE_POSITION);
+            e[1] = (D9VertexElement){0, 12, D9_DECL_FLOAT2, 0, D9_USAGE_TEXCOORD, 0};
+            e[2] = (D9VertexElement){0, 20, D9_DECL_FLOAT2, 0, D9_USAGE_TEXCOORD, 1};
+            e[3] = (D9VertexElement){0, 28, D9_DECL_FLOAT2, 0, D9_USAGE_TEXCOORD, 2};
+            e[4] = (D9VertexElement){0, 36, D9_DECL_FLOAT2, 0, D9_USAGE_TEXCOORD, 3};
+            e[5] = (D9VertexElement){0, 44, D9_DECL_FLOAT2, 0, D9_USAGE_TEXCOORD, 4};
+            e[6] = (D9VertexElement){0, 52, D9_DECL_UBYTE4N, 0, D9_USAGE_COLOR, 0};
+            D9Decl decl;
+            char why[192] = "";
+            CHECK(d9_decl_init_why(&decl, e, 7, why, sizeof why) == 0, why);
+            set_contract(d, wind, &decl);
+            d9_clear_vs_constants_f(d);
+            float rows[14][4];
+            for (unsigned i = 0; i < 14; ++i)
+                for (unsigned j = 0; j < 4; ++j)
+                    rows[i][j] = 0.05f * (float)i + 0.01f * (float)j;
+            CHECK(d9_set_vs_constants_f(d, 0, rows, 14) == D9_OK,
+                  "wind identity rows c0..c13 are written");
+            struct {
+                float x, y, z;
+                float u0, v0, u1, v1, u2, v2, u3, v3, u4, v4;
+                uint32_t color;
+            } tri[3] = {
+                {1, 2, 3, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f,
+                 0.7f, 0.8f, 0.9f, 1.0f, 0xFF808080u},
+                {4, 5, 6, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f,
+                 0.8f, 0.9f, 1.0f, 0.0f, 0xFF808080u},
+                {7, 8, 9, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f,
+                 0.9f, 1.0f, 0.0f, 0.1f, 0xFF808080u},
+            };
+            CHECK(d9_draw_primitive_up(d, D9_TRIANGLELIST, 1, tri,
+                                       sizeof tri[0]) == D9_OK,
+                  d9_last_draw_diagnostic(d));
+            CHECK(ctx.pica_calls == 4 && ctx.legacy_draws == 0,
+                  "wind VS submits through draw_pica_vs");
+            CHECK(ctx.draw.decl->count == 7u,
+                  "callback receives the seven-input wide declaration");
+            CHECK(ctx.draw.bank->rows == 14u,
+                  "callback receives the fourteen-row identity bank");
+            if (ctx.count == 3) {
+                CHECK(fabsf(ctx.vertex[0].u4 - 0.9f) < 1e-6f &&
+                      fabsf(ctx.vertex[0].v4 - 1.0f) < 1e-6f,
+                      "TEXCOORD4 decodes into its own wide slot");
+            }
         }
     }
 

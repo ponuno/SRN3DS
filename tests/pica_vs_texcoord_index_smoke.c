@@ -38,7 +38,7 @@ static int checks, failures;
 /* Fingerprint of the committed catalog's declaration mapping and packed
  * vertices (see catalog_fingerprint()).  Recomputed only from values the
  * loader returns; a drift is a real behaviour change. */
-#define CATALOG_FINGERPRINT 0xdb6da2589b74b3b1ull
+#define CATALOG_FINGERPRINT 0x725c1eceab9627c2ull
 
 static D9VertexElement entry(unsigned stream, unsigned offset, unsigned type,
                              unsigned usage, unsigned usage_index) {
@@ -172,8 +172,14 @@ static uint64_t catalog_fingerprint(unsigned *mapped, unsigned *index0_only) {
         h = fnv_bytes(h, p->id, strlen(p->id));
         h = fnv_bytes(h, p->shbin_sha256, strlen(p->shbin_sha256));
         if (d9_pica_vs_lookup(p->sha256) != p) h = fnv_u64(h, 0xbad0bad0ull);
+        /* The Update.bsa menu-3D tier and the BSA UI wide programs read
+         * TEXCOORD1..4 from their own FLOAT2 fields.  What must stay false is
+         * a non-TEXCOORD index or TEXCOORD5+, which the packed fetch cannot
+         * source. */
         for (unsigned a = 0; a < p->attr_count; ++a)
-            if (p->attrs[a].usage_index) *index0_only = 0;
+            if (p->attrs[a].usage_index &&
+                (p->attrs[a].attr != D9_PICA_VS_ATTR_TEXCOORD ||
+                 p->attrs[a].usage_index > 4)) *index0_only = 0;
         D9Decl decl;
         D9PicaVsDecl loaders;
         char why[192] = "";
@@ -390,9 +396,9 @@ int main(void) {
         CHECK(strstr(why, "texcoord1") != NULL, why);
         CHECK(strstr(why, "not an input") != NULL, why);
 
-        /* A real two-index plan (ui.vs.1d758c12 loads TEXCOORD0 into v1 and
-         * v2): one declaration element feeds both loaders.  This is the
-         * pre-existing behaviour the index work must not disturb. */
+        /* A real wide UI plan (ui.vs.1d758c12 loads TEXCOORD0 into v1 and
+         * TEXCOORD1 into v2): each declaration element feeds its own loader.
+         * A declaration with only TEXCOORD0 must be refused by name. */
         const D9PicaVsProgram *ui = d9_pica_vs_lookup(
             "1d758c12d0197c1031d44d805d04185c5d0fc54eca0d6c8cef9910c1a7a6745f");
         CHECK(ui != NULL, "ui.vs.1d758c12 is present");
@@ -400,15 +406,21 @@ int main(void) {
             memset(&d, 0, sizeof d);
             d.elements[0] = entry(0, 0, D9_DECL_FLOAT3, D9_USAGE_POSITION, 0);
             d.elements[1] = entry(0, 12, D9_DECL_FLOAT2, D9_USAGE_TEXCOORD, 0);
-            d.count = 2;
+            d.elements[2] = entry(0, 20, D9_DECL_FLOAT2, D9_USAGE_TEXCOORD, 1);
+            d.count = 3;
             why[0] = 0;
             CHECK(d9_pica_vs_declare(ui, &d, &loaders, why, sizeof why) == 0, why);
             CHECK(loaders.count == 3u && loaders.loader[1].reg == 1u &&
                   loaders.loader[2].reg == 2u,
-                  "one TEXCOORD0 element still feeds v1 and v2");
+                  "TEXCOORD0 and TEXCOORD1 feed v1 and v2 separately");
             CHECK(loaders.loader[1].offset == 12u &&
-                  loaders.loader[2].offset == 12u,
-                  "both loaders use the TEXCOORD0 offset");
+                  loaders.loader[2].offset == 20u,
+                  "each wide loader uses its own TEXCOORD offset");
+            d.count = 2;  /* position + TEXCOORD0 only */
+            why[0] = 0;
+            CHECK(d9_pica_vs_declare(ui, &d, &loaders, why, sizeof why) != 0,
+                  "a wide plan refuses a declaration without TEXCOORD1");
+            CHECK(strstr(why, "texcoord1") != NULL, why);
         }
     }
 
