@@ -3380,3 +3380,27 @@ Next profile test (not run): `96x48` (linear 48, pool 32 leaves ~16 MiB) with
 `N3DS_TEX_GPU_LIMIT=12M` (and possibly `N3DS_TEX_GUEST_LIMIT=16M`), to stop the
 evictions/rehydration.  A code alternative is a deferred rehydration queue that
 uploads at EndScene and binds a placeholder for the current draw.
+
+### dec02n (96x48, GPU budget 12M, tex 16M): rehydration gone, menu stays up
+
+```
+[mem] guest page pool 32 MiB ... (linear free ~16 MiB expected)
+SetTexture rehydration = 0
+Present: frame=22100 draws=45328 refused=849 tries=46177
+[cellprobe] frame=22000 ... singleton=41e9c850 view=424a1810 inload=0
+```
+
+The GPU-budget/linear fix removed the eviction/rehydration refusals entirely.
+The menu state persists with 45k real draws.  The remaining refusals are a
+vertex-shader variant:
+
+```
+[d3d9] menu.generic.vs: texgen c4/c5 were never uploaded; D3D9 default zeros give texcoord0=(0,0) (constants_mask=0xf)
+[d3d9] DrawIndexedPrimitive: menu.generic.vs: menu.generic.vs member is not the fixed CPU transform (position dp4 c0..c3 + texcoord/color passthrough)
+```
+
+i.e. that VS member generates texcoords from c4/c5, so `menu.backend_cpu_safe`
+is false and the shapes drawn with it are refused (382 named lines).  The next
+renderer step is either to certify that VS member on the CPU texgen path (and
+source c4/c5, which the engine does not upload via SetVertexShaderConstantF)
+or to fall back to the vertex TEXCOORD0 for those shapes.
