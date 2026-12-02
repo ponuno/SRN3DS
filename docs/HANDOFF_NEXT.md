@@ -41,6 +41,34 @@ The object table is a **lifetime** slot count, not a live-object count:
 `new_obj()` consumes `g.next++` for every `Create*` and never reuses a slot, so
 8192 slots are paid for from `d9_com_init` regardless of the live set.
 
+### Cross-check against the device `mem tag=init` (dec02q, measured elsewhere)
+
+`docs/MENU_FAST_BUILD.md` (commit `47fe49f`) records the first real device tag,
+before any cell texture work:
+
+```text
+newlib_used=30222504 newlib_arena=31698944 newlib_free=1476440
+guest_used=5261611
+irc_bytes=1477176 irdec_bytes=9961472 irdec_arena_bytes=8388608
+tex_guest_limit=16777216 tex_gpu_limit=12582912
+[guest] map meta=3850091 slab_backed=18239488 used=25169771
+```
+
+That independently confirms the inventory above: `irc_bytes` and `irdec_bytes`
+match the computed 1,477,176 and 9,961,472 B exactly, and the old fixed graphics
+overhead (`8192 x 1620` + `D9Device` 1,440,840 = 14,712,480 B) plus IR/IRC
+(11,438,648 B) accounts for ~26.15 MB of the 30.22 MB `newlib_used`.  The
+post-change prediction for the same point is therefore `newlib_used` ~19.3 MB
+(object table 1,802,240 B instead of 13,271,040 B).  This is a prediction from
+measured structure sizes, **not** a device result; the next build's
+`d3d9_obj_table` field is the confirmation.
+
+`meta=3,850,091` is 24 B per reserved 4 KiB page (~160k pages, i.e. the slab VA
+reservations).  Of that, 16 B/page is the per-slab `SlabAlloc` registry
+(`source/guest.c:497`), over-provisioned at one allocation per page
+(~2.45 MiB here).  Growing it from a small capacity returns ~2.45 MiB, but it
+is a guest paging path; it is listed, not changed.
+
 ### Change: shader/private state moved out of every COM object
 
 `source/d3d9_com.c` used to embed, in *every* of the 8192 `Obj` slots:
@@ -106,6 +134,11 @@ without guessing.
 7. **`D9Device` 1.37 MiB / targets 2048 x 80 B.** Low value; leave.
 8. **Thread stacks are guest memory**, not host newlib (host context stacks are
    192 KiB on ARM only for host calls, not per guest thread).
+9. **Guest slab registry - ~2.45 MiB measured by construction.** `meta` is
+   24 B per reserved page and 16 B of that is the `SlabAlloc` array sized for
+   one allocation per page, while the guest makes far fewer `VirtualAlloc`
+   reservations.  Growing that registry from a small capacity would return
+   ~2.45 MiB; it touches the guest paging path, so it needs its own test pass.
 
 
 ## Continuation 2026-12-02 (morning): the 3D menu fog VS is executable
