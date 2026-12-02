@@ -3440,3 +3440,28 @@ Watch: `release h=504`, `[cellprobe] cell/ws/grid`, `inload`, any
 `cell != 0` (or an explicit MainMenuCell load line) plus the menu/draws counts
 as the cell milestone.  Door A/B (trim+MainMenuCell vs full master) only after
 the cell path proceeds.
+
+### Riverwood cell run (2026-12-02 ~05:4x, active)
+
+Tree `E:\azahar_sd\Skyrim_riverwood`: the 7,324,358 B trim master + all nine
+full BSAs (hard links), loose interface/meshes/shadersfx/Strings/textures,
+`Plugins.txt=Skyrim.esm`, `ir`, full-tree exe/DLL/flags.  Documents
+`Skyrim.INI` has `sStartingCell=RiverwoodSleepingGiantInn` plus the 7+2
+archive list; the root and LocalAppData INIs carry the same archive list.
+CIA dec02n (96x48, 32 MiB pool), cfg TEX_GPU=12M/TEX_GUEST=16M, IR8,
+target 12, swap 32, map=1, no sync.  4 h run.
+
+After ~76 min host the run is in the slow init (`[menu] t=4988.191ms enter
+00649820`, virtual t~5.0 s), `Present: frame=1600 draws=3197 refused=0`,
+`[cellprobe] holder=0 cell=0 ws=0 grid=0 inload=1`, io 34.4 MiB, no
+`[ini] sStartingCell`/`0x6982c0`/`release h=504` line yet.
+
+Note on the trim master: the literal `RiverwoodSleepingGiantInn` and
+`MainMenuCell` ASCII strings are absent (`SleepingGiant` only appears inside
+`MerchantRiverwoodSleepingGiantChest`), which is consistent with those records
+being stored with the compressed flag (0x40000) - the engine decompresses them
+itself, so only the runtime `[ini]`/`0x6982c0` lines decide whether the cell
+resolves.
+
+`afa931f` adds the bounded `[menu-vs] unsafe` token dump; dec02o is being built
+from it (96x48) for the post-cell full-visual work.
