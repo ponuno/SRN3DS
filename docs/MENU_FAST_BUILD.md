@@ -2515,6 +2515,17 @@ use linearAlloc/linearFree. New tag fields `irdec_evac_events`,
 `irdec_evac_cap=1048576`; TEX 16M/16M. Expected at the cell:
 `retired=0`, `evac_events>0`, newlib 4-8 MB lower than dec02v.
 
+At `release h=504`/frame 70000: `newlib_used=56185944` (vs 60530912 in
+dec02v; **-4.35 MB**), `newlib_free=2616232`, `guest_used=37776491`,
+`irdec_bytes=4980736` (arena 4194304 + slot 786432),
+`irdec_retired_bytes=0`, `irdec_evac_events=26`, `irdec_evac_bytes=0`,
+`irdec_evac_total=0`, `irdec_evac_cap=1048576`,
+`irdec_evac_skip_untracked/pool/cap/malloc/mismatch=0`;
+`swap_compressed=20170025`, `swap_tab_bytes=524288`,
+`swap_blob_linear_bytes=8388579`, `tex_store_released=1485628`,
+`linear_fail_n=0`. The evac fix is working at this checkpoint; frames 76k/99k
+and the fault/end are pending.
+
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
 
