@@ -2408,6 +2408,11 @@ the 9.96 MB steady state. Run active: `bsa_dec02u_riverwood_ir4_14400`,
 fault point (guest 57 MB / newlib 98.98 MB) without
 `IR: block does not fit the decode cache`.
 
+Init `mem tag=init frame=0`: `newlib_used=13773064`, `newlib_free=685816`,
+`newlib_arena=14458880`, `irdec_bytes=4980736` (arena 4194304 + slot 786432),
+`irdec_retired_bytes=0`, `irdec_budget=4194304`; TEX 16M/16M, swap 1; the
+8/16 MiB split map is sane. The fault/end tag is pending.
+
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
 
