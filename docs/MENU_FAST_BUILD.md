@@ -280,6 +280,7 @@ unresolved-import list), not a menu frame. The harness result is not used here.
 | dec02m (HEAD 5cfe775 + decl fix, 96x40 white stage-0) | 1,807,296 B, SHA-256 `79673d36a6444d4254d6f8229480bb55b5abf5bd9a3c2b6c08b02a4e79886878` | `65527e37.app`, 1,777,664 B, SHA-256 `a712a18e2b9773fbc7f8e796ffc73f68250a0b8f86b4504a43e04196667a2465` | ELF 14,709,768 B, SHA-256 `f9bdebee76141941a0e24d5ef91b03262b2670d17f987e94839fe5ac47be5c00`; built 03:57:24; source `3e27c305…`; local typedef-order build fix; negative (rehydration) |
 | dec02n (HEAD 6eeaba5, 96x48 white + TEX 12M/16M) | 1,807,296 B, SHA-256 `6fd900c2616fd3ff309ea49ddab81610fbf45f29a3fbc2ae3b8c546e206fe9fa` | `4e8145dd.app`, 1,777,664 B, SHA-256 `4c12902cc245114cae45cffef042a0a832532ea73fd80a7abd5e4625d0eaad46` | ELF 14,709,768 B, SHA-256 `3247def73fe94bb29cc71e0c6535d6087eb08b935bd8036e7fb9210fe1278754`; built 04:19:22; source `3e27c305…`; defines `96x48`; pool linear_free 14809 KiB; rehydrate 0; frame=27400 draws=77128 refused=16749 |
 | dec02o (HEAD afa931f, 96x48 menu-VS dump) | 1,807,296 B, SHA-256 `6f4e75947bc36c8b78fe4a99d97fb1cec9f23d04c5639f91d66f413cfa97ff7f` | not installed | ELF 14,713,876 B, SHA-256 `2bc1d925f42d2f5a9b18fd2af4686115ab2fb4a737a9fddc69a98ae37dabe9f1`; built 05:11:59; source `15dd16ad…`; defines `96x48`; ELF contains `[menu-vs] unsafe`; kept packaged while the Riverwood run is active |
+| dec02q (HEAD 5f1bef9, 96x48 mem stats) | 1,811,392 B, SHA-256 `6e204ea64279a5e54dc48a5507b98ee6aaec9f94443230241eab5813fef9c8f5` | `27690de3.app`, 1,764,352 B, SHA-256 `d0a0d228c5e3b60359f7a976fcf5da529262d28ac6829fece83e672d06151602` | ELF 14,730,404 B, SHA-256 `78b8baea9d67de890e0161b66074d13f599abcc6de2e77774ba96bbdd2b5655f`; built 06:46:43; source `68e1f527…`; defines `96x48`; ELF has `N3DS_MEM_EVERY` + `[guest] map slab_backed=` |
 | dec02p (HEAD `2793602`, 96x48 PICA-VS 3D fog) | 1,809,856 B, SHA-256 `617658b8cb149ba29bfe506ba3694f5240020ddcabab4ed2f6cde2dd3880b633` | not installed | ELF 14,727,340 B, SHA-256 `df476c586c5355fc8c6ed0643c6af0675f6a447e509547d8b9241599f6257eee`; built 06:22:07; source `6906110c…`; defines `96x48`; `lit.vs.19a5aa4f`/`9ed41037`/`d6017dc6`/`20d17633` runtime-enabled with a TEV fragment submit; packaged for the post-cell 3D-fog menu visual test |
 | dec02g (HEAD 5c001da, 96x8 diagnostics) | 1,805,248 B, SHA-256 `ba64eeef57ff4fab5decb0b0c5806a435af03955f9b665f70f9a9b6683895310` | `7bfd1975.app`, 1,775,616 B, SHA-256 `e1eca9a2aa1396f62aeaae1ceacf7fcfbf68ec670e1d530e3df9926236c4a4a3` | ELF 14,696,396 B, SHA-256 `e3ad162cec67111103c35bf0e04ccf02db93394619519c27cf03eb6d48620547`; built 01:38:59; source `fbc535d4…` |
 | dec02e trim, 96x8/TEX8M | running | 0 | 0 | 7.3M master, 3 BSAs, ir/Plugins/Prefs; first 640x480 renderer fail fixed; second run arena 65,396,736 at 32 MiB, no fault yet |
@@ -2152,6 +2153,20 @@ stop on recurring garbage. Log:
 Conclusion: the swap is **not** the source of the garbage map aggregates. The
 next variable must be the newlib/map accounting or the heap split, not the
 swap.
+
+### dec02q mem-stats run (swap back on; 12M/16M)
+
+`5f1bef9` makes the device main configure `mem_stats` and honour
+`N3DS_MEM_EVERY`, and splits `guest_dump_slab_map` into one value per line
+(`[guest] map used=`, `limit=`, `slab_backed=`, `meta=`, `swap=`, ...). The
+separate lines distinguish real corruption from the long 32-bit-ARM vararg
+line. `dec02q` is built (96x48) and installed: CIA `6e204ea6…`, ELF
+`78b8baea…`, app `27690de3.app` (SHA-256
+`d0a0d228c5e3b60359f7a976fcf5da529262d28ac6829fece83e672d06151602`).
+Cfg: `N3DS_SWAP=1`, budget 32, target 12, `N3DS_TEX_GPU_LIMIT=12M`,
+`N3DS_TEX_GUEST_LIMIT=16M`, IR8, map=1, no sync, `N3DS_MEM_EVERY=2000`.
+Same Riverwood tree/INI (`sStartingCell=RiverwoodSleepingGiantInn`). Run
+active: `bsa_dec02q_riverwood_memstats_14400`, 14,400 s. No results yet.
 
 ### What changed against earlier runs
 
