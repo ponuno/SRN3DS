@@ -2595,6 +2595,12 @@ Wait for the first Present, then measure 5 min; if there is still no Present
 at 25 min with the same file-enumeration state, change the tree (drop the
 loose `meshes` directory) as a separate one-variable experiment.
 
+Boot25 result: `[d3d9] Present: frame=1`; over the next 5 min frame 1 -> 9000,
+93 Present lines, **1799.7 frames/min**, `budget trim ... still short` = 0,
+last `Present frame=9000 draws=17997`, `cellprobe frame=9000 cell=0 inload=1`,
+io=35.6 MiB. The earlier 5-min 0 Present was the boot scan, not a hang; with
+the 25-min window the rate is normal. The gate/cell/fault are pending.
+
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
 
