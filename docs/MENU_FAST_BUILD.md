@@ -2485,9 +2485,17 @@ IR4 dec02u run), `newlib_free=2813728`, `guest_used=38263915`,
 `irdec_retired_bytes=4194304`, `irdec_evac_bytes=0`, `irdec_evac_total=0`,
 `swap_compressed=19972424`, `swap_tab_bytes=524288`,
 `swap_blob_linear_bytes=8387388`, `tex_store_released=1485628`,
-`linear_fail_n=0`. The retired 4 MiB is still present at this frame and evac
-has not fired yet; frames 76k/99k and the fault/end will show whether it
-reaches 0.
+`linear_fail_n=0`. The retired 4 MiB was still present at this frame, and
+frames 76k/82k/98k stayed at newlib 65.75/63.00 MB with `irdec_bytes=9175040`
+(retired 4 MiB), evac 0. The run faulted at frame 99168:
+`Guest fault at 00000000: unmapped guest memory` (thread 11). The cell pointer
+`552078f0` appeared at frame 99004 and the cell-load call
+`004352d0 from=0043a3b9` fired at t=16411.154ms. `mem tag=fault frame=99168`:
+`newlib_used=82130976`, `newlib_free=5707744`, `guest_used=47090795`,
+`irdec_bytes=13369344`, `irdec_retired_bytes=8388608`, `evac=0`,
+`swap_compressed=29142831`, `tex_guest=8540424`, `tex_gpu=16755456`,
+`linear_fail_n=0`, `CreateTexture=410`. This is the last pre-fix baseline:
+evac never fired.
 
 ### dec02w: evac control-pool fix (packaged, not installed)
 
@@ -2497,11 +2505,15 @@ linear heap; flush uses the active control list (no `g_cur_pins`); evac copies
 use linearAlloc/linearFree. New tag fields `irdec_evac_events`,
 `irdec_evac_skip_untracked/_pool/_cap/_malloc/_mismatch`. Host smoke:
 `evac_total=100 events=1 retired=0`. `dec02w` is built (96x48): CIA
-`916bc291…` (1,818,048 B), ELF `95208336…` (14,819,824 B); packaged only,
-not installed while dec02v runs. Next cfg unchanged: IR4, TEX 16M/16M,
-release on, swap 1/32/12, map=1, `N3DS_MEM_EVERY=2000`. Expected:
-`irdec_bytes=4,980,736`, `retired=0`, `evac_events>0`, skip counters 0,
-newlib 4-8 MB lower than dec02v.
+`916bc291…` (1,818,048 B), ELF `95208336…` (14,819,824 B), installed app
+`799b0142.app` (1,788,416 B, SHA `045f50cc…`). Cfg unchanged: IR4, TEX
+16M/16M, release on, swap 1/32/12, map=1, `N3DS_MEM_EVERY=2000`. Run active:
+`bsa_dec02w_riverwood_evacfix_14400`, 14,400 s. Init `mem tag=init`:
+`newlib_used=13773064`, `irdec_bytes=4980736` (arena 4194304 + slot 786432),
+`irdec_retired_bytes=0`, `irdec_evac_events=0`,
+`irdec_evac_skip_untracked/pool/cap/malloc/mismatch=0`,
+`irdec_evac_cap=1048576`; TEX 16M/16M. Expected at the cell:
+`retired=0`, `evac_events>0`, newlib 4-8 MB lower than dec02v.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
