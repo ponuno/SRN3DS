@@ -285,6 +285,7 @@ unresolved-import list), not a menu frame. The harness result is not used here.
 | dec02t (HEAD 16657c6, 96x48 SP fix + tex release) | 1,814,976 B, SHA-256 `ef9e2b2dc37f2585b6a45e1a7845f8e17aaf97d2c6987201b906980cb294016e` | `77ea4374.app`, 1,785,344 B, SHA-256 `469d6c5bded730da975df3c3256c3e4bfab3ef8f1818a30dca5a31fe48c5bd65` | ELF 14,754,892 B, SHA-256 `798c216364707e53faa6ce868e915945fbd92e6851e0e7ebd766a9999fbd22ca`; built 08:56:34; source `ec6a6121…`; defines `96x48`; ELF has `[guest] map check sp8=` + `N3DS_TEX_RELEASE_MANAGED_STORE` |
 | dec02u (HEAD 5ccf217, 96x48 IR arena + swap) | 1,816,512 B, SHA-256 `f857b3c37e0f95cd02c43c7a8c548e9ce8130a03f55131fc69dbb91f8ac99ef2` | `30ca73d0.app`, 1,786,880 B, SHA-256 `c9e81966ece91a35f6d38570b7c6eb7585d5633ca882e9ef09ac810858aa45c9` | ELF 14,768,320 B, SHA-256 `d5e3cab6dee68149a3c1bca35b2fb0b8cac1e826b4eab86e759fd0f317c1b3b7`; built 10:12:20; source `1917dcf5…`; defines `96x48`; ELF has `irdec_retired_bytes` + `swap_tab_bytes` + `swap_blob_linear_bytes` |
 | dec02v (HEAD 76f3d07, 96x48 pinned-block evac) | 1,817,536 B, SHA-256 `21a7216c3b3efb5fe6ff87145ebed822d1388e8e8e7e16f62bd5113c0afe6006` | `56611bc9.app`, 1,787,904 B, SHA-256 `a24ec5a0a7f29a95d96e51ef8fc2cf0dc2ad66848b76184866a9504826f73f56` | ELF 14,812,256 B, SHA-256 `3566263f06ea157597b50b8aa3335c94f10983267a9405a31a353412325e8302`; built 12:44:04; source `35d7981c…`; defines `96x48`; ELF has `irdec_evac_bytes/total/cap` |
+| dec02w (HEAD 38201f0, 96x48 evac control fix) | 1,818,048 B, SHA-256 `916bc2915358e9facccf455af3b5771f38437657062633fffe502f2ab84446d6bd` | not installed | ELF 14,819,824 B, SHA-256 `95208336eb1aa1a2c85d6d0c07e3aa463d70486e96ca6b3730590648359e3fb4`; built 13:48:54; source `bf985ddb…`; defines `96x48`; ELF has `irdec_evac_events` + `skip_untracked/_pool/_cap/_malloc/_mismatch` |
 | dec02r (HEAD `c1c1dfb`, 96x48 cd34/48dd carriers) | 1,812,928 B, SHA-256 `266a2437004e739e10c68c04beff82270ef17c9407884282643b6653fdf361f5` | not installed | ELF 14,730,896 B, SHA-256 `5bc788984a978f09beea2a6f0ff7ec5be8e94e8f53393bf6d3d9dd9928643e43`; built 07:10:45; source `14372068…`; defines `96x48`; Update.bsa `cd34e497` color1 carrier + `48dd9028` paired-PS row; follow-up 3D-fog visual artifact |
 | dec02p (HEAD `2793602`, 96x48 PICA-VS 3D fog) | 1,809,856 B, SHA-256 `617658b8cb149ba29bfe506ba3694f5240020ddcabab4ed2f6cde2dd3880b633` | not installed | ELF 14,727,340 B, SHA-256 `df476c586c5355fc8c6ed0643c6af0675f6a447e509547d8b9241599f6257eee`; built 06:22:07; source `6906110c…`; defines `96x48`; `lit.vs.19a5aa4f`/`9ed41037`/`d6017dc6`/`20d17633` runtime-enabled with a TEV fragment submit; packaged for the post-cell 3D-fog menu visual test |
 | dec02g (HEAD 5c001da, 96x8 diagnostics) | 1,805,248 B, SHA-256 `ba64eeef57ff4fab5decb0b0c5806a435af03955f9b665f70f9a9b6683895310` | `7bfd1975.app`, 1,775,616 B, SHA-256 `e1eca9a2aa1396f62aeaae1ceacf7fcfbf68ec670e1d530e3df9926236c4a4a3` | ELF 14,696,396 B, SHA-256 `e3ad162cec67111103c35bf0e04ccf02db93394619519c27cf03eb6d48620547`; built 01:38:59; source `fbc535d4…` |
@@ -2487,6 +2488,20 @@ IR4 dec02u run), `newlib_free=2813728`, `guest_used=38263915`,
 `linear_fail_n=0`. The retired 4 MiB is still present at this frame and evac
 has not fired yet; frames 76k/99k and the fault/end will show whether it
 reaches 0.
+
+### dec02w: evac control-pool fix (packaged, not installed)
+
+`38201f0` includes `26e0971`..`38201f0`: an empty control free list reclaims
+a stale control (generation mismatch) or allocates a dynamic control from the
+linear heap; flush uses the active control list (no `g_cur_pins`); evac copies
+use linearAlloc/linearFree. New tag fields `irdec_evac_events`,
+`irdec_evac_skip_untracked/_pool/_cap/_malloc/_mismatch`. Host smoke:
+`evac_total=100 events=1 retired=0`. `dec02w` is built (96x48): CIA
+`916bc291…` (1,818,048 B), ELF `95208336…` (14,819,824 B); packaged only,
+not installed while dec02v runs. Next cfg unchanged: IR4, TEX 16M/16M,
+release on, swap 1/32/12, map=1, `N3DS_MEM_EVERY=2000`. Expected:
+`irdec_bytes=4,980,736`, `retired=0`, `evac_events>0`, skip counters 0,
+newlib 4-8 MB lower than dec02v.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
