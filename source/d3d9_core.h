@@ -528,6 +528,9 @@ int d9_target_stats(const D9Device *d,D9TargetStats *out);
 void d9_set_target_pool_limit(D9Device *d,unsigned entries);
 
 D9Device *d9_create_device(const D9Backend *ops,void *ctx,size_t byte_limit);
+/* Host diagnostic: the exact heap bytes one D9Device allocation reserves (the
+ * per-device tables and vertex scratch live inside it). */
+size_t d9_device_host_bytes(void);
 void d9_destroy_device(D9Device *d);
 /* Returns D9_RELEASE_FAILED without freeing the device when a cache-owned
  * release callback fails.  Successful partial releases remain accounted, so a

@@ -87,6 +87,17 @@ typedef struct {
     uint8_t *data;
     struct Obj *unknown;
 } D9PrivateEntry;
+/* Shader-only state.  Only VS/PS objects carry it (a few hundred in a cell
+ * load), but the object table is a fixed MAX_OBJECTS array, so keeping this
+ * inline charged it to every texture, surface, buffer and query as well.  It
+ * therefore lives behind one lazily allocated pointer per object:
+ *   tev 276 B + menu 384 B + reason 224 B + flags = ~700 B/object saved. */
+typedef struct {
+    D9TevProgram tev;
+    D9MenuShaderMatch menu;
+    int has_tev,has_menu,has_menu_vs,menu_backend_ok;
+    char menu_backend_why[D9_MENU_SHADER_REASON_MAX];
+} ObjShaderState;
 typedef struct Obj {
     unsigned kind,refs,deferred;uint32_t guest;D9Handle handle;
     /* Measurement-only: which call sites ever took a reference on this object. */
@@ -105,11 +116,11 @@ typedef struct Obj {
      * attachment, not an LDR colour surface. */
     D9Handle depth;int is_depth;
     uint32_t *code;unsigned words;
-    D9TevProgram tev;int has_tev;
-    /* Exact first-menu selection (d3d9_menu_shader_runtime.h).  A menu plan is
-     * still subject to draw-time preconditions and a named backend gate. */
-    D9MenuShaderMatch menu;int has_menu,has_menu_vs,menu_backend_ok;
-    char menu_backend_why[D9_MENU_SHADER_REASON_MAX];
+    /* Shader program state and IDirect3DResource9 private data are lazy: see
+     * ObjShaderState above and private_data_slot(). */
+    ObjShaderState *shader;
+    D9PrivateEntry *private_data;
+    unsigned private_data_count;
     /* Exact-hash native planner descriptor (d3d9_shader_plan.h).  A plan
      * object is created from the compiled descriptor and remains subject to
      * the draw gate; it is not a D3D9 capability report. */
@@ -125,11 +136,16 @@ typedef struct Obj {
     int probe_skip; /* TEST-ONLY shader-skip object: bytecode kept, no TEV/plan */
     D9Decl *declaration;
     D9ComStateBlock *state_block;
-    D9PrivateEntry private_data[D9_PRIVATE_DATA_MAX_ENTRIES];
-    unsigned private_data_count;
     /* Level surface view: pixels point into the parent texture's CPU store. */
     struct Obj *view_parent;D9Handle view_texture;unsigned view_level,view_face;int is_view,view_cube;
 } Obj;
+/* The object table is MAX_OBJECTS x sizeof(Obj) host heap (8192 slots on the
+ * 3DS).  Shader programs and resource private data are lazy side allocations,
+ * which took the 32-bit slot from 1620 B to 220 B (~10.9 MiB saved); keep the
+ * slot near that budget so a future field cannot silently undo it. */
+#if defined(__SIZEOF_POINTER__) && __SIZEOF_POINTER__ == 4
+_Static_assert(sizeof(Obj) <= 256, "COM object slot exceeds its memory budget");
+#endif
 static struct {
     GuestMemory *mem;D9Device *device;const D9Backend *backend;void *backend_ctx;size_t backend_limit;int owns_device;
     Obj *o;unsigned next;unsigned object_table_logged;
@@ -370,12 +386,23 @@ static unsigned long long cnt_rt_surface,cnt_container_tex,cnt_get_texture,cnt_g
 /* Render-target CreateTexture call sites (measurement only). */
 static struct { uint32_t caller; unsigned hits; } g_rt_sites[32];
 static unsigned g_rt_nsites, g_rt_dumped;
+/* Per-object shader state and resource private data are lazily allocated so a
+ * table sized for the engine's lifetime object count does not charge every
+ * texture/surface/buffer for them. */
+static D9PrivateEntry *private_data_slot(Obj *o){
+    if(!o)return NULL;
+    if(!o->private_data)
+        o->private_data=(D9PrivateEntry *)calloc(D9_PRIVATE_DATA_MAX_ENTRIES,
+                                                  sizeof *o->private_data);
+    return o->private_data;
+}
 static void private_data_clear(Obj *o){
     if(!o)return;
     for(unsigned i=0;i<o->private_data_count;++i){
         release(o->private_data[i].unknown);
         free(o->private_data[i].data);
     }
+    free(o->private_data);o->private_data=NULL;
     o->private_data_count=0;
 }
 static void destroy_obj(Obj *o){
@@ -398,7 +425,7 @@ static void destroy_obj(Obj *o){
         if(rc==D9_RELEASE_FAILED){o->refs=1;o->deferred=1;return;}
         parent=g.dev;
     }
-    else if(o->kind==VS||o->kind==PS){free(o->code);o->code=NULL;parent=g.dev;}
+    else if(o->kind==VS||o->kind==PS){free(o->code);o->code=NULL;free(o->shader);o->shader=NULL;parent=g.dev;}
     else if(o->kind==DECL){free(o->declaration);o->declaration=NULL;parent=g.dev;}
     else if(o->kind==QUERY)parent=g.dev;
     else if(o->kind==SWAPCHAIN){if(g.swapchain==o)g.swapchain=NULL;parent=g.dev;}
@@ -515,6 +542,7 @@ static int private_data_resource(Obj *o){
                o->kind==CUBE||o->kind==VOLUME);
 }
 static int private_data_find(const Obj *o,const uint8_t guid[16]){
+    if(!o||!o->private_data)return -1;
     for(unsigned i=0;i<o->private_data_count;++i)
         if(!memcmp(o->private_data[i].guid,guid,16))return (int)i;
     return -1;
@@ -537,6 +565,8 @@ static void set_private_data(CPU *c){
     if(index<0&&o->private_data_count>=D9_PRIVATE_DATA_MAX_ENTRIES){
         d3d_fail("SetPrivateData","private-data entry limit (16) exceeded",INVALID);RET(INVALID,5);
     }
+    D9PrivateEntry *slots=private_data_slot(o);
+    if(!slots){d3d_fail("SetPrivateData","private-data table allocation failed",OUTMEM);RET(OUTMEM,5);}
     uint8_t *copy=NULL;
     if(size){
         copy=malloc(size);
@@ -2317,6 +2347,12 @@ static void surface_unlock(CPU *c){Obj *o=obj(A(0),SURFACE);if(!o)RET(INVALID,1)
  * as host int32_t[4] and no guest stack slot is involved. */
 GuestMemory *d9_com_memory(void){return g.mem;}
 D9Device *d9_com_device(void){return g.device;}
+size_t d9_com_object_table_bytes(void){
+    return g.o?(size_t)MAX_OBJECTS*sizeof(Obj):0;
+}
+size_t d9_com_object_slot_bytes(void){return sizeof(Obj);}
+size_t d9_com_object_live(void){return (size_t)g.next;}
+size_t d9_com_surface_bytes(void){return g.surface_bytes;}
 int d9_com_surface_info(uint32_t surface,D9ComSurfaceInfo *out){
     Obj *o=obj(surface,SURFACE);
     if(!o||!out)return -1;
@@ -3299,19 +3335,20 @@ uint32_t d9_com_menu_set_ambient_emissive(const float rgba[4]){
 static void shader_plan_sha256_hex(const uint32_t *code,size_t words,char out[65]);
 static int menu_vs_state(void){
     char why[D9_MENU_SHADER_REASON_MAX];
-    if(!g.vs||!g.vs->has_menu_vs)return 0;
+    const ObjShaderState *vs=g.vs?g.vs->shader:NULL;
+    if(!vs||!vs->has_menu_vs)return 0;
     D9Decl tmp;const D9Decl *decl=menu_current_decl(&tmp);
     if(!decl){
         snprintf(g.last_diagnostic,sizeof g.last_diagnostic,
-                 "%s: no vertex declaration or FVF is bound",g.vs->menu.id);
+                 "%s: no vertex declaration or FVF is bound",vs->menu.id);
         return D9_UNSUPPORTED;
     }
-    if(d9_menu_shader_vs_check_decl(&g.vs->menu,decl,why,sizeof why)){
+    if(d9_menu_shader_vs_check_decl(&vs->menu,decl,why,sizeof why)){
         snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"%s: %s",
-                 g.vs->menu.id,why);
+                 vs->menu.id,why);
         return D9_UNSUPPORTED;
     }
-    if(!g.vs->menu_backend_ok){
+    if(!vs->menu_backend_ok){
         /* Name the exact bytecode hash at the draw refusal: the creation-time
          * dump is bounded, and several members share the same structural
          * refusal text.  Bounded so a per-frame draw cannot flood the log. */
@@ -3329,16 +3366,16 @@ static int menu_vs_state(void){
             ++logged;
             fprintf(stderr,"[menu-vs] draw refusal #%u sha=%s words=%u ps=%s psmenu=%s psplan=%s cmask=0x%x\n",
                     logged,sha,(unsigned)g.vs->words,psha,
-                    (g.ps&&g.ps->has_menu)?g.ps->menu.id:"-",
+                    (g.ps&&g.ps->shader&&g.ps->shader->has_menu)?g.ps->shader->menu.id:"-",
                     (g.ps&&g.ps->plan&&g.ps->plan->id)?g.ps->plan->id:"-",
                     (unsigned)g.constants_mask);
             fflush(stderr);
         }
         snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"%s: %s",
-                 g.vs->menu.id,g.vs->menu_backend_why);
+                 vs->menu.id,vs->menu_backend_why);
         return D9_UNSUPPORTED;
     }
-    if(g.vs->menu.backend_uvgen&&(g.constants_mask&0x30u)!=0x30u){
+    if(vs->menu.backend_uvgen&&(g.constants_mask&0x30u)!=0x30u){
         /* Measured retail behaviour (docs/MENU_VS_CONSTANTS.md): GFx's rect
          * method 0x00f874c0 uploads only c0..c3 through 0x00f85f30; the c4/c5
          * uploader 0x00f846e0 belongs to the batch/fill method 0x00f85a90 and
@@ -3350,22 +3387,23 @@ static int menu_vs_state(void){
         snprintf(why,sizeof why,
                  "texgen c4/c5 were never uploaded; D3D9 default zeros give "
                  "texcoord0=(0,0) (constants_mask=0x%x)",g.constants_mask);
-        d3d_log(g.vs->menu.id,why);
+        d3d_log(vs->menu.id,why);
     }
     return 0;
 }
 static int menu_ps_state(void){
     char why[D9_MENU_SHADER_REASON_MAX];
-    if(!g.ps||!g.ps->has_menu)return 0;
+    const ObjShaderState *ps=g.ps?g.ps->shader:NULL;
+    if(!ps||!ps->has_menu)return 0;
     uint32_t have=d9_menu_shader_preconditions()|menu_observed_preconditions();
-    if(d9_menu_shader_missing_preconditions(&g.ps->menu,have,why,sizeof why)){
+    if(d9_menu_shader_missing_preconditions(&ps->menu,have,why,sizeof why)){
         snprintf(g.last_diagnostic,sizeof g.last_diagnostic,
-                 "%s: missing preconditions: %s",g.ps->menu.id,why);
+                 "%s: missing preconditions: %s",ps->menu.id,why);
         return D9_UNSUPPORTED;
     }
-    if(!g.ps->menu_backend_ok){
+    if(!ps->menu_backend_ok){
         snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"%s: %s",
-                 g.ps->menu.id,g.ps->menu_backend_why);
+                 ps->menu.id,ps->menu_backend_why);
         return D9_UNSUPPORTED;
     }
     return 0;
@@ -3378,7 +3416,7 @@ static uint32_t shader_probe_object(unsigned kind,uint32_t out,const char *reaso
     /* The request asked for a named, non-executable object: keep the original
      * token stream only so GetFunction can report it, but install no menu
      * match, no TEV program and no draw plan. */
-    o->probe_skip=1;o->code=code;o->words=(uint32_t)words;o->has_menu=0;o->has_tev=0;
+    o->probe_skip=1;o->code=code;o->words=(uint32_t)words;
     retain(g.dev);M32(out)=o->guest;
     if(!g.shader_probe_logged){
         g.shader_probe_logged=1;
@@ -3857,20 +3895,29 @@ static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
         uint32_t *exact=realloc(code,(size_t)info.words*4);
         if(exact)code=exact;
     }
-    Obj *o=new_obj(kind);o->code=code;o->words=info.words;
+    int needs_shader_state=(kind==PS&&result==D9_SHADER_TEV)||
+                           (kind==VS&&result==D9_SHADER_VS_MENU&&has_menu_vs);
+    ObjShaderState *sh=needs_shader_state?
+        (ObjShaderState *)calloc(1,sizeof *sh):NULL;
+    if(needs_shader_state&&!sh){free(code);return OUTMEM;}
+    Obj *o=new_obj(kind);
+    if(!o){free(sh);free(code);return OUTMEM;}
+    o->shader=sh;o->code=code;o->words=info.words;
     if(kind==PS&&result==D9_SHADER_TEV){
-        o->tev=tev;o->has_tev=1;
+        sh->tev=tev;sh->has_tev=1;
         if(has_menu){
-            o->menu=menu;o->has_menu=1;o->menu_backend_ok=menu_backend_ok;
-            snprintf(o->menu_backend_why,sizeof o->menu_backend_why,"%s",menu_backend_why);
+            sh->menu=menu;sh->has_menu=1;sh->menu_backend_ok=menu_backend_ok;
+            if(menu_backend_why[0])
+                snprintf(sh->menu_backend_why,sizeof sh->menu_backend_why,"%s",menu_backend_why);
         }else if(has_plan_ps){
             /* Descriptor selected by exact hash; the draw gate still applies. */
             o->plan=plan;
         }
     }else if(kind==VS&&result==D9_SHADER_VS_MENU){
         if(has_menu_vs){
-            o->menu=menu;o->has_menu_vs=1;o->menu_backend_ok=menu_backend_ok;
-            snprintf(o->menu_backend_why,sizeof o->menu_backend_why,"%s",menu_backend_why);
+            sh->menu=menu;sh->has_menu_vs=1;sh->menu_backend_ok=menu_backend_ok;
+            if(menu_backend_why[0])
+                snprintf(sh->menu_backend_why,sizeof sh->menu_backend_why,"%s",menu_backend_why);
         }else if(has_plan_vs){
             /* PICA VS descriptor: recorded for diagnostics only.  No native
              * code emitter exists, so the draw gate refuses by name. */
@@ -3964,16 +4011,17 @@ static void create_ps(CPU *c){
     RET(hr,3);
 }
 static void set_vs(CPU *c){draw_probe(c,"SetVertexShader");Obj *o=obj(A(1),VS);if(!obj(A(0),DEVICE)||(A(1)&&!o)||g.phase==2)RET(INVALID,2);
-    if(o&&o->has_menu_vs){
+    const ObjShaderState *sh=o?o->shader:NULL;
+    if(sh&&sh->has_menu_vs){
         D9Decl tmp;const D9Decl *decl=menu_current_decl(&tmp);char why[D9_MENU_SHADER_REASON_MAX];
-        if(decl&&d9_menu_shader_vs_check_decl(&o->menu,decl,why,sizeof why)){
-            snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"%s: %s",o->menu.id,why);
+        if(decl&&d9_menu_shader_vs_check_decl(&sh->menu,decl,why,sizeof why)){
+            snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"%s: %s",sh->menu.id,why);
             RET(UNAVAILABLE,2);
         }
     }
     bind(&g.vs,o);if(!o)d9_set_shader_clip(g.device,NULL);RET(OK,2);}
 static void set_ps(CPU *c){Obj *o=obj(A(1),PS);if(!obj(A(0),DEVICE)||(A(1)&&!o)||g.phase==2)RET(INVALID,2);
-    const D9TevProgram *program=o&&o->has_tev?&o->tev:NULL;
+    const D9TevProgram *program=(o&&o->shader&&o->shader->has_tev)?&o->shader->tev:NULL;
     if(d9_set_pixel_shader(g.device,program))RET(INVALID,2);
     bind(&g.ps,o);RET(OK,2);}
 static void get_vs(CPU *c){if(!obj(A(0),DEVICE)||!ptr(A(1),4))RET(INVALID,2);retain(g.vs);M32(A(1))=g.vs?g.vs->guest:0;RET(OK,2);}
@@ -4287,11 +4335,15 @@ static int shader_state(void){
         return D9_UNSUPPORTED;
     }
     d9_set_pica_vs(g.device,NULL,NULL,NULL);
-    if(g.vs&&g.vs->has_menu_vs)
-        d9_set_menu_vs_helpers(g.device,(int)g.vs->menu.backend_uvgen,
-                               (int)g.vs->menu.backend_color_swap);
+    {
+    const ObjShaderState *vs=g.vs?g.vs->shader:NULL;
+    const ObjShaderState *ps=g.ps?g.ps->shader:NULL;
+    if(vs&&vs->has_menu_vs)
+        d9_set_menu_vs_helpers(g.device,(int)vs->menu.backend_uvgen,
+                               (int)vs->menu.backend_color_swap);
     else
         d9_set_menu_vs_helpers(g.device,0,0);
+    }
     int plan_state=plan_draw_state();
     if(plan_state)return plan_state;
     /* The PICA VS contract owns the draw: the WVP comes from the uniform bank,
@@ -4305,7 +4357,8 @@ static int shader_state(void){
     if(menu_vs)return menu_vs;
     int menu_ps=menu_ps_state();
     if(menu_ps)return menu_ps;
-    int needs_texture=g.ps&&(!g.ps->has_tev||g.ps->tev.textures!=0);
+    int needs_texture=g.ps&&(!g.ps->shader||!g.ps->shader->has_tev||
+                             g.ps->shader->tev.textures!=0);
     if(needs_texture&&!g.tex){
         snprintf(g.last_diagnostic,sizeof g.last_diagnostic,
                  "draw needs a bound texture on stage 0 (the pixel stage samples it)");
@@ -4490,6 +4543,8 @@ static void shader_draw_trace(const char *method, int rc) {
     char vs_hash[65] = "none", ps_hash[65] = "none";
     char vs_program[192] = "none", ps_program[192] = "none";
     const char *vs_plan = "none", *ps_plan = "none";
+    const ObjShaderState *vs_state = g.vs ? g.vs->shader : NULL;
+    const ObjShaderState *ps_state = g.ps ? g.ps->shader : NULL;
     unsigned passes = 1;
     if (!d9_shader_draw_trace_enabled()) return;
     if (g.vs) {
@@ -4511,7 +4566,7 @@ static void shader_draw_trace(const char *method, int rc) {
             vs_plan = g.vs->pica_plan->id ? g.vs->pica_plan->id : "unnamed";
             snprintf(vs_program, sizeof vs_program, "plan-known:%s",
                      g.vs->pica_plan->pack ? g.vs->pica_plan->pack : "pack");
-        } else if (g.vs->has_menu_vs) {
+        } else if (vs_state && vs_state->has_menu_vs) {
             vs_plan = "menu";
             snprintf(vs_program, sizeof vs_program, "cpu:menu");
         }
@@ -4524,10 +4579,10 @@ static void shader_draw_trace(const char *method, int rc) {
             snprintf(ps_program, sizeof ps_program, "tev:%s", ps_plan);
             if (g.ps->plan->pass_count > passes)
                 passes = g.ps->plan->pass_count;
-        } else if (g.ps->has_tev) {
+        } else if (ps_state && ps_state->has_tev) {
             ps_plan = "inline-tev";
             snprintf(ps_program, sizeof ps_program, "tev:inline");
-        } else if (g.ps->has_menu) {
+        } else if (ps_state && ps_state->has_menu) {
             ps_plan = "menu";
             snprintf(ps_program, sizeof ps_program, "cpu:menu");
         }
@@ -4968,7 +5023,8 @@ void d9_com_shutdown(void){if(!g.mem)return;capture_stop();win32_set_external_re
         }
         /* Texture/cube face views point into a parent store owned elsewhere. */
         if(!(o->kind==SURFACE&&o->is_view))free(o->pixels);
-        o->pixels=NULL;free(o->code);o->code=NULL;free(o->declaration);o->declaration=NULL;}
+        o->pixels=NULL;free(o->code);o->code=NULL;free(o->declaration);o->declaration=NULL;
+        free(o->shader);o->shader=NULL;}
     /* Only a device created by CreateDevice is destroyed here; an adopted
      * D9Device belongs to the caller. */
     if(g.owns_device&&g.device){d9_destroy_device(g.device);g.device=NULL;g.owns_device=0;}
@@ -4976,8 +5032,8 @@ void d9_com_shutdown(void){if(!g.mem)return;capture_stop();win32_set_external_re
     guest_unmap(g.mem,BASE);memset(&g,0,sizeof g);}
 int d9_com_pixel_shader_tev(uint32_t address,D9TevProgram *out){
     Obj *o=obj(address,PS);
-    if(!o||!o->has_tev||!out)return 0;
-    *out=o->tev;return 1;
+    if(!o||!o->shader||!o->shader->has_tev||!out)return 0;
+    *out=o->shader->tev;return 1;
 }
 const char *d9_com_last_shader_rejection(void){return g.last_shader_rejection;}
 const char *d9_com_last_stretch_reject(void){return g.last_stretch_rejection;}

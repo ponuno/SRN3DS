@@ -68,6 +68,14 @@ int d9_com_surface_unlock(uint32_t surface);
 GuestMemory *d9_com_memory(void);
 /* Borrowed live device, or NULL before the guest CreateDevice / for an
  * enumeration-only session.  Diagnostic consumers use it for cache counters. */
+/* Host diagnostic: exact bytes of the fixed COM object table (allocated once in
+ * d9_com_init), the per-object slot size, the lifetime object count and the
+ * CPU surface shadow bytes charged by the D3DX/surface paths.  These are host
+ * heap costs that have no D3D9/VRAM counter of their own. */
+size_t d9_com_object_table_bytes(void);
+size_t d9_com_object_slot_bytes(void);
+size_t d9_com_object_live(void);
+size_t d9_com_surface_bytes(void);
 D9Device *d9_com_device(void);
 uint32_t d9_com_resolve(const PeImport *entry,void *ctx);
 FnModule d9_com_module(void);

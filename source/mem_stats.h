@@ -139,6 +139,13 @@ void mem_stats_set_stream(unsigned queued, uint64_t staged_bytes,
                           uint64_t demand_bytes, uint64_t prefetch_demand_hits,
                           uint64_t cancelled, uint64_t budget_denied);
 void mem_stats_set_os_region(uint64_t size, uint64_t used, uint64_t free_bytes);
+/* Host-heap cost of the D3D9 bridge that has no VRAM/guest counter: the fixed
+ * COM object table (bytes and per-slot size), its lifetime object count, the
+ * D9Device struct allocation and the CPU surface shadows.  Diagnostic only;
+ * all values are measured by d3d9_com.c / d3d9_core.c. */
+void mem_stats_set_d3d9_host(uint64_t object_table_bytes, uint64_t object_slot_bytes,
+                             uint64_t objects_live, uint64_t device_bytes,
+                             uint64_t surface_bytes);
 /* Authoritative global VRAM accounting (backend's own reservations).  Peak and
  * free are derived here so the periodic line cannot drift with suspend/resume. */
 void mem_stats_set_vram(size_t live, size_t peak, size_t limit);

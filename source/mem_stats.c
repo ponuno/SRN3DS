@@ -78,6 +78,9 @@ typedef struct {
 
     MemStatsSwap swap;
 
+    uint64_t d3d9_obj_table, d3d9_obj_slot, d3d9_obj_live;
+    uint64_t d3d9_device, d3d9_surface;
+
     FILE *log;
     char log_path[256];
     int in_snapshot;
@@ -321,6 +324,17 @@ void mem_stats_set_os_region(uint64_t size, uint64_t used, uint64_t free_bytes)
     g.os_size = size;
     g.os_used = used;
     g.os_free = free_bytes;
+}
+
+void mem_stats_set_d3d9_host(uint64_t object_table_bytes, uint64_t object_slot_bytes,
+                             uint64_t objects_live, uint64_t device_bytes,
+                             uint64_t surface_bytes)
+{
+    g.d3d9_obj_table = object_table_bytes;
+    g.d3d9_obj_slot = object_slot_bytes;
+    g.d3d9_obj_live = objects_live;
+    g.d3d9_device = device_bytes;
+    g.d3d9_surface = surface_bytes;
 }
 
 /* Replace the VRAM space counters with the backend's authoritative global
@@ -620,6 +634,13 @@ size_t mem_stats_format(char *dst, size_t cap, const char *tag, const char *extr
            (unsigned long long)g.tex_gpu_limit, g.tex_trims,
            g.tex_trim_evictions, g.tex_evictions_gpu,
            g.tex_non_evictable, g.tex_pinned, g.tex_pinned_refusals);
+    APPEND(" d3d9_obj_table=%llu d3d9_obj_slot=%llu d3d9_obj_live=%llu "
+           "d3d9_device=%llu d3d9_surface=%llu",
+           (unsigned long long)g.d3d9_obj_table,
+           (unsigned long long)g.d3d9_obj_slot,
+           (unsigned long long)g.d3d9_obj_live,
+           (unsigned long long)g.d3d9_device,
+           (unsigned long long)g.d3d9_surface);
     APPEND(" os_region_used=%llu os_region_free=%llu os_region_size=%llu "
            "have_os_region=%d alloc_failures=%llu",
            (unsigned long long)g.os_used, (unsigned long long)g.os_free,

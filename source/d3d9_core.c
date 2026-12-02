@@ -628,8 +628,8 @@ static D9DrawState draw_state_defaults(void){
         .stage_alphaop=D9_TOP_SELECTARG1,.stage_alphaarg1=D9_TA_TEXTURE,.stage_alphaarg2=D9_TA_CURRENT,
         .stage_texcoordindex=0};
 }
-D9Device *d9_create_device(const D9Backend *ops,void *ctx,size_t limit){
-    if(!ops||!ops->texture_create||!ops->texture_upload||!ops->texture_delete||!ops->begin||!ops->draw||!ops->end||!limit)return NULL;
+size_t d9_device_host_bytes(void){return sizeof(D9Device);}
+D9Device *d9_create_device(const D9Backend *ops,void *ctx,size_t limit){    if(!ops||!ops->texture_create||!ops->texture_upload||!ops->texture_delete||!ops->begin||!ops->draw||!ops->end||!limit)return NULL;
     D9Device *d=calloc(1,sizeof *d);if(!d)return NULL;d->ops=*ops;d->ctx=ctx;d->limit=limit;d->next=1;
     d->target_native_max=target_native_max_from_env();
     d->scaled_readback=scaled_readback_from_env();

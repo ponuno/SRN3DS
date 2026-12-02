@@ -210,6 +210,15 @@ static void mem_refresh(void *ctx) {
                                    tc.pinned_refusals);
         }
     }
+    /* Host-heap D3D9 bridge cost that has no guest/VRAM counter of its own:
+     * the fixed COM object table, its per-slot size, the D9Device allocation
+     * and the CPU surface shadows.  This is what makes the "newlib used minus
+     * guest pages" remainder attributable. */
+    mem_stats_set_d3d9_host(d9_com_object_table_bytes(),
+                            d9_com_object_slot_bytes(),
+                            d9_com_object_live(),
+                            d9_device_host_bytes(),
+                            d9_com_surface_bytes());
     /* Measured resident bytes of the archives that are actually open, plus
      * their component split.  The overlay opens sources lazily, so
      * have_bsa follows bsa_mounted, not the configured source count. */

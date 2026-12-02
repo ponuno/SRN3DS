@@ -51,9 +51,14 @@ int main(void) {
     }
 
     uint32_t args[] = {QUERY_EVENT, OUT};
-    uint32_t handles[2048];
+    /* MAX_OBJECTS is a lifetime slot count, not a live-object count: every
+     * Create* consumes the next slot.  The table must therefore be sized for
+     * the engine's whole run (8192 measured), and the test walks it to the named
+     * exhaustion instead of assuming a live-set ceiling. */
+    enum { TABLE_MAX = 8192 };
+    static uint32_t handles[TABLE_MAX];
     unsigned n = 0, exhausted = 0;
-    for (unsigned i = 0; i < 2048; ++i) {
+    for (unsigned i = 0; i < TABLE_MAX; ++i) {
         write32(&demo, OUT, 0xdeadbeefu);
         uint32_t rc = call(&demo, demo.device, 118, args, 2);
         if (rc == OUTMEM) { exhausted = 1; break; }
@@ -63,10 +68,17 @@ int main(void) {
         handles[n++] = q;
     }
     assert(exhausted);
-    assert(n > 300); /* the old 128-object ceiling is gone */
-    assert(n < 2048); /* the demo already owns a few objects */
+    assert(n > 8000); /* the old 2048-entry ceiling was exhausted by a load */
+    assert(n < TABLE_MAX); /* the demo already owns a few objects */
     assert(strstr(d9_com_last_diagnostic(), "COM object table exhausted")
            != NULL);
+    /* The per-slot footprint is the table's whole cost: 8192 x slot bytes of
+     * host heap.  Guard the lazy side-state size (1620 bytes/object on the
+     * 32-bit target before this split); <=320 also holds on a 64-bit host. */
+    assert(d9_com_object_slot_bytes() <= 320);
+    assert(d9_com_object_table_bytes() ==
+           (size_t)TABLE_MAX * d9_com_object_slot_bytes());
+    assert(d9_com_object_live() >= n);
 
     for (unsigned i = 0; i < n; ++i) {
         assert((handles[i] & 15u) == 0);
@@ -77,12 +89,14 @@ int main(void) {
     assert(refs(&demo, handles[n / 2]) == 1);
     assert(refs(&demo, handles[n - 1]) == 1);
 
+    size_t slot_bytes = d9_com_object_slot_bytes();
+    size_t table_bytes = d9_com_object_table_bytes();
     for (unsigned i = 0; i < n; ++i)
         (void)call(&demo, handles[i], 2, NULL, 0);
     assert(!d9_com_demo_destroy(&demo));
     assert(d9_memory_used(d) == 0);
     d9_destroy_device(d);
-    printf("PASS com_object_table: %u handles, named exhaustion, teardown clean\n",
-           n);
+    printf("PASS com_object_table: %u handles, %zu B/slot (%zu B table), named exhaustion, teardown clean\n",
+           n, slot_bytes, table_bytes);
     return 0;
 }

@@ -3,6 +3,111 @@
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
+## Continuation 2026-12-02 (host, 07:xx): host-heap inventory, 10.9 MiB COM-table saving
+
+No device run was touched.  Everything below is host/static measurement plus a
+host-test-verified source change; the device agent's `mem tag=` line is still
+the only source for the *live* `.pixels`/swap/BSA numbers.
+
+### Measured inventory of the host heap (96 MiB newlib, ILP32 layout)
+
+The gap at the cell fault is `newlib_used - guest_used ≈ 59.4 MiB`.  Sizes below
+are **measured**, either from the mem-tag fields or by dumping the actual
+`sizeof` of the structures on the 32-bit (ILP32/AAPCS) target with
+`clang -m32 -Xclang -fdump-record-layouts-complete` over the real translation
+units:
+
+| Consumer | Bytes (ILP32) | Kind | mem-tag field |
+|---|---:|---|---|
+| Guest pages | 39.9 MiB measured at the fault | guest | `guest_used` |
+| Guest slab/page metadata | 4,135,752 B at 32 MiB used | fixed host | `[guest] map meta=` |
+| **COM object table (8192 slots)** | **was 13,271,040 B; now 1,802,240 B** | fixed host | new `d3d9_obj_table`/`d3d9_obj_slot` |
+| `D9Device` struct | 1,440,840 B | fixed host | new `d3d9_device` |
+| Texture CPU stores (`t->pixels`) | cap `N3DS_TEX_GUEST_LIMIT` = 16 MiB | live host | `tex_guest` |
+| Decoded-IR arena (8 MiB) + slots | 8,388,608 + 1,572,864 = 9,961,472 B | fixed host | `irdec_*` |
+| IRC container index + record cache | 1,477,176 + ≤~182,522 B | fixed host | `irc_*` |
+| BSA index + page caches (9 archives) | ~1.4 MiB + 288 KiB | live host | `bsa_index`, `bsa_page_cache` |
+| BSA range cache (8 MiB cap) | measured separately | live host | `bsa_range_cache` |
+| Cooked stream | **off** (`N3DS_STREAM=0`) | — | `stream_*` |
+| Swap compressed pages | budget 32 MiB | live host | `swap_compressed` |
+| D3DX/CPU surface shadows | ≤ `SURFACE_BUDGET` 8 MiB | live host | new `d3d9_surface` |
+| per-state-block COM state | 1,952 B each | live host | (not counted) |
+
+Struct sizes that matter: `Obj` 1620 -> **220 B** (32-bit), `D9Device`
+1,440,840 B, `Texture` 356 B, `Target` 80 B, `D9ComStateBlock` 1952 B,
+`ObjShaderState` (lazy) 896 B, `D9PrivateEntry[16]` (lazy) 512 B.
+
+The object table is a **lifetime** slot count, not a live-object count:
+`new_obj()` consumes `g.next++` for every `Create*` and never reuses a slot, so
+8192 slots are paid for from `d9_com_init` regardless of the live set.
+
+### Change: shader/private state moved out of every COM object
+
+`source/d3d9_com.c` used to embed, in *every* of the 8192 `Obj` slots:
+
+* `D9TevProgram tev` (276 B) + `int has_tev`,
+* `D9MenuShaderMatch menu` (384 B) + three flags,
+* `char menu_backend_why[224]`,
+* `D9PrivateEntry private_data[16]` (512 B).
+
+All six are now one lazily allocated `ObjShaderState *shader` (only VS/PS
+objects) and one lazily allocated `D9PrivateEntry *private_data` (only a
+resource that actually calls `SetPrivateData`).  Failure paths are preserved:
+`CreatePixelShader`/`CreateVertexShader` return `OUTMEM` if the 896 B detail
+cannot be allocated, `SetPrivateData` returns `OUTMEM` if the 512 B slot array
+cannot be allocated, and both are freed in `destroy_obj`/`d9_com_shutdown`.
+
+Measured saving: `(1620 - 220) x 8192 = 11,468,800 B = 10.94 MiB`, minus
+`n_shaders x 896 B` (a cell load has hundreds, not thousands, so the net is
+~10 MiB).  Host guard: `_Static_assert(sizeof(Obj) <= 256)` on 32-bit, and
+`tests/com_object_table_smoke.c` now asserts the measured slot size and exact
+table size (it had been stale since `MAX_OBJECTS` went 2048 -> 8192; it failed
+before this change and passes now: `8186 handles, 280 B/slot` on the 64-bit
+host).
+
+### New mem-tag visibility
+
+Two of the largest host consumers had **no field at all**, which is why the
+"newlib minus guest" remainder could not be attributed.  The mem tag now ends
+the texture block with:
+
+```
+d3d9_obj_table=<bytes> d3d9_obj_slot=<bytes> d3d9_obj_live=<count>
+d3d9_device=<bytes> d3d9_surface=<bytes>
+```
+
+`d3d9_obj_table` is `8192 x d3d9_obj_slot` while the COM session is live.
+`d3d9_surface` is the measured `g.surface_bytes` (D3DX/offscreen/lockable-depth
+CPU shadows, ≤8 MiB).  These let the next device `mem tag=` close the ledger
+without guessing.
+
+### Ranked host-heap levers (measured where possible)
+
+1. **COM object table — DONE, -10.94 MiB.** Fixed, behaviour-neutral, host
+   tested.
+2. **Texture CPU stores — up to 16 MiB (`tex_guest`).** Not changed: dropping a
+   MANAGED store after publish removes the only rehydration source, and with
+   `N3DS_TEX_GPU_LIMIT=12M` the GPU cache would then fill with non-evictable
+   copies.  The safe variants need the device `tex_guest`/`tex_gpu` values and
+   an eviction-policy A/B (raise GPU limit to stop evicting, then drop stores;
+   or lower the guest limit and accept non-evictable GPU copies).  `t->pixels`
+   is not yet in the new fields because `tex_guest` already reports it exactly.
+3. **Swap compressed pages** are in the same heap as the failing 4 KiB
+   `swap_block` calloc.  `N3DS_SWAP_BUDGET_MB`/`N3DS_GUEST_TARGET_MB` are cfg
+   only; `swap_compressed` in the incoming mem line says how much is real.
+4. **IR decode — 9.96 MiB, do not lower.**  4 MiB previously produced
+   `IR: block does not fit the decode cache`; 8 MiB is the measured minimum and
+   is the current device cfg.
+5. **D3DX/CPU surface shadows ≤8 MiB.** `SURFACE_BUDGET`/`LOCK_STRIDE` in
+   `d3d9_com.c` are compile-time; lower only with a measured `d3d9_surface` at
+   the cell fault.
+6. **BSA range cache (8 MiB cap).** Pure read cache; if the device line shows a
+   large `bsa_range_cache`, 2-4 MiB costs only re-reads.  No code yet.
+7. **`D9Device` 1.37 MiB / targets 2048 x 80 B.** Low value; leave.
+8. **Thread stacks are guest memory**, not host newlib (host context stacks are
+   192 KiB on ARM only for host calls, not per guest thread).
+
+
 ## Continuation 2026-12-02 (morning): the 3D menu fog VS is executable
 
 ### Measured refusal named: `lit.vs.19a5aa4f`
