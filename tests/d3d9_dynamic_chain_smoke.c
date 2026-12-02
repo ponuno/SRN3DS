@@ -377,7 +377,27 @@ int main(void) {
     CHECK(call(&c, device, 42, NULL, 0) == D3D9ERR_INVALIDCALL);
     CHECK(call(&c, device, 17, present_args, 4) == D3D9ERR_INVALIDCALL);
 
-    /* ---- 8. Full teardown and guest-object destruction ------------------ */
+    /* ---- 8. Guest lock windows must stay below the guest heap ----------- */
+    /* The old per-object formula (LOCK_BASE + object_index * 4 MiB) put
+     * windows for object indices 60..123 inside the 0x40000000 guest heap
+     * slab; a large texture lock there shadows live heap pages.  Create enough
+     * VBs to reach those indices and require every lock address below
+     * 0x40000000. */
+    for (unsigned i = 0; i < 80u; ++i) {
+        uint32_t vb_args[6] = {0x1000u, 0x208u, 0x102u, 0u, OUT, 0u};
+        CHECK(call(&c, device, 26, vb_args, 6) == 0); /* CreateVertexBuffer */
+        uint32_t vb = rd(&c, OUT);
+        CHECK(vb != 0);
+        uint32_t lock_args[4] = {0u, 0x1000u, OUT, 0u};
+        CHECK(call(&c, vb, 11, lock_args, 4) == 0); /* Lock */
+        uint32_t locked = rd(&c, OUT);
+        CHECK(locked >= 0x31000000u && locked < 0x40000000u);
+        CHECK(guest_ptr(&c.memory, locked, 0x1000u) != NULL);
+        CHECK(call(&c, vb, 12, NULL, 0) == 0);      /* Unlock */
+        CHECK(call(&c, vb, 2, NULL, 0) == 0);       /* Release */
+    }
+
+    /* ---- 9. Full teardown and guest-object destruction ------------------ */
     CHECK(call(&c, device, 2, NULL, 0) == 0); /* device destroys back buffer */
     CHECK(rd(&c, device) == 0);
     CHECK(rd(&c, back) == 0);

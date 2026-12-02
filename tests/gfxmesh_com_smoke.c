@@ -139,6 +139,24 @@ int main(void){
     assert(call(&s,s.device,82,draw0,6).hr==0&&m.draws==draws+2);
 
     assert(call(&s,s.device,42,NULL,0).hr==0);assert(call(&s,s.device,17,(uint32_t[]){0,0,0,0},4).hr==0);
+
+    /* --- guest lock windows never overlap the 0x40000000 guest heap ----- */
+    /* LOCK_BASE + object_index*4 MiB wrapped after 1024 objects and put
+     * windows 60..123 inside the heap slab.  Create enough buffers to reach
+     * those indices and require every Lock address below 0x40000000. */
+    for(unsigned i=0;i<80u;++i){
+        uint32_t larger[]={0x1000u,0x208u,0u,0u,OUT,0u};
+        assert(call(&s,s.device,26,larger,6).hr==0);
+        uint32_t lvb=rd(&s,OUT);assert(lvb);
+        uint32_t ll[]={0u,0x1000u,OUT,0u};
+        assert(call(&s,lvb,11,ll,4).hr==0);
+        uint32_t lp=rd(&s,OUT);
+        assert(lp>=0x31000000u&&lp<0x40000000u);
+        uint32_t mark=0x5a5a0000u|i;wr(&s,lp,&mark,4);assert(rd(&s,lp)==mark);
+        assert(call(&s,lvb,12,NULL,0).hr==0);
+        assert(call(&s,lvb,2,NULL,0).hr==0);
+    }
+
     d9_com_demo_destroy(&s);
     d9_destroy_device(d);
     puts("gfxmesh COM smoke: PASS");

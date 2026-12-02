@@ -44,6 +44,12 @@ void stream_host_frame_tick(GuestMemory *mem);
 #define LOCK_BASE 0x31000000u
 #define LOCK_STRIDE 0x00400000u
 #define MAX_OBJECTS 8192u
+/* Guest lock windows.  A per-object address (LOCK_BASE + object_index *
+ * LOCK_STRIDE) wraps after 1024 objects and, at index 60..123, lands inside the
+ * 0x40000000 guest heap slab; a large texture lock there shadows live heap
+ * pages (measured as a garbage vertex-buffer vtable).  Use a small free list of
+ * windows below 0x40000000 instead; 60 * 4 MiB ends at 0x3F000000. */
+#define LOCK_SLOTS 60u
 #define OBJ_MAP_BYTES (0x2000u + MAX_OBJECTS * 16u)
 #define MAX_SLOTS 119u
 #define SURFACE_BUDGET (8u<<20)
@@ -105,6 +111,7 @@ typedef struct Obj {
     unsigned bytes,width,height,format,usage,pool,fvf,pitch,lockable;
     unsigned block_bytes; /* non-zero for compressed cube-surface views */
     uint32_t lock_guest;unsigned lock_bytes,readonly,lock_level,lock_face,lock_rows,lock_pitch,lock_row_bytes;void *lock_host;
+    unsigned lock_slot; /* 1-based guest lock-window slot; 0 = none */
     unsigned lock_slices,lock_slice_pitch,lock_front,volume_depth;
     unsigned lock_x,lock_y,lock_w,lock_h;
     /* IDirect3DQuery9 state.  The bridge is synchronous, so EVENT is the only
@@ -371,6 +378,27 @@ static Obj *new_obj(unsigned kind){
     unsigned i=g.next++;Obj *o=&g.o[i];memset(o,0,sizeof *o);o->kind=kind;o->refs=1;o->guest=OBJ_BASE+i*16;
     guest_write32(g.mem,o->guest,table_addr(kind));return o;
 }
+/* Guest lock windows: a free list below the 0x40000000 guest heap.  The old
+ * per-object formula wrapped after 1024 objects and put windows 60..123
+ * straight over heap pages, where a large texture lock could hide a live
+ * descriptor. */
+static uint8_t g_lock_slots[LOCK_SLOTS];
+static uint32_t lock_map(Obj *o,size_t span){
+    if(!o||!g.mem||!span||span>LOCK_STRIDE)return 0;
+    for(unsigned i=0;i<LOCK_SLOTS;++i){
+        if(g_lock_slots[i])continue;
+        uint32_t addr=LOCK_BASE+i*LOCK_STRIDE;
+        if(guest_map(g.mem,addr,(uint32_t)span))continue;
+        g_lock_slots[i]=1;o->lock_slot=i+1;o->lock_guest=addr;return addr;
+    }
+    return 0;
+}
+static void lock_unmap(Obj *o){
+    if(!o||!o->lock_guest)return;
+    guest_unmap(g.mem,o->lock_guest);
+    if(o->lock_slot&&o->lock_slot<=LOCK_SLOTS)g_lock_slots[o->lock_slot-1]=0;
+    o->lock_slot=0;o->lock_guest=0;o->lock_host=NULL;o->lock_bytes=0;
+}
 static void retain(Obj *o){if(o){++o->refs;o->ref_bits|=1u<<7;}}
 /* Named retain sites (measurement only): 0 view parent, 1 bind, 2 QueryInterface,
  * 3 AddRef, 4 GetTexture, 5 state block, 6 GetContainer, 7 other. */
@@ -407,6 +435,7 @@ static void private_data_clear(Obj *o){
 }
 static void destroy_obj(Obj *o){
     Obj *parent=NULL;
+    lock_unmap(o);
     private_data_clear(o);
     if(o->kind==VB||o->kind==IB){d9_release_buffer(g.device,o->handle);parent=g.dev;}
     else if(o->kind==TEX){
@@ -1896,15 +1925,14 @@ uint32_t d9_com_host_upload_volume_level(uint32_t volume,unsigned level,
         "UploadVolumeLevel: %s",d9_last_draw_diagnostic(g.device));return hr(rc);}
     g.last_diagnostic[0]=0;return OK;
 }
-static uint32_t lock_addr(Obj *o){return LOCK_BASE+(unsigned)(o-g.o)*LOCK_STRIDE;}
 static int lock_buffer(Obj *o,unsigned offset,unsigned bytes,unsigned flags){
     /* The in-scene lock is legal in D3D9 and is the measured GFx batch path;
      * only the guest-visible copy is staged, no backend work happens here. */
     if(!o||(o->kind!=VB&&o->kind!=IB)||o->lock_guest||offset>=o->bytes||flags&~0x3010u)return D9_INVALID;
     if(!bytes)bytes=o->bytes-offset;if(bytes>o->bytes-offset)return D9_INVALID;
-    uint32_t address=lock_addr(o);if(guest_map(g.mem,address,bytes))return D9_MEMORY;
+    uint32_t address=lock_map(o,bytes);if(!address)return D9_MEMORY;
     void *host;int rc=d9_buffer_lock(g.device,o->handle,offset,bytes,&host);
-    if(rc){guest_unmap(g.mem,address);return rc;}
+    if(rc){lock_unmap(o);return rc;}
     if(!(flags&0x2000))memcpy(ptr(address,bytes),host,bytes);
     o->lock_guest=address;o->lock_host=host;o->lock_bytes=bytes;o->readonly=!!(flags&0x10);o->lock_rows=1;o->lock_pitch=o->lock_row_bytes=bytes;return D9_OK;
 }
@@ -1918,9 +1946,9 @@ static int lock_texture(Obj *o,unsigned level,uint32_t rect,unsigned flags){
     else{unsigned bpp=o->format==D9_A8?1u:4u;offset=(size_t)y*pitch+(size_t)x*bpp;
          row_bytes=(size_t)(r-x)*bpp;rows=b-y;}
     size_t span=(rows-1)*pitch+row_bytes;if(offset>bytes||span>bytes-offset||span>LOCK_STRIDE)return D9_INVALID;
-    uint32_t address=lock_addr(o);if(guest_map(g.mem,address,(uint32_t)span))return D9_MEMORY;
+    uint32_t address=lock_map(o,span);if(!address)return D9_MEMORY;
     void *host;size_t actual;int rc=d9_texture_lock_level_ex(g.device,o->handle,level,&host,&actual,!!(flags&0x10),flags);
-    if(rc){guest_unmap(g.mem,address);return rc;}
+    if(rc){lock_unmap(o);return rc;}
     uint8_t *src=(uint8_t *)host+offset,*dst=ptr(address,span);
     if(!(flags&0x2000))for(size_t i=0;i<rows;++i)memcpy(dst+i*pitch,src+i*pitch,row_bytes);
     o->lock_guest=address;o->lock_host=src;o->lock_bytes=(unsigned)span;o->readonly=!!(flags&0x10);o->lock_level=level;
@@ -1930,7 +1958,7 @@ static int unlock(Obj *o){if(!o||!o->lock_guest)return D9_INVALID;
     if(!o->readonly){uint8_t *host=o->lock_host,*src=ptr(o->lock_guest,o->lock_bytes);for(unsigned i=0;i<o->lock_rows;++i)
         memcpy(host+(size_t)i*o->lock_pitch,src+(size_t)i*o->lock_pitch,o->lock_row_bytes);}
     int rc=o->kind==TEX?(o->readonly?d9_texture_unlock_readonly(g.device,o->handle,o->lock_level):d9_texture_unlock_level(g.device,o->handle,o->lock_level)):d9_buffer_unlock(g.device,o->handle);
-    if(!rc){guest_unmap(g.mem,o->lock_guest);o->lock_guest=0;o->lock_host=NULL;o->lock_bytes=0;}return rc;}
+    if(!rc)lock_unmap(o);return rc;}
 static void buffer_lock(CPU *c){Obj *o=obj(A(0),0);if(!o||(o->kind!=VB&&o->kind!=IB)||!ptr(A(3),4))RET(INVALID,5);
     M32(A(3))=0;int rc=lock_buffer(o,A(1),A(2),A(4));if(!rc)M32(A(3))=o->lock_guest;RET(hr(rc),5);}
 static void buffer_unlock(CPU *c){Obj *o=obj(A(0),0);if(!o||(o->kind!=VB&&o->kind!=IB))RET(INVALID,1);RET(hr(unlock(o)),1);}
@@ -2079,10 +2107,10 @@ static int lock_cube_rect(Obj *o,unsigned face,unsigned level,uint32_t locked,
     }
     size_t span=(rows-1)*pitch+row_bytes;
     if(offset>bytes||span>bytes-offset||span>LOCK_STRIDE)return D9_INVALID;
-    uint32_t address=lock_addr(o);if(guest_map(g.mem,address,(uint32_t)span))return D9_MEMORY;
+    uint32_t address=lock_map(o,span);if(!address)return D9_MEMORY;
     void *pixels=NULL;
     if(d9_cube_face_level_view(g.device,o->handle,face,level,&pixels,NULL,NULL,NULL,NULL)){
-        guest_unmap(g.mem,address);return D9_INVALID;
+        lock_unmap(o);return D9_INVALID;
     }
     d9_cube_face_view_locked(g.device,o->handle,1);
     uint8_t *src=(uint8_t *)pixels+offset,*dst=ptr(address,(uint32_t)span);
@@ -2171,11 +2199,11 @@ static int lock_volume_box(Obj *o,unsigned level,uint32_t locked,uint32_t box,un
     }
     size_t span=(size_t)(rd-1u)*slice_pitch+(rows-1u)*row_pitch+row_bytes;
     if(offset>bytes||span>bytes-offset||span>LOCK_STRIDE)return D9_INVALID;
-    uint32_t address=lock_addr(o);
-    if(guest_map(g.mem,address,(uint32_t)span))return D9_MEMORY;
+    uint32_t address=lock_map(o,span);
+    if(!address)return D9_MEMORY;
     void *pixels=NULL;
     if(d9_volume_level_view(g.device,o->handle,level,&pixels,NULL,NULL,NULL,NULL,NULL,NULL)){
-        guest_unmap(g.mem,address);return D9_INVALID;
+        lock_unmap(o);return D9_INVALID;
     }
     d9_volume_level_view_locked(g.device,o->handle,1);
     const uint8_t *src=(const uint8_t *)pixels+offset;
@@ -2275,10 +2303,10 @@ static int lock_surface_rect(Obj *o,const int32_t r[4],unsigned flags,
     }
     size_t span=(rows-1)*o->pitch+row_bytes;
     if(offset>o->bytes||span>o->bytes-offset||span>LOCK_STRIDE)return D9_INVALID;
-    uint32_t address=lock_addr(o);if(guest_map(g.mem,address,(uint32_t)span))return D9_MEMORY;
+    uint32_t address=lock_map(o,span);if(!address)return D9_MEMORY;
     if(o->handle){
         int rc=d9_render_target_read(g.device,o->handle,ptr(address,(uint32_t)span),o->pitch,x,y,r[2]-x,r[3]-y);
-        if(rc){guest_unmap(g.mem,address);return rc;}
+        if(rc){lock_unmap(o);return rc;}
         o->lock_host=NULL;
     }else{
         uint8_t *src=o->pixels+offset,*dst=ptr(address,(uint32_t)span);
