@@ -20,8 +20,14 @@ typedef struct {
     uint32_t key;   /* slab index << 28 | page (pages are < 2^28) */
     uint32_t len;
     uint8_t *data;
-    uint8_t state;  /* 0 empty, 1 used, 2 tombstone */
+    uint8_t state;  /* low 2 bits: 0 empty, 1 used, 2 tombstone;
+                     * bit 2: data came from the linear heap */
 } SwapEntry;
+#define SE_KIND(e)      ((e)->state & 3u)
+#define SE_EMPTY        0u
+#define SE_USED         1u
+#define SE_TOMBSTONE    2u
+#define SE_LINEAR_BIT   4u
 
 struct GuestSwap {
     GuestMemory *m;
@@ -74,14 +80,75 @@ static int swap_tab_linear_from_env(void) {
 #endif
 }
 
+/* ---- blob placement ------------------------------------------------------
+ * The live compressed payload reached 28,759,756 B in the cell run.  Blobs
+ * above 512 B (most live pages: 28.7 MB / ~15k pages ~= 1.9 KB each) can be
+ * allocated one-for-one from the linear heap instead of newlib.  The move is
+ * capped (default 8 MiB, N3DS_SWAP_LINEAR_MB) and reserves 2 MiB of linear, so
+ * textures/arenas keep headroom; every other blob stays on malloc. */
+static uint32_t g_blob_linear_cap;
+static uint32_t g_blob_linear_live;
+static int g_blob_linear_cfg = -1;
+
+static int blob_linear_cap(void) {
+#ifndef __3DS__
+    return 0;
+#else
+    if (g_blob_linear_cfg < 0) {
+        unsigned mb = 8;
+        const char *s = getenv("N3DS_SWAP_LINEAR_MB");
+        if (s && *s) {
+            char *end = NULL;
+            unsigned long v = strtoul(s, &end, 0);
+            if (end && *end == '\0') mb = v > 24ul ? 24u : (unsigned)v;
+        }
+        g_blob_linear_cfg = (int)mb;
+        g_blob_linear_cap = mb << 20;
+    }
+    return g_blob_linear_cfg;
+#endif
+}
+
+static uint8_t *blob_alloc(size_t len, int *linear) {
+    *linear = 0;
+#ifdef __3DS__
+    if (len >= 512u && blob_linear_cap() &&
+        g_blob_linear_live + len <= g_blob_linear_cap &&
+        linearSpaceFree() >= len + (2u << 20)) {
+        void *p = linearAlloc(len);
+        if (p) {
+            g_blob_linear_live += (uint32_t)len;
+            *linear = 1;
+            return (uint8_t *)p;
+        }
+    }
+#endif
+    return (uint8_t *)malloc(len);
+}
+
+static void blob_free(uint8_t *p, int linear, size_t len) {
+    if (!p) return;
+#ifdef __3DS__
+    if (linear) {
+        if (g_blob_linear_live >= (uint32_t)len) g_blob_linear_live -= (uint32_t)len;
+        else g_blob_linear_live = 0;
+        linearFree(p);
+        return;
+    }
+#endif
+    (void)linear; (void)len;
+    free(p);
+}
+
 static int tab_grow(struct GuestSwap *w, uint32_t cap) {
     SwapEntry *old = w->tab;
     uint32_t oldcap = w->cap;
     int old_linear = w->tab_linear;
-    /* The hash table is host bookkeeping, not guest data and not a blob.  On
-     * the device it can be 4 MiB at 156k swapped pages; move it to the linear
-     * heap (there is ~16 MiB free after the 32 MiB guest page pool) while
-     * keeping 8 MiB for textures/arenas.  Any failure falls back to newlib. */
+    /* The hash table is host bookkeeping, not guest data and not a blob.  It
+     * grew to 4 MiB on cumulative churn in the measured run; move it to the
+     * linear heap (there is ~16 MiB free after the 32 MiB guest page pool)
+     * while keeping 8 MiB for textures/arenas.  Any failure falls back to
+     * newlib. */
     int linear = 0;
     SwapEntry *tab = NULL;
 #ifdef __3DS__
@@ -100,9 +167,9 @@ static int tab_grow(struct GuestSwap *w, uint32_t cap) {
     w->cap = cap;
     w->used = w->tombs = 0;
     for (uint32_t i = 0; i < oldcap; ++i) {
-        if (old[i].state != 1) continue;
+        if (SE_KIND(&old[i]) != SE_USED) continue;
         uint32_t h = key_hash(old[i].key) & (cap - 1u);
-        while (w->tab[h].state == 1) h = (h + 1u) & (cap - 1u);
+        while (SE_KIND(&w->tab[h]) == SE_USED) h = (h + 1u) & (cap - 1u);
         w->tab[h] = old[i];
         ++w->used;
     }
@@ -121,12 +188,13 @@ static SwapEntry *tab_find(struct GuestSwap *w, uint32_t key, uint32_t *slot) {
     uint32_t h = key_hash(key) & (w->cap - 1u), first_tomb = UINT32_MAX;
     for (unsigned probe = 0; probe < w->cap; ++probe) {
         SwapEntry *e = &w->tab[h];
-        if (e->state == 0) {
+        unsigned kind = SE_KIND(e);
+        if (kind == SE_EMPTY) {
             if (slot) *slot = first_tomb != UINT32_MAX ? first_tomb : h;
             return NULL;
         }
-        if (e->state == 1 && e->key == key) { if (slot) *slot = h; return e; }
-        if (e->state == 2 && first_tomb == UINT32_MAX) first_tomb = h;
+        if (kind == SE_USED && e->key == key) { if (slot) *slot = h; return e; }
+        if (kind == SE_TOMBSTONE && first_tomb == UINT32_MAX) first_tomb = h;
         h = (h + 1u) & (w->cap - 1u);
     }
     if (slot) *slot = first_tomb;
@@ -135,26 +203,40 @@ static SwapEntry *tab_find(struct GuestSwap *w, uint32_t key, uint32_t *slot) {
 
 /* Inserts (or replaces) one blob.  Takes ownership of `data`. */
 static int tab_insert(struct GuestSwap *w, uint32_t key, uint8_t *data,
-                      uint32_t len) {
+                      uint32_t len, int linear) {
     if (w->cap == 0 && tab_grow(w, 1024)) return -1;
     if ((w->used + w->tombs + 1u) * 10u >= w->cap * 7u) {
         uint32_t cap = w->cap * 2u;
+        /* Tombstones are not live entries.  When they dominate, rehash at the
+         * smallest cap that still holds the live set instead of doubling: the
+         * cell swaps ~156k pages but only ~10k are live at once, and growing on
+         * cumulative churn kept a 4 MiB table for a tenth of that. */
+        if (w->tombs > w->used && w->cap > 1024u) {
+            cap = 1024u;
+            while ((size_t)w->used * 10u >= (size_t)cap * 7u && cap < w->cap)
+                cap <<= 1;
+            if (cap > w->cap) cap = w->cap;
+            /* If the live set itself needs more room, still grow. */
+            if ((size_t)w->used * 10u >= (size_t)cap * 7u)
+                cap = w->cap * 2u;
+        }
         if (tab_grow(w, cap)) return -1;
     }
     uint32_t slot = 0;
     SwapEntry *e = tab_find(w, key, &slot);
     if (e) {
-        free(e->data);
+        blob_free(e->data, (e->state & SE_LINEAR_BIT) != 0, e->len);
         e->data = data;
         e->len = len;
+        e->state = (uint8_t)(SE_USED | (linear ? SE_LINEAR_BIT : 0));
         return 0;
     }
     if (slot >= w->cap) return -1;
-    if (w->tab[slot].state == 2) { if (w->tombs) --w->tombs; }
+    if (SE_KIND(&w->tab[slot]) == SE_TOMBSTONE) { if (w->tombs) --w->tombs; }
     w->tab[slot].key = key;
     w->tab[slot].len = len;
     w->tab[slot].data = data;
-    w->tab[slot].state = 1;
+    w->tab[slot].state = (uint8_t)(SE_USED | (linear ? SE_LINEAR_BIT : 0));
     ++w->used;
     return 0;
 }
@@ -162,10 +244,10 @@ static int tab_insert(struct GuestSwap *w, uint32_t key, uint8_t *data,
 static void tab_remove(struct GuestSwap *w, uint32_t key, int free_data) {
     SwapEntry *e = tab_find(w, key, NULL);
     if (!e) return;
-    if (free_data) free(e->data);
+    if (free_data) blob_free(e->data, (e->state & SE_LINEAR_BIT) != 0, e->len);
     e->data = NULL;
     e->len = 0;
-    e->state = 2;
+    e->state = SE_TOMBSTONE;
     --w->used;
     ++w->tombs;
 }
@@ -226,7 +308,10 @@ void guest_swap_disable(GuestMemory *m) {
     struct GuestSwap *w = (struct GuestSwap *)m->swap;
     if (w->tab) {
         for (uint32_t i = 0; i < w->cap; ++i)
-            if (w->tab[i].state == 1) free(w->tab[i].data);
+            if (SE_KIND(&w->tab[i]) == SE_USED)
+                blob_free(w->tab[i].data,
+                          (w->tab[i].state & SE_LINEAR_BIT) != 0,
+                          w->tab[i].len);
 #ifdef __3DS__
         if (w->tab_linear) linearFree(w->tab);
         else
@@ -311,11 +396,12 @@ int guest_swap_store(GuestMemory *m, GuestSlab *s, uint32_t page,
     if (len <= 0) return -4;
     if ((uint32_t)len >= SWAP_PAGE) return -2; /* no saving */
     if (w->stored + (size_t)len > w->budget) return -3;
-    uint8_t *blob = (uint8_t *)malloc((size_t)len);
+    int linear = 0;
+    uint8_t *blob = blob_alloc((size_t)len, &linear);
     if (!blob) return -4;
     memcpy(blob, w->tmp, (size_t)len);
-    if (tab_insert(w, swap_key(m, s, page), blob, (uint32_t)len)) {
-        free(blob);
+    if (tab_insert(w, swap_key(m, s, page), blob, (uint32_t)len, linear)) {
+        blob_free(blob, linear, (size_t)len);
         return -4;
     }
     w->stored += (size_t)len;
@@ -354,7 +440,7 @@ void guest_swap_forget_slab(GuestMemory *m, GuestSlab *s) {
     unsigned si = (unsigned)(s - m->slabs);
     for (uint32_t i = 0; i < w->cap; ++i) {
         SwapEntry *e = &w->tab[i];
-        if (e->state != 1 || key_slab(e->key) != si) continue;
+        if (SE_KIND(e) != SE_USED || key_slab(e->key) != si) continue;
         w->stored = e->len <= w->stored ? w->stored - e->len : 0;
         tab_remove(w, e->key, 1);
     }
@@ -450,6 +536,8 @@ void guest_swap_stats(const GuestMemory *m, GuestSwapStats *out) {
     out->resident_pages = w->resident_pages;
     out->tab_bytes = (uint64_t)w->cap * sizeof(SwapEntry);
     out->tab_linear = w->tab_linear;
+    out->blob_linear_bytes = g_blob_linear_live;
+    out->blob_linear_cap = g_blob_linear_cap;
 }
 
 void guest_swap_report(FILE *f, const GuestMemory *m) {

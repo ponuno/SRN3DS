@@ -73,6 +73,8 @@ typedef struct {
     uint64_t budget_bytes;
     uint64_t fail_no_memory, fail_budget, fail_incompressible;
     uint64_t tab_bytes;          /* swap hash table (host bookkeeping) */
+    uint64_t blob_linear_bytes;  /* compressed blobs in the linear heap */
+    uint64_t blob_linear_cap;
     int tab_linear;              /* table is in the linear heap */
 } MemStatsSwap;
 

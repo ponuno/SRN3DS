@@ -65,40 +65,54 @@ are unchanged, and after the pin is released the retired arena is gone
 (`retired_bytes == 0`).  PASS: `2 flushes, live block preserved,
 live=77824 arena=65536 slots=12288 retired=0`.
 
-### Swap hash table moved to the linear heap (~4 MiB of newlib)
+### Swap table reclaimed and moved to linear; blobs capped at 8 MiB in linear
 
 The compressed blobs were 20,017,704 B live, but the swap also holds a
-`SwapEntry` table (16 B/entry) sized for 156k live pages: cap 262,144 =
-**4,194,304 B of newlib** that `swap_compressed` does not report.  On the
-device the table is now allocated with `linearAlloc` (memset, since linear is
-not zeroed), keeping **8 MiB of linear free** for textures/arenas; any failure
-or a smaller free margin falls back to `calloc`.  The table is freed with
-`linearFree` on grow/disable.  New opt-out `N3DS_SWAP_TABLE_LINEAR=0` (default
-on for the device) and new mem-tag fields `swap_tab_bytes`, `swap_tab_linear`.
+`SwapEntry` table (16 B/entry).  The measured run made 156,001 swaps out and
+145,305 in, so the table had grown on cumulative churn while only ~10k blobs
+were live: cap 262,144 = **4,194,304 B** that `swap_compressed` does not report.
+Two changes:
 
-Expected saving: **~4.19 MiB** of newlib at the measured 262,144-entry table.
+* `tab_insert` now reclaims tombstones: when dead slots dominate it rehashes at
+  the smallest cap that holds the live set instead of doubling.  `swap_tab_bytes`
+  in the next tag reports the actual size (expected ~0.26 MiB at 10k live).
+* On the device the table is allocated with `linearAlloc` (memset, since linear
+  is not zeroed), keeping **8 MiB of linear free** for textures/arenas; any
+  failure or a smaller free margin falls back to `calloc`.  The table is freed
+  with `linearFree` on grow/disable.  New opt-out `N3DS_SWAP_TABLE_LINEAR=0`
+  (default on for the device) and new fields `swap_tab_bytes`,
+  `swap_tab_linear`.
 
-### Blobs: why the table moved and the 20 MB did not (next step)
+Expected saving: **up to ~4.19 MiB** of newlib at the old 262,144-entry table;
+the tombstone reclaim should keep the table far smaller (the linear move then
+also costs less linear).
 
-The 20.0 MB blob store is live compressed data (219% ratio; ~128 B per page),
-not overhead, and it is already the cheap store.  A full move to linear does
-not fit: `48 MiB linear - 32 MiB guest page pool = 16 MiB`, minus the 4 MiB
-table leaves 12 MiB; the live blobs are 20 MB.  Two viable next steps, both
-device-profile decisions:
+### Blobs: capped linear placement plus the table move
 
-1. A bounded linear blob arena (e.g. 8 MB) with 32/64/128/.../4096-byte classes
-   and malloc fallback for the rest: frees ~8 MB of newlib, uses 8 MB of the
-   12 MB linear headroom.  Needs a small class allocator + host test.
-2. Raise linear free by shrinking the 32 MiB page pool (`N3DS_GUEST_POOL_MB`,
-   currently hard-coded in `tesv_slice_main.c`) and move more/all blobs; the
-   pages that no longer fit the pool would live in newlib unless the swap
-   compresses them, so this needs a measured A/B.
-3. A cheaper stopgap: `swap_fail_incompressible=2,934,176` means ~2.9 MB of
-   guest data stayed resident; LZ4 HC would not move the 20 MB materially.
+The 28,759,756 B blob store at the dec02t cell fault is live compressed data
+(222% ratio), not overhead, and it is the cheap store.  The measured live set
+is `swap_out 351,573 - swap_in 336,173 = ~15,400 pages`, i.e. ~1.9 KB per live
+blob, so most blobs are large enough to place individually:
+
+* `guest_swap_store()` now allocates a blob of **>= 512 B** with `linearAlloc`
+  when the moved bytes stay under `N3DS_SWAP_LINEAR_MB` (default **8 MiB**) and
+  at least 2 MiB of linear remains; every other blob (and every failure) stays
+  on `malloc`.  A `SwapEntry` state bit records the placement so
+  fetch/discard/forget/disable release it with the matching allocator.  The
+  move is therefore bounded and graceful: if the cap or reserve is reached the
+  page still compresses into newlib.
+* Expected newlib saving: **up to 8 MiB** of the 28.7 MB blob store; the
+  remaining ~20 MB stays in newlib unless the cap is raised or the guest pool
+  is reduced.  New fields `swap_blob_linear_bytes` / `swap_blob_linear_cap`
+  report the actual move.
+* Linear budget: 16 MiB free after the 32 MiB pool; 8 MiB cap + 2 MiB reserve
+  + the (now small) table + textures.  If `linear_fail_n` rises, lower
+  `N3DS_SWAP_LINEAR_MB` to 4 (or 0) as the first fallback; do not raise it
+  before checking `swap_blob_linear_bytes`.
 
 Do not lower `N3DS_SWAP_BUDGET_MB` as a "saving": the budget is not what is
 resident, and pages refused by the budget stay resident at 4 KiB each instead
-of ~128 B.
+of ~1.9 KB compressed.
 
 ### Other items
 
@@ -117,6 +131,7 @@ N3DS_TEX_GPU_LIMIT=16M
 N3DS_TEX_GUEST_LIMIT=16M
 N3DS_TEX_RELEASE_MANAGED_STORE=1
 N3DS_SWAP_TABLE_LINEAR=1
+N3DS_SWAP_LINEAR_MB=8
 N3DS_IR_CACHE_MB=8
 N3DS_SWAP=1
 N3DS_SWAP_BUDGET_MB=32
@@ -371,9 +386,12 @@ without guessing.
 3. **Swap compressed pages** are in the same heap as the failing 4 KiB
    `swap_block` calloc.  `N3DS_SWAP_BUDGET_MB`/`N3DS_GUEST_TARGET_MB` are cfg
    only; `swap_compressed` in the incoming mem line says how much is real.
-4. **IR decode — 9.96 MiB, do not lower.**  4 MiB previously produced
-   `IR: block does not fit the decode cache`; 8 MiB is the measured minimum and
-   is the current device cfg.
+4. **IR decode - bounded per arena in the section above.**  The 19.9 MB was
+   one live pair plus one retired arena; per-arena pins now free the retired
+   arena and reuse the current one when unpinned.  Keep IR8; `N3DS_IR_CACHE_MB=4`
+   is now a viable A/B because a flush no longer needs a transient second arena
+   when the current arena is unpinned (4 MiB: ~5.0 live pair + 4.2 retired arena
+   = ~9.2 MB worst case).
 5. **D3DX/CPU surface shadows ≤8 MiB.** `SURFACE_BUDGET`/`LOCK_STRIDE` in
    `d3d9_com.c` are compile-time; lower only with a measured `d3d9_surface` at
    the cell fault.

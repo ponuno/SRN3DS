@@ -198,6 +198,8 @@ static void mem_refresh(void *ctx) {
             .fail_incompressible = sw.fail_incompressible,
             .tab_bytes = sw.tab_bytes,
             .tab_linear = sw.tab_linear,
+            .blob_linear_bytes = sw.blob_linear_bytes,
+            .blob_linear_cap = sw.blob_linear_cap,
         };
         mem_stats_set_swap(&ms);
     }

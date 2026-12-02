@@ -51,6 +51,10 @@ static const char *const supported_keys[] = {
      * on; `0` keeps it in newlib for an A/B).  Falls back to newlib if fewer
      * than 8 MiB of linear would remain for textures/arenas. */
     "N3DS_SWAP_TABLE_LINEAR",
+    /* Compressed-blob bytes that may be allocated from the linear heap instead
+     * of newlib (default 8 MiB; 0 disables).  Blobs >= 512 B are eligible and a
+     * 2 MiB linear reserve is kept for textures. */
+    "N3DS_SWAP_LINEAR_MB",
     /* Per-8-MiB guest slab map dump (guest.c): shows which region grows before
      * an OOM.  Diagnostic only; off unless set. */
     "N3DS_GUEST_MAP",
