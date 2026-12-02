@@ -187,10 +187,37 @@ typedef struct {
     uint64_t slot_bytes;
     uint64_t retired_bytes;
     uint64_t live_bytes;     /* arena + slot + retired == newlib footprint */
+    /* Pinned-block evacuation: live bytes currently held in per-block copies,
+     * cumulative bytes copied, and the per-flush cap.  A flush copies the
+     * remaining word range of every block still executing from the arena and
+     * reuses the arena in place instead of retiring it. */
+    uint64_t evac_bytes;
+    uint64_t evac_total;
+    uint64_t evac_cap;
 } IrCacheStats;
 void n3ds_ir_cache_stats(IrCacheStats *out);
 
 /* ---- interpreter (source/ir_exec.c) ---- */
+
+/* Per-executing-block control.  The executor leaves its instruction pointer in
+ * ctl->p so the decoder can relocate the remaining word range to a malloc
+ * buffer at a flush (pinned-block evacuation); ctl->arena/gen identify the
+ * arena generation the words belong to, and ctl->detached means the control no
+ * longer points into that arena.  Controls come from a fixed pool so a block
+ * execution costs no allocation. */
+typedef struct IrExecCtl {
+    const uint32_t *p, *end;      /* remaining decoded words */
+    uint8_t *evac;                /* owned copy after evacuation */
+    struct IrExecCtl *next, *prev;
+    uint8_t *arena;               /* arena p belongs to (NULL once detached) */
+    uint32_t gen;                 /* arena generation */
+    int detached;
+} IrExecCtl;
+IrExecCtl *n3ds_ir_ctl_acquire(void);
+/* Register an executing block over [p,end).  ctl may be NULL (pool exhausted);
+ * the decoder then cannot evacuate it and falls back to retiring the arena. */
+void n3ds_ir_ctl_enter(IrExecCtl *ctl, const uint32_t *p, const uint32_t *end);
+void n3ds_ir_ctl_leave(IrExecCtl *ctl);
 
 /* One cached block handed to the interpreter. `stream` points into the decode
  * arena and is valid until the arena is flushed. */
@@ -210,15 +237,12 @@ void n3ds_ir_call(CPU *c, uint32_t addr);
 void n3ds_ir_run(CPU *c, uint32_t addr, uint32_t func_end);
 
 /* Live decoded-block executions, including ones suspended on another guest
- * thread's host stack. The decode arena may not be reused while this is
- * non-zero: a suspended block's instruction pointer still points into it.
- * The stream pointer lets the decoder track liveness per arena, so a flush can
- * reuse the current arena when the live blocks are only in a retired one. */
+ * thread's host stack. The IrExecCtl below tracks each executing block's
+ * remaining word range so a flush can evacuate it instead of retiring the
+ * arena. */
 int n3ds_ir_blocks_live(void);
-/* Installed by ir_decode.c: (decoded stream pointer, 1=enter 0=leave). */
-extern void (*n3ds_ir_block_pin_hook)(const void *stream, int enter);
-void n3ds_ir_block_enter(const void *stream);
-void n3ds_ir_block_leave(const void *stream);
+/* Decoder control bookkeeping: one live-execution count. */
+void n3ds_ir_live_adjust(int delta);
 
 /* Cooperative time slicing between guest IR blocks.  Both executors (slice IR
  * and the all-functions container) run long guest loops that make no import

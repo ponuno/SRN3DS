@@ -124,6 +124,9 @@ void mem_stats_set_irdecode(uint64_t bytes, uint64_t blocks);
 void mem_stats_set_irdecode_detail(uint64_t live_bytes, uint64_t blocks,
                                    uint64_t arena_bytes, uint64_t slot_bytes,
                                    uint64_t retired_bytes, uint64_t budget_bytes);
+/* Pinned-block evacuation: live copied bytes, cumulative bytes, per-flush cap. */
+void mem_stats_set_irdecode_evac(uint64_t live_bytes, uint64_t total_bytes,
+                                 uint64_t cap_bytes);
 /* `resident_bytes` is measured (bsa_resident_bytes() summed over open archives),
  * never an estimate.  This compatibility overload takes `archives` as both the
  * configured and mounted count; prefer mem_stats_set_bsa_detail() when the

@@ -273,6 +273,7 @@ def main():
                    work / "ir_container_pack.exe")
     integ = build(compiler, [ROOT / "tests" / "ir_container_integrity.c",
                           ROOT / "source" / "ir_container.c",
+                          ROOT / "source" / "ir_decode.c",
                           ROOT / "source" / "ir_core.c",
                           ROOT / "source" / "rep_movs.c",
                           ROOT / "staged" / "fpu.c"],

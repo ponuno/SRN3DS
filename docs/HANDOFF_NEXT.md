@@ -3,6 +3,75 @@
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
+## Continuation 2026-12-02 (latest): pinned-block evacuation for the IR arena
+
+### dec02u (IR4) measured: retirement, not the free, was the leak
+
+```
+frame=70000: irdec 13,369,344 = arena 4,194,304 + slot 786,432 + retired 8,388,608 (2)
+frame=76000: irdec 17,563,648 = arena 4,194,304 + slot 786,432 + retired 12,582,912 (3)
+```
+
+The retired count grows one 4 MiB arena per flush cycle.  The per-arena
+`retired_free_unpinned()` only frees when the suspended block **leaves**; the
+cell-load worker sits blocked inside a decoded block (host semaphore / a long
+`rep` yield) for minutes, so retirement remains the real behavior.  The
+`irdec_slot_bytes=786432` matches the live 4 MiB arena exactly, confirming the
+retired **slot** table freeing works; the arena is the cost.
+
+### Evacuation design (`source/ir_exec.c`, `source/ir_core.{c,h}`, `ir_decode.c`)
+
+Every `exec_block()` now acquires an `IrExecCtl` from a fixed 64-entry pool
+(no allocation per block) and registers its remaining word range `[p,end)`:
+
+* The interpreter only moves `p` forward.  Branch targets leave the block
+  through `*nextp`/`dispatch`; no opcode reads words before `p`.  Therefore a
+  flush may copy **only the remaining range from the current PC**, not the
+  whole block.  `IR_OP_STRING` publishes `p/end` before `do_string()` (which
+  can call `n3ds_ir_yield_poll()` and suspend the block) and reloads them after
+  it returns, so a copy made while the thread is suspended is picked up.
+* Before every `dispatch()` the block publishes an **empty** range
+  (`IR_STREAM_DONE()`): a dispatch is the block's last action and it will not
+  read the stream again, so a blocked host call costs zero evacuated bytes.
+* `arena_flush()` calls `evacuate_current()`: for every control still pointing
+  at `g_arena` it mallocs one buffer, copies `[p,end)`, repoints `ctl->p/end`
+  at the copy, marks the control detached, and then reuses the arena in place
+  (memset + slot clear).  No retired arena.
+* Bounds: total copy per flush is capped at **1 MiB** (`irdec_evac_cap`); if the
+  cap is exceeded, an allocation fails, or a block has no control (pool
+  exhausted / `g_untracked`), the old retire path is used.  Retired arenas are
+  still freed per-arena as a safety net.
+* Arena generations (`g_arena_gen`) prevent a leaked control from a killed
+  thread from matching reused arena memory.  `n3ds_ir_ctl_leave()` frees the
+  per-block buffer and adjusts `irdec_evac_bytes`.
+
+New tag fields: `irdec_evac_bytes` (live copies), `irdec_evac_total`
+(cumulative), `irdec_evac_cap`.
+
+### Host measurement
+
+`tests/ir_cache_flush_smoke.c` now pins a control across two flushes and reads
+the words after the flush:
+
+```
+ir cache flush smoke: PASS (2 flushes, live block preserved,
+  live=77824 arena=65536 slots=12288 retired=0 evac=48/1048576)
+```
+
+i.e. `retired=0` (no retired arena), 48 B evacuated (the 3 remaining words),
+copied words byte-identical to the pre-flush snapshot, and `evac_bytes` back to
+0 after the control leaves.  `guest_swap`, `mem_stats`, `device_stats`,
+`device_cfg`, `texture_store_release` and the ARM tesv 96x48 build pass.
+
+### Expected device result
+
+At **IR4** (the in-progress dec02u cfg): `irdec_bytes` should be
+`4,194,304 + 786,432 = 4,980,736` steady, `irdec_retired_bytes=0`,
+`irdec_evac_bytes` a few hundred bytes at most.  At **IR8**: `9,961,472` and
+retired 0.  This removes the 8-12 MB retired growth independently of how long a
+worker stays blocked.  The cfg is unchanged; IR4 is now a pure win
+(`4.98 MB` vs `9.96 MB`) if the cell run is otherwise healthy.
+
 ## Continuation 2026-12-02 (later, after dec02t): IR arena bound + swap table to linear
 
 First periodic device tag (dec02t frame=70000, pre-cell, host-context SP fix working):
@@ -149,7 +218,8 @@ suspended in the flushed arena); swap table 4.19 MB -> ~0.26 MB (plus its
 linear move); up to 8 MB of the 28.76 MB blob store -> linear.  So newlib
 should recover roughly **18-22 MB** at the cell peak.  If the tag still shows
 `irdec_retired_bytes>0` at a cell-fault snapshot, the guaranteed bound is
-`N3DS_IR_CACHE_MB=4` (~9.2 MB worst case now that flushes reuse in place).
+`N3DS_IR_CACHE_MB=4` (see the evacuation section at the top: IR4 is now a clean
+4,980,736 B with retired 0, not the old 9.2 MB worst case).
 
 ## Continuation 2026-12-02 (later): host-context SP bug, and the MANAGED store release
 

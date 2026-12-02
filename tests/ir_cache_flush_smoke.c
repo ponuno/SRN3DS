@@ -67,9 +67,12 @@ int main(void) {
     uint32_t snap[32];
     memcpy(snap, first.stream, first.stream_words * sizeof snap[0]);
 
-    /* A guest thread is now executing this block (possibly suspended inside a
-     * shim). Decode enough other blocks to wrap the whole arena at least once. */
-    n3ds_ir_block_enter(first.stream);
+    /* A guest thread is now executing this block.  The control publishes the
+     * remaining word range so a flush can evacuate it instead of retiring the
+     * arena. */
+    IrExecCtl *pin = n3ds_ir_ctl_acquire();
+    if (!pin) return fail("control pool exhausted");
+    n3ds_ir_ctl_enter(pin, first.stream, first.stream + first.stream_words);
     IrCacheStats st;
     for (unsigned i = 1; i < BLOCKS; ++i) {
         IrExecBlock b;
@@ -80,24 +83,40 @@ int main(void) {
     }
     n3ds_ir_cache_stats(&st);
     if (!st.flushes) {
-        n3ds_ir_block_leave(first.stream);
+        n3ds_ir_ctl_leave(pin);
         return fail("no flush happened; test did not exercise the case");
     }
-    /* Per-arena liveness: the suspended block is in the first (now retired)
-     * arena, so the second flush must reuse the current arena in place instead
-     * of retiring another one.  The old global-liveness check retired it too,
-     * which is what kept a second full arena resident for the whole run. */
-    if (st.retired_bytes != st.arena_bytes) {
-        n3ds_ir_block_leave(first.stream);
-        return fail("a second arena was retired while the live block was in the first");
+    /* The pinned block was evacuated, so the arena was reused in place: no
+     * retired arena at all, and the copy is owned by the control. */
+    if (st.retired_bytes != 0) {
+        n3ds_ir_ctl_leave(pin);
+        return fail("a retired arena survived an evacuable pin");
     }
-    if (memcmp(snap, first.stream, first.stream_words * sizeof snap[0])) {
-        n3ds_ir_block_leave(first.stream);
+    if (!pin->detached || !pin->evac || pin->p == first.stream) {
+        n3ds_ir_ctl_leave(pin);
+        return fail("the pinned control was not evacuated");
+    }
+    if (st.evac_bytes < (uint64_t)first.stream_words * sizeof(uint32_t)) {
+        n3ds_ir_ctl_leave(pin);
+        return fail("evacuation bytes were not reported");
+    }
+    /* Reads after the flush must see the same words from the new buffer. */
+    if (memcmp(snap, pin->p, first.stream_words * sizeof snap[0])) {
+        n3ds_ir_ctl_leave(pin);
         return fail("live block was overwritten by the flush");
     }
+    if (pin->p[0] != snap[0]) {
+        n3ds_ir_ctl_leave(pin);
+        return fail("post-flush read differs from the snapshotted word");
+    }
+    uint64_t evac_total = st.evac_total;
+    uint64_t evac_cap = st.evac_cap;
 
-    /* Quiescent: the retired arena may now be released and decoding continues. */
-    n3ds_ir_block_leave(first.stream);
+    /* Quiescent: the control releases its copy and decoding continues. */
+    n3ds_ir_ctl_leave(pin);
+    n3ds_ir_cache_stats(&st);
+    if (st.evac_bytes != 0)
+        return fail("evacuated bytes were not released with the control");
     IrExecBlock again;
     if (n3ds_ir_fetch_block(&c, BASE, BASE + sizeof img, &again))
         return fail("fetch after leave");
@@ -119,9 +138,10 @@ int main(void) {
         return fail("live decoded bytes exceed the arena");
 
     printf("ir cache flush smoke: PASS (%llu flushes, live block preserved, "
-           "live=%llu arena=%llu slots=%llu retired=%llu)\n",
+           "live=%llu arena=%llu slots=%llu retired=%llu evac=%llu/%llu)\n",
            (unsigned long long)st.flushes, (unsigned long long)st.live_bytes,
            (unsigned long long)st.arena_bytes, (unsigned long long)st.slot_bytes,
-           (unsigned long long)st.retired_bytes);
+           (unsigned long long)st.retired_bytes,
+           (unsigned long long)evac_total, (unsigned long long)evac_cap);
     return 0;
 }

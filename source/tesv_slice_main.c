@@ -151,6 +151,7 @@ static void mem_refresh(void *ctx) {
     mem_stats_set_irdecode_detail(ir.live_bytes, ir.blocks, ir.arena_bytes,
                                   ir.slot_bytes, ir.retired_bytes,
                                   ir.budget_bytes);
+    mem_stats_set_irdecode_evac(ir.evac_bytes, ir.evac_total, ir.evac_cap);
     N3dsIrcStats irc = {0};
     if (n3ds_lift_container_stats(&irc) == 0)
         mem_stats_set_irc_detail(n3ds_lift_container_index_bytes(),

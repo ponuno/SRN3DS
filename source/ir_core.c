@@ -25,15 +25,10 @@ void (*n3ds_ir_pc_note_hook)(uint32_t pc, unsigned thread, uint32_t esp,
 uint32_t (*n3ds_ir_thread_id_hook)(void);
 /* Live decoded-block executions. See ir_core.h. */
 static int g_ir_blocks_live;
-void (*n3ds_ir_block_pin_hook)(const void *stream, int enter);
 int n3ds_ir_blocks_live(void) { return g_ir_blocks_live; }
-void n3ds_ir_block_enter(const void *stream) {
-    ++g_ir_blocks_live;
-    if (n3ds_ir_block_pin_hook) n3ds_ir_block_pin_hook(stream, 1);
-}
-void n3ds_ir_block_leave(const void *stream) {
-    if (g_ir_blocks_live > 0) --g_ir_blocks_live;
-    if (n3ds_ir_block_pin_hook) n3ds_ir_block_pin_hook(stream, 0);
+void n3ds_ir_live_adjust(int delta) {
+    g_ir_blocks_live += delta;
+    if (g_ir_blocks_live < 0) g_ir_blocks_live = 0;
 }
 /* Diagnostic counters: how many IR blocks the current guest thread has run and
  * how many times the cooperative yield hook actually fired.  A hang dump can

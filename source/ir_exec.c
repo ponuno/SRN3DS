@@ -1074,11 +1074,16 @@ static void mmx_exec(CPU *c, Flags *f, uint32_t desc, uint32_t ea, int has_mem,
 
 /* Returns 1 when the guest function returned, 0 when *nextp is the next block
  * inside the same function. */
-static int exec_block(CPU *c, const IrExecBlock *b, Flags *f,
-                      uint32_t frame_start, uint32_t func_end, uint32_t *nextp) {
+static int exec_block_inner(CPU *c, const IrExecBlock *b, Flags *f,
+                            uint32_t frame_start, uint32_t func_end,
+                            uint32_t *nextp, IrExecCtl *ctl) {
     const uint32_t *p = b->stream;
     const uint32_t *pend = p + b->stream_words;
     uint32_t block_end = b->start + b->x86_len;
+    /* A dispatch ends the block; it will not read the stream again.  Publishing
+     * an empty range lets a flush detach this control with zero copy while the
+     * host call is blocked. */
+#define IR_STREAM_DONE() do { if (ctl) { ctl->p = ctl->end = pend; } } while (0)
 
     while (p < pend) {
         uint32_t w = *p++;
@@ -1108,6 +1113,7 @@ static int exec_block(CPU *c, const IrExecBlock *b, Flags *f,
             uint32_t tgt = block_end + (int32_t)imm;
             uint32_t nxt = cc_true(op - IR_OP_JCC_BASE, f) ? tgt : block_end;
             if (nxt >= frame_start && nxt < func_end) { *nextp = nxt; return 0; }
+            IR_STREAM_DONE();
             dispatch(c, nxt, 0, b->start);
             return 1;
         }
@@ -1549,12 +1555,14 @@ static int exec_block(CPU *c, const IrExecBlock *b, Flags *f,
         case IR_OP_JMP: {
             uint32_t t = block_end + (int32_t)imm;
             if (t >= frame_start && t < func_end) { *nextp = t; return 0; }
+            IR_STREAM_DONE();
             dispatch(c, t, 0, b->start);
             return 1;
         }
         case IR_OP_JMP_IND: {
             uint32_t t = rd(c, w, 1, IR_SIZE_32, memea);
             if (t >= frame_start && t < func_end) { *nextp = t; return 0; }
+            IR_STREAM_DONE();
             dispatch(c, t, 1, b->start);
             return 1;
         }
@@ -1562,6 +1570,7 @@ static int exec_block(CPU *c, const IrExecBlock *b, Flags *f,
             uint32_t ret = block_end;
             uint32_t t = block_end + (int32_t)imm;
             c->r[4] -= 4; M32(c->r[4]) = ret;
+            IR_STREAM_DONE();
             dispatch(c, t, 0, b->start);
             *nextp = ret; return 0;
         }
@@ -1569,6 +1578,7 @@ static int exec_block(CPU *c, const IrExecBlock *b, Flags *f,
             uint32_t ret = block_end;
             uint32_t t = rd(c, w, 1, IR_SIZE_32, memea);
             c->r[4] -= 4; M32(c->r[4]) = ret;
+            IR_STREAM_DONE();
             dispatch(c, t, 1, b->start);
             *nextp = ret; return 0;
         }
@@ -1584,17 +1594,25 @@ static int exec_block(CPU *c, const IrExecBlock *b, Flags *f,
             else if (op == IR_OP_LOOPNE) taken = taken && !f->zf;
             uint32_t nxt = taken ? block_end + (int32_t)imm : block_end;
             if (nxt >= frame_start && nxt < func_end) { *nextp = nxt; return 0; }
+            IR_STREAM_DONE();
             dispatch(c, nxt, 0, b->start);
             return 1;
         }
         case IR_OP_JECXZ: {
             uint32_t nxt = c->r[1] == 0 ? block_end + (int32_t)imm : block_end;
             if (nxt >= frame_start && nxt < func_end) { *nextp = nxt; return 0; }
+            IR_STREAM_DONE();
             dispatch(c, nxt, 0, b->start);
             return 1;
         }
         case IR_OP_STRING:
+            /* do_string calls n3ds_ir_yield_poll() for long rep ops, so this
+             * block can be suspended here with p still live.  Publish the
+             * remaining range and reload it afterwards: a flush may have
+             * evacuated the words to a block-owned buffer. */
+            if (ctl) { ctl->p = p; ctl->end = pend; }
             do_string(c, f, w);
+            if (ctl) { p = ctl->p; pend = ctl->end; }
             break;
         case IR_OP_SSE:
             sse_exec(c, f, (uint32_t)imm, memea, (int)IR_SRCM(w), b->start);
@@ -1628,6 +1646,33 @@ static int exec_block(CPU *c, const IrExecBlock *b, Flags *f,
         }
     }
     rt_unimpl(c, b->start, "IR: block has no terminator");
+}
+#undef IR_STREAM_DONE
+
+/* Weak fallbacks for tools that link the interpreter without ir_decode.c
+ * (standalone IR fixtures).  The real control pool in ir_decode.c overrides
+ * these; a NULL control makes a flush retire rather than evacuate. */
+#if defined(__GNUC__)
+__attribute__((weak)) IrExecCtl *n3ds_ir_ctl_acquire(void) { return NULL; }
+__attribute__((weak)) void n3ds_ir_ctl_enter(IrExecCtl *ctl, const uint32_t *p,
+                                             const uint32_t *end) {
+    (void)ctl; (void)p; (void)end;
+}
+__attribute__((weak)) void n3ds_ir_ctl_leave(IrExecCtl *ctl) {
+    (void)ctl;
+}
+#endif
+
+/* Acquire/enter a control for this block execution, run it, then leave.  The
+ * decoder may repoint the control at an evacuated copy during the run; the
+ * wrapper's leave releases that buffer. */
+static int exec_block(CPU *c, const IrExecBlock *b, Flags *f,
+                      uint32_t frame_start, uint32_t func_end, uint32_t *nextp) {
+    IrExecCtl *ctl = n3ds_ir_ctl_acquire();
+    n3ds_ir_ctl_enter(ctl, b->stream, b->stream + b->stream_words);
+    int rc = exec_block_inner(c, b, f, frame_start, func_end, nextp, ctl);
+    n3ds_ir_ctl_leave(ctl);
+    return rc;
 }
 
 /* ---------------------------------------------------------------- entry */
@@ -1782,9 +1827,7 @@ void n3ds_ir_run(CPU *c, uint32_t addr, uint32_t func_end) {
         ++n3ds_ir_blocks_run;
         n3ds_ir_block_begin(ip);
         HP_START(hp_exec);
-        n3ds_ir_block_enter(b.stream);
         int done = exec_block(c, &b, &f, addr, func_end, &next);
-        n3ds_ir_block_leave(b.stream);
         n3ds_ir_block_end();
         HP_ADD(HP_EXEC, hp_exec);
         if (done) { n3ds_ir_cur_func_end = prev_end; return; }
