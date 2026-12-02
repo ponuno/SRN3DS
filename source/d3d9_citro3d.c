@@ -118,6 +118,7 @@ struct D9Citro {
     int program_ready,uniform,scene;
     D9Vertex *arena;
     size_t cursor;
+    void *white; /* 1x1 A8 sampler for a stage the engine leaves unbound */
     /* Vertex-colour path: separate program, uniform and vertex arena.  The
      * arena holds D9ColorVertex verbatim because its field order
      * {pos3, uv2, rgba4} already matches the colour shader's attribute plan. */
@@ -506,12 +507,27 @@ D9Citro *d9_citro_open(void){
     sr_config_from_env(&c->sr);
     if(c->sr.mode==N3DS_SR_OFF&&!(getenv("N3DS_SR")&&*getenv("N3DS_SR")))sr_config_from_file(&c->sr);
     if(sr_init(c)){c->sr.mode=N3DS_SR_OFF;c->sr_ready=0;}
+    /* 1x1 A8 white sampler: a plan that samples a texture stage the engine
+     * left unbound (measured: ui.ps.6fef9f9b, ~2.7k refusals) gets a defined
+     * white source instead of a refused draw.  A8 also satisfies the menu text
+     * plan contract (RGB from PRIMARY, alpha = 1 * primary alpha). */
+    {
+        NativeTex *w=(NativeTex *)calloc(1,sizeof *w);
+        if(!w)goto fail;
+        C3D_TexInitParams wp={1u,1u,0u,GPU_A8,GPU_TEX_2D,false};
+        if(!C3D_TexInitWithParams(&w->tex,NULL,wp)){free(w);goto fail;}
+        w->levels=1;w->format=D9_A8;
+        memset(w->tex.data,0xFF,(size_t)C3D_TexCalcLevelSize(w->tex.size,0));
+        C3D_TexFlush(&w->tex);
+        c->white=w;
+    }
     return c;
 fail:d9_citro_close(c);return NULL;
 }
 void d9_citro_close(D9Citro *c){
     if(!c)return;if(c->scene)C3D_FrameEnd(0);C3D_FrameSync();
     sr_release(c);
+    if(c->white){C3D_TexDelete(&((NativeTex *)c->white)->tex);free(c->white);c->white=NULL;}
     uint64_t before;
     if(c->arena){before=mem_stats_space_begin(MEM_STATS_LINEAR);linearFree(c->arena);mem_stats_space_released(MEM_STATS_LINEAR,before);}
     if(c->arena_color){before=mem_stats_space_begin(MEM_STATS_LINEAR);linearFree(c->arena_color);mem_stats_space_released(MEM_STATS_LINEAR,before);}
@@ -1074,6 +1090,11 @@ static int draw_menu_ex(void *ctx,const D9ColorVertex *vertices,size_t count,
     if(indices)for(size_t i=0;i<index_count;++i)if(indices[i]>=count)
         MENU_REFUSE("index %zu = %u >= count %zu", i, (unsigned)indices[i], count);
     int text_plan=(state->pixel_shader->backend_flags&D9TEV_PLAN_MENU_TEXT)!=0;
+    if(state->pixel_shader->textures>0&&!texture0&&c->white){
+        /* D3D9 samples a defined white for an unbound stage; the engine draws
+         * the UI plan without SetTexture. */
+        texture0=c->white;
+    }
     NativeTex *native0=texture0,*native1=texture1;
     if(text_plan&&
        (state->pixel_shader->stages!=1||state->pixel_shader->textures!=1||

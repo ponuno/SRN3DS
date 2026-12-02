@@ -4184,6 +4184,11 @@ static int plan_draw_state(void){
             for(unsigned i=0;i<tev->textures;++i){
                 Obj *tex=i==0?g.tex:i==1?g.tex1:NULL;
                 if(!tex){
+                    /* Stage 0 may be sampled with no texture bound; the PICA
+                     * backend supplies its 1x1 white default (measured:
+                     * ui.ps.6fef9f9b draws without SetTexture).  Stage 1 still
+                     * needs a real binding. */
+                    if(i==0u)continue;
                     snprintf(g.last_diagnostic,sizeof g.last_diagnostic,
                              "pixel plan %s: pass %u texture stage %u is not bound",
                              plan->id?plan->id:"(unnamed)",pass,i);
