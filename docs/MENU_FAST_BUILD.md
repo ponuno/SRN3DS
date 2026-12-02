@@ -2168,6 +2168,11 @@ Cfg: `N3DS_SWAP=1`, budget 32, target 12, `N3DS_TEX_GPU_LIMIT=12M`,
 Same Riverwood tree/INI (`sStartingCell=RiverwoodSleepingGiantInn`). Run
 active: `bsa_dec02q_riverwood_memstats_14400`, 14,400 s. No results yet.
 
+`dec02q` is built from `5f1bef9`, whose parent is `53a45ba` (the Update.bsa
+`lit.vs.bfb524a4` menu-3D tier plus the `5abb071a`/`5e26c2ae` UI wide rows),
+so the installed cell-run artifact already contains the menu follow-up.  No
+duplicate CIA was packaged; `dec02p` remains the separate 3D-fog-only artifact.
+
 ### What changed against earlier runs
 
 | run | renderer gate | StartMenu | Present/draw | first fault/exit |
