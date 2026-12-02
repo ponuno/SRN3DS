@@ -89,8 +89,10 @@ backend` class; after that class is gone.  The host menu tree does not load the
 cell, so the 5,676/328 classes are covered by the unit tests above rather than
 by this tree.  A 240 s host cell replay with
 `sStartingCell=RiverwoodSleepingGiantInn` reached `release h=504` and 6,500
-Present frames but not `cell=`/`00876f60`; it is too slow for this window and is
-not a cell result.
+Present frames but not `cell=`/`00876f60`; a longer run (482.7 s) then reached
+the `006982c0` cell gate (`RiverwoodSleepingGiantIn`) and faulted at
+`00000000: unmapped guest memory` before any cell/D3DX draw.  Neither is a cell
+result.
 
 ### 6. Unchanged blocker
 
