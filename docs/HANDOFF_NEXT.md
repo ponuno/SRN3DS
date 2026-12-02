@@ -3,6 +3,105 @@
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
+## Continuation 2026-12-02 (morning): the 3D menu fog VS is executable
+
+### Measured refusal named: `lit.vs.19a5aa4f`
+
+The host menu tree (`E:\harness_menu_trim`, `run_cell_probe_devlike` env) was
+run with the diagnostic `[menu-vs] draw refusal` line.  The first (and only)
+draw refused by the fixed-CPU-transform gate in that window was:
+
+```text
+[menu-vs] draw refusal #1 sha=19a5aa4f57be45fd4aa72a66b181b177ccef31a6ff1babf5cdcf35b56408a508 words=180 ps=6fef9f9b2ee93fa5b47a587edc1b6cd7b0dd2b4e1a75f600dcbeb88d566ec423 psmenu=-
+```
+
+The 180-word `vs_3_0` is `shadersfx\shaders001.fxp` key `0x00800083`
+(`Update.bsa` has the 384/390-word wind variants).  Decoded with
+`tools/vs3_disasm.py`:
+
+```text
+dcl position0 v0; dcl texcoord0 v1; dcl color0 v2
+...
+mad      o1.xy, v1, c4.zwzw, c4      ; texcoord0 = v1 * c4.zw + c4.xy
+mov      o2, v2                       ; color0 = vertex colour
+mad _sat r0.y, r0.x, c4.yyyy, -c4.xxxx
+pow      r1.x, r0.yyyy, c4.zzzz       ; fog factor
+...
+mad      o3.xyz, r0.yyyy, r0.yzww, c5 ; color1 = lerp(FogNear, FogFar, fog)
+mov      o3.w, r0.yyyy
+mov      o4.x, c6.wwww                ; texcoord5 = fog amount
+```
+
+The paired PS is `ui.ps.6fef9f9b`, a TEV plan that reads only
+POSITION/TEXCOORD0/COLOR0, so the VS fog outputs (`color1`, `texcoord5`) are
+not consumed by that draw.
+
+### What was missing (and is now wired)
+
+1. The contract already existed and was numerically verified in
+   `source/shader_packs/lighting/plans.json` (`lit.vs.19a5aa4f`, quality
+   `approx`: texcoord5->texcoord1, color1 packed into texcoord2), but
+   `tools/vs_contract_emit.py emit-runtime` only promoted `quality: exact`
+   rows, so it was never in `d3d9_pica_vs_contract_table.inc`.
+2. The measured declaration carries `COLOR0` as **FLOAT4** (`D9_DECL_FLOAT4`),
+   while the plan's colour slot was `UBYTE4N`.  `d9_pica_vs_declare()` now
+   accepts a menu-program (`bone_rows == 0`) FLOAT3/FLOAT4 colour and packs it
+   as float RGBA (missing alpha is the D3D default 1).
+3. `draw_pica_vs_batch()` refused any texture/pixel shader ("no fragment-stage
+   contract yet").  `D9PicaVsDraw` now carries the already-validated TEV plan,
+   the draw state, the two textures and the TEV constant bank; the citro3d
+   `draw_pica_vs` applies `d9_pica_citro3d_apply_tev_ex()` around the same VS
+   submit.  The VS-only skinning submit is unchanged (`tev == NULL`).
+
+The four menu-3D rows `lit.vs.{19a5aa4f,20d17633,9ed41037,d6017dc6}` are
+runtime-enabled as **declared approximations**; the gate logs the exact
+approximation once:
+
+```text
+[d3d9] PICA VS lit.vs.19a5aa4f: declared approximation: texcoord5->texcoord1, color1->texcoord2 packed (the paired pixel plan must read the moved varying)
+```
+
+### Host measurement (no device claim)
+
+Same `E:\harness_menu_trim` tree, `TESV_D3D9_SHADER_SKIP_PROBE=0`,
+`TESV_D3D9_BUDGET_MB=32`, 96x48 device-build source:
+
+```text
+hostvs8 (before fragment stage):
+  Present: frame=2600 draws=2600 refused=8374 tries=10974
+hostvs9 (after):
+  Present: frame=2600 draws=4434 refused=6268 tries=10702
+  [d3d9-null] draw_pica_vs: MEASUREMENT ONLY: verified PICA VS submission
+              recorded; the host null backend does not rasterise it  (1933 lines)
+  member is not the fixed CPU transform                                  (0 lines)
+```
+
+The 2D UI draw count is unchanged (`draws=700` at `frame=700` in both runs);
+the incremental draws are the previously refused 3D member.  The host null
+backend does **not** rasterise, so no pixel/frame is claimed.  The ARM build
+(`tools/build.ps1 -Mode tesv -MemProfile 96x48`) links
+`build_tesv/Skyrim_N3DS_tesv.elf` with the new citro fragment path; no device
+run was started.
+
+### Remaining measured gaps
+
+* `bfb524a4f36a...` (384 words) and `cd34e497680e...` (390 words) come from
+  `Update.bsa shadersfx\shaders002.fxp` (keys `0x0..0x8`).  They are the
+  wind/sincos 3D scene members.  `fxp_compile._load_packages()` does not read
+  `Update.bsa` (`include_update=False`), so they have no `ui`/`lighting` plan
+  at all; `vs_contract_emit.py` has the sincos Taylor lowering, but the Update
+  package must be added to the scan first.  They also carry two colour outputs.
+* `5abb071a` / `48dd9028` (approx) and `5e26c2ae` (exact) are emitted in
+  `ui/plans.json` but `runtime: 0`; `emit_runtime` never promoted them because
+  `runtime_candidates()` restricts exact rows to texcoord0 only.
+* `d6017dc6`/`9ed41037` use `pow`/`rcp`/`rsq` in the *vertex* stage; the PICA
+  VS emitter lowers `pow` through `lg2`/`ex2` (verified `max |dpos| 0`), so no
+  ISA gap remains there.
+
+No device result is claimed from these host numbers.  The active Riverwood
+run was not touched.
+
+
 ## Continuation 2026-12-01 (late night): the device OOM is a contiguous host bridge
 
 ### Measured device state (dec01z, 7200 s, HEAD `29235db`, cfg target 12 / swap 32)
@@ -3498,3 +3597,19 @@ gradients) with `Present: frame=88900 draws=177797`, while `[cellprobe]` still
 reads `cell=0`, `inload=1`.  That is the cell/world load in progress; the
 `menu.generic.vs` refusals in the same window are the loading-screen 3D
 members (the full-visual work).
+
+### Door A/B readiness (cell path)
+
+Door A (running): `E:\azahar_sd\Skyrim_riverwood` with the 7,324,358 B trim
+master as `Data\Skyrim.esm`, the nine full BSAs and the identical loose assets,
+Documents INI `sStartingCell=RiverwoodSleepingGiantInn`.
+
+Door B (ready to switch): the same tree with `Data\Skyrim.esm` replaced by the
+full 249,371,467 B master (hard link from `E:\azahar_sd\Skyrim\Data\Skyrim.esm`);
+every other asset, the INI, cfg and CIA stay identical, so only the record data
+source changes.  Run B only after A's cell path is proven (cell != 0 or the
+`004352d0 from=0074716e` load call plus the cell state).
+
+Current A state at ~06:09: `[cellprobe] frame=98000 ... cell=0 ws=0 grid=551e41a0 inload=1`,
+`Present draws=201210 refused=14345`, no new `0x4352d0` (only the init one at
+t=4974.210ms from 0x69db0a), no fault.  The world textures keep loading.
