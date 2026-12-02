@@ -4119,3 +4119,78 @@ Prediction (structure sizes, not a device result): init `newlib_used`
 TEX_GPU_LIMIT / drop MANAGED CPU stores after publish) waits for the
 cell-fault `mem tag=` with `tex_guest/tex_gpu/swap_compressed/bsa_range_cache/
 d3d9_surface`.
+
+## CURRENT STATE 2026-12-02 10:52 (read this first)
+
+### Goal
+Real cell on the device in Azahar (Riverwood via `sStartingCell`, MainMenuCell if
+the full path proceeds) and the full menu visual (3D background/logo).  Nothing
+is claimed without real device lines.
+
+### Menu milestone (measured, done)
+`dec02i/dec02k/dec02l/dec02n`, exact host menu tree, 96x40/48 + 32 MiB page pool:
+```
+[menu] enter 00876f60 from=0069de0f            (dec02i)
+[menupresent] frame=22000 phase=2 singleton=41e9c850 view=424a1810 inload=0
+[d3d9] Present: frame=24500 draws=54388 refused=2696
+```
+`dec02l` best frame: `draws=78388 refused=8696`.  The visible frame shows real
+geometry + text; the 3D background was refused (now fixed on the host, below).
+
+### Cell progress (measured)
+* First nonzero cell: `[cellprobe] frame=98973/102521 holder=541d4ce0 cell=552078f0`
+  (single probes at the fault frame; `ws=0`, `inload=1`; the cell name is not
+  logged).
+* The engine enters the cell load: `[menu] enter 004352d0 from=0043a3b9 a0=1`
+  (dec02t, immediately before the fault).  The gate `006982c0` receives the full
+  25-char `RiverwoodSleepingGiantInn`.
+* The fault is host-heap exhaustion (newlib), not the guest budget:
+  dec02t `newlib_used=95,050,392 / free=1,619,304`, `guest_used=46,795,883`;
+  the fault moves with each memory fix (4275c080 -> 42cb0fa0 -> 42f61500).
+* `[guest] map` aggregates are now sane - the old garbage was the AAPCS
+  stack-alignment bug in `win32_hostctx.c` (HCTX_ARM_FRAME 104 vs 100 restore:
+  every worker context SP was 4-mod-8; newlib's 64-bit `va_arg` misread).  Fixed
+  with `HCTX_ARM_FRAME=100` + static assert; `[guest] map check sp8=...` added.
+
+### Memory work (measured; the cell wall is the ~48 MB runtime)
+| item | before | after | mechanism |
+|---|---:|---:|---|
+| COM object table | 13,271,040 | 1,802,240 | `Obj` 1620 -> 220 B (lazy shader/private side objects) |
+| IR decode | 19,922,944 | 9,961,472 | per-arena pins, in-place arena reuse, per-arena retired free |
+| swap table | ~4,194,304 | ~0.26 MB | tombstone rehash; table in linear |
+| swap blobs | 28,759,756 newlib | ~20.8 MB newlib + 8 MB linear | blobs >=512 B in linear (`N3DS_SWAP_LINEAR_MB`, default 8) |
+| MANAGED CPU stores | up to 16 MB | ~1-9 MB live | `N3DS_TEX_RELEASE_MANAGED_STORE` (device default on) |
+
+Current run `dec02u` interim (frame 28000): `newlib_used=63,045,864`,
+`guest_used=31,464,555`, `swap_tab_bytes=524,288`,
+`swap_blob_linear_bytes=8,387,931`, `irdec_bytes=18,350,080` (arena+slots+retired
+8.39 transient), `linear_fail_n=0`.  The IR `retired` should free per arena; if
+it persists at the fault, fallback `N3DS_IR_CACHE_MB=4` (~9.2 MB worst case now).
+
+### Renderer / full visual (host-measured, device test pending)
+* 46 PICA VS programs; the 3D fog family (`lit.vs.19a5aa4f` + `bfb524a4`
+  Update.bsa wind tier, `cd34e497`/`48dd9028` paired-PS carriers) now emits and
+  draws; host `frame=2600 draws=4648`, 2531 verified PICA VS submissions, zero
+  `member is not the fixed CPU transform`.
+* `rcp` shader is a measured blocker: `shadersfx\lighting\059\p401.fxp` (440
+  words: rep/texld/rsq/rcp/pow/cmp/lrp); PICA TEV has no per-pixel reciprocal.
+  Needs a fragment program or a lookup texture.
+* Device artifacts packaged and uninstalled: `dec02r` (96x48, cd34/48dd).
+
+### Next steps
+1. Finish `dec02u` (4 h): does the cell pass the old fault point and repeat
+   `cell != 0` with `ws`/`inload=0`?  Fallbacks: `IR_CACHE_MB=4`,
+   `SWAP_LINEAR_MB=4/0`.
+2. Menu-tree device run with the dec02r/dec02u line (3D fog/background).
+3. Door A/B (trim vs full master, identical assets) after the cell path is
+   proven.
+4. `rcp` fragment path.
+
+### Planned shutdown
+The PC is scheduled to shut down at **2026-12-02 22:52** (12 h from 10:52),
+which will also stop the Azahar run in progress.
+
+### Artifacts / hashes (latest)
+* `dec02u` CIA `f857b3c3...`, app `30ca73d0.app` / `c9e81966...`
+* `dec02t` CIA `ef9e2b2d...`; `dec02s` `841f26e9...`; `dec02r` `266a2437...`
+* Remote `main` at the commit that carries this section.
