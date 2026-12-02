@@ -279,6 +279,7 @@ unresolved-import list), not a menu frame. The harness result is not used here.
 | dec02l (HEAD 27eda64, 96x40 TEV constants) | 1,806,784 B, SHA-256 `d94b9ca5a30da61627cb73485feb39e30685fe7d787484108bf57f6c959ba586` | `56133873.app`, 1,777,152 B, SHA-256 `9c12729cea1d3b651148c12d17e9a7361cce238eaf4232db7ff4a7997dff9a03` | ELF 14,708,768 B, SHA-256 `7a2da9b5e4ddf346bde3caaefe443584103c6d817b47089a0306cb6ef0eb0e4a`; built 03:29:14; source `61d8540b…` |
 | dec02m (HEAD 5cfe775 + decl fix, 96x40 white stage-0) | 1,807,296 B, SHA-256 `79673d36a6444d4254d6f8229480bb55b5abf5bd9a3c2b6c08b02a4e79886878` | `65527e37.app`, 1,777,664 B, SHA-256 `a712a18e2b9773fbc7f8e796ffc73f68250a0b8f86b4504a43e04196667a2465` | ELF 14,709,768 B, SHA-256 `f9bdebee76141941a0e24d5ef91b03262b2670d17f987e94839fe5ac47be5c00`; built 03:57:24; source `3e27c305…`; local typedef-order build fix; negative (rehydration) |
 | dec02n (HEAD 6eeaba5, 96x48 white + TEX 12M/16M) | 1,807,296 B, SHA-256 `6fd900c2616fd3ff309ea49ddab81610fbf45f29a3fbc2ae3b8c546e206fe9fa` | `4e8145dd.app`, 1,777,664 B, SHA-256 `4c12902cc245114cae45cffef042a0a832532ea73fd80a7abd5e4625d0eaad46` | ELF 14,709,768 B, SHA-256 `3247def73fe94bb29cc71e0c6535d6087eb08b935bd8036e7fb9210fe1278754`; built 04:19:22; source `3e27c305…`; defines `96x48`; pool linear_free 14809 KiB; rehydrate 0; frame=27400 draws=77128 refused=16749 |
+| dec02o (HEAD afa931f, 96x48 menu-VS dump) | 1,807,296 B, SHA-256 `6f4e75947bc36c8b78fe4a99d97fb1cec9f23d04c5639f91d66f413cfa97ff7f` | not installed | ELF 14,713,876 B, SHA-256 `2bc1d925f42d2f5a9b18fd2af4686115ab2fb4a737a9fddc69a98ae37dabe9f1`; built 05:11:59; source `15dd16ad…`; defines `96x48`; ELF contains `[menu-vs] unsafe`; kept packaged while the Riverwood run is active |
 | dec02g (HEAD 5c001da, 96x8 diagnostics) | 1,805,248 B, SHA-256 `ba64eeef57ff4fab5decb0b0c5806a435af03955f9b665f70f9a9b6683895310` | `7bfd1975.app`, 1,775,616 B, SHA-256 `e1eca9a2aa1396f62aeaae1ceacf7fcfbf68ec670e1d530e3df9926236c4a4a3` | ELF 14,696,396 B, SHA-256 `e3ad162cec67111103c35bf0e04ccf02db93394619519c27cf03eb6d48620547`; built 01:38:59; source `fbc535d4…` |
 | dec02e trim, 96x8/TEX8M | running | 0 | 0 | 7.3M master, 3 BSAs, ir/Plugins/Prefs; first 640x480 renderer fail fixed; second run arena 65,396,736 at 32 MiB, no fault yet |
 | dec02e exact menu deploy | stopped (fault) | 0 | 0 | arena 99,864,576; Present 8800 draws=0 tries=17598; 00876f60 0; release 504 thread13; fault 64070040 thread13; 16-bit/TEV refusals |
@@ -2000,6 +2001,115 @@ submits more menu draws but also collects the generic-VS refusals. The screen
 content is not claimed; it needs a visual check. No menu/frame claim beyond the
 measured lines.
 
+### Riverwood cell path (door A: trim master + full BSAs)
+
+The no-`sStartingCell` full-tree run is known to stop at the GFx menu
+(`cell=0`), so it was stopped in its first minute (no Present lines). The cell
+path uses a new tree `E:\azahar_sd\Skyrim_riverwood`:
+
+- Root from the full tree: `TESV.exe`, DLLs, all `tesv_*` flags
+  (`tesv_cell_probe.flag` enabled), `Skyrim.ini`, `ir` junction,
+  `LocalAppData`; `Documents` from the host trim.
+- `Data\Skyrim.esm` = the 7,324,358 B trim, hard-linked. The nine full BSAs
+  (`Misc`, `Shaders`, `Textures`, `Interface`, `Animations`, `Meshes`,
+  `Sounds`, `Voices`, `VoicesExtra`) are hard-linked from the full tree; the
+  trim's loose `interface`/`meshes`/`shadersfx`/`Strings`/`textures` are
+  junctions; `Plugins.txt` = `Skyrim.esm`.
+- `Documents\My Games\Skyrim\Skyrim.INI` = host trim INI +
+  `sStartingCell=RiverwoodSleepingGiantInn` + the 7+2 archive list; the root
+  `Skyrim.ini` and `LocalAppData\Skyrim\Skyrim.ini` also carry the 7+2 list.
+- Installed CIA `dec02n` (96x48, pool 32); cfg IR8, `N3DS_TEX_GPU_LIMIT=12M`,
+  `N3DS_TEX_GUEST_LIMIT=16M`, target 12, swap 32, map=1, no sync.
+
+Run active: 14,400 s, `bsa_dec02n_riverwood_cell_14400`, with the cell probe.
+The trim master contains `Riverwood`/`SleepingGiant`/`MainMenu` substrings but
+not the literal `RiverwoodSleepingGiantInn` EDID in plain ASCII; the `[ini]`
+line and the `0x6982c0` gate are the runtime checks. Measured so far:
+
+```text
+[sync] release h=504 count=1 thread=9 caller=00a59851
+0x649820 t=4988.191ms; 0x78a0a0 t=7500.831ms; delta = 2512.64 ms
+[cellprobe] frame=71500 holder=541d4ce0 cell=00000000 ws=00000000
+            grid=551e41a0 singleton=00000000 view=00000000 inload=1 latch=0
+[d3d9] Present: frame=71600 draws=143197 refused=0 tries=143197
+[guest] map used=33556331 limit=96468992 slab_backed=24498176
+        meta=3999595 swap=1 out=0 in=0 live=0 resident=2707 target=3072
+```
+
+`CreateTexture=31`, render-target exhausted 0, rehydration 0, unbound 0;
+io=43.1 MiB. The grid became nonzero (`551e41a0`) and the holder is
+`541d4ce0`, but `cell=0`, `ws=0`, `singleton=0`, `view=0`, `inload=1`. No
+`[ini] ... sStartingCell` line, no fault. No cell claim.
+
+The `0x6982c0` gate was entered at t=10890.227ms:
+
+```text
+[menu] t=10890.227ms enter 006982c0 from=0069dda4 ... a0=1007fd54 a1=1007ffb8 ecx=4222c020
+[menu] gate s0=500432cb len=25 "RiverwoodSleepingGiantIn" s1=010d1068 len=0 "" s2=010d1068 len=0 ""
+```
+
+`0x1272fb4` is `sStartingCell`; `0x1272fd8`/`0x1272fe4` are
+`sStartingCellX`/`Y`. Both are empty, which is normal for an interior cell, so
+this is **not** a gate failure. The 25-char string is
+`RiverwoodSleepingGiantInn` (the diagnostic's 24-char print buffer drops the
+last `n`).
+
+The cell pointer became nonzero for the first time at frame 99125:
+
+```text
+[cellprobe] frame=99125 holder=541d4ce0 cell=552078f0 ws=00000000
+            grid=551e41a0 singleton=00000000 view=00000000 inload=1 latch=0
+```
+
+Immediately after, the run faulted:
+
+```text
+[mem] VirtualAlloc commit: 5468 KiB promise at 4275c000 caller=00a4f876 (backing lazy)
+[guest] backing nomem: swap_block used=39914603 limit=96468992
+        slab_backed=129214606731111928 base=00000000 page=1073741824
+        swap=10968 slab_valid=1
+Guest fault at 4275c080: guest memory backing failed: out of memory
+[thread] id=13 start=00a4b4a0 terminated without returning
+        (Guest fault at 4275c080: guest memory backing failed: out of memory)
+```
+
+`used=39914603` is only ~38 MiB of the ~92 MiB `limit`, so the swap limit is
+not the cause: `slab_backed` is garbage (129,214,606,731,111,928) and
+`page=1073741824` (1 GiB), i.e. the backing/swap accounting is corrupted. No
+`[mem] newlib arena` line was emitted. Last Present: `frame=99100
+draws=202977 refused=15378 tries=218355`; io=56.4 MiB; `CreateTexture=82`,
+render-target exhausted 0, rehydration 0, unbound 0. The run is stopped; the
+log is archived at
+`build_azahar\20261202-045758-bsa_dec02n_riverwood_cell_14400\riverwood_cell_fault_stderr.log`.
+
+The single `cell=552078f0` probe is the first measured `cell != 0`, but it
+coincides with the fault; `ws=0`, `singleton=0`, `view=0`, `inload=1`, and the
+cell name is not logged. No menu/render claim beyond this measured pointer.
+
+`dec02o` (HEAD `afa931f`, 96x48) is built and packaged only: CIA
+`6f4e7594…`, ELF `2bc1d925…`; the ELF contains `[menu-vs] unsafe`. It remains
+packaged (not installed); the cell OOM is the next blocker, not the menu
+visual. The bounded dump (4 shaders x 96 tokens) is for the post-cell
+`menu.generic.vs` work.
+
+### No-swap Riverwood run (one variable: remove the compressed swap)
+
+The fault above is host-heap exhaustion: the swap lives in the same newlib
+heap (32 MiB compressed budget), and its `swap_block` calloc/aggregate fields
+were the garbage in `[guest] map`. The next run keeps the same tree/CIA
+(dec02n, 96x48, pool 32) and INI (`sStartingCell=RiverwoodSleepingGiantInn`),
+and changes only the cfg:
+
+- `N3DS_SWAP=0` (off); `N3DS_SWAP_BUDGET_MB=32` remains but is inert.
+- `N3DS_TEX_GPU_LIMIT=8M`, `N3DS_TEX_GUEST_LIMIT=8M`.
+- IR8, target 12, map=1, no sync.
+
+Run active: `bsa_dec02n_riverwood_noswap_14400`, 14,400 s. Monitor: the
+`0x4352d0` cell-load call from `0x74716e`, three distinct consecutive
+`[cellprobe] cell != 0` probes (not just the fault frame), `inload=0`,
+`release h=504`, the first `backing nomem`/fault, and garbage
+`slab_backed`/`meta` in `[guest] map`. No results yet.
+
 ### What changed against earlier runs
 
 | run | renderer gate | StartMenu | Present/draw | first fault/exit |
@@ -2164,17 +2274,17 @@ shows `[menu] enter 00876f60` and/or `[d3d9] Present: frame=N draws=M` with
 ## Revert the host SD state
 
 Current resumable state (deliberately not restored): the Azahar `Skyrim`
-junction points at `E:\azahar_sd\Skyrim_trim` (7,324,358 B menu master,
-Shaders/Interface/Misc BSAs, `ir` junction to `tesv.irc`, `Plugins.txt`,
-`SkyrimPrefs.ini`); `sdmc:/Skyrim_N3DS.cfg` is the repo 96x24 cfg
-plus `N3DS_IR_CACHE_MB=8`, `N3DS_TEX_GUEST_LIMIT=8M`,
+junction points at `E:\azahar_sd\Skyrim_riverwood` (trim `Skyrim.esm`
+7,324,358 B, nine full BSAs, loose trim assets,
+`sStartingCell=RiverwoodSleepingGiantInn`, 7+2 archive list, `ir` junction,
+flags); `sdmc:/Skyrim_N3DS.cfg` is the repo 96x24 cfg
+plus `N3DS_IR_CACHE_MB=8`, `N3DS_TEX_GPU_LIMIT=12M`,
+`N3DS_TEX_GUEST_LIMIT=16M`,
 `N3DS_GUEST_TARGET_MB=12`,
 `N3DS_SWAP_BUDGET_MB=32`, `TESV_DUMP_AFTER_MS=300000`, and
 `N3DS_GUEST_MAP=1` (no sync timeout); the installed title is `4e8145dd.app`
 (dec02n 96x48; SHA-256
-`4c12902cc245114cae45cffef042a0a832532ea73fd80a7abd5e4625d0eaad46`); the cfg is
-back to the baseline `N3DS_TEX_GPU_LIMIT=6M` / `N3DS_TEX_GUEST_LIMIT=8M`
-(the 12M/16M pair was only used for the dec02n run). The tree has
+`4c12902cc245114cae45cffef042a0a832532ea73fd80a7abd5e4625d0eaad46`). The tree has
 `tesv_caps_probe.flag`, `tesv_caps_only.flag` and
 `tesv_cell_probe.flag`. No reinstall is needed to resume. The pre-IR8 cfg backup
 is `%APPDATA%\Azahar\sdmc\Skyrim_N3DS.cfg.bak-ir8-20261201-135928`. The old
@@ -2185,11 +2295,14 @@ faulted at `64070040` with `slab_valid=` never printing; 8181 `Present`,
 free=61120` at 32 MiB; `49bf4b2` as-is fails makerom (duplicate
 `SystemModeExt`), and the dedup `dec02c` NCCH/exheader is byte-identical to
 `dec02b`. `dec02d` 136x8 cannot build (libctru `OS_HEAP_AREA` is 96 MiB,
-`TESV_HEAP_MIB > 96` `#error`). The exact host menu deploy is live: `E:\azahar_sd\Skyrim_menu` (root
+`TESV_HEAP_MIB > 96` `#error`). The host menu deploy is `E:\azahar_sd\Skyrim_menu` (root
 `TESV.exe`/flags/DLLs, `Data` junction to `E:\harness_menu_trim\Data`, `ir`
-junction, `Documents` `SkyrimPrefs.ini` with `iSize W=400 H=240`);
-`sdmc:/Skyrim` points there. Cfg is IR8, `N3DS_TEX_GUEST_LIMIT=8M`, target 12,
-swap 32, `N3DS_GUEST_MAP=1`, no sync. The `dec02e` exact-tree run reached
+junction, `Documents` `SkyrimPrefs.ini` with `iSize W=400 H=240`). For the
+Riverwood path, `sdmc:/Skyrim` now points at
+`E:\azahar_sd\Skyrim_riverwood` (trim `Skyrim.esm` 7,324,358 B, nine full
+BSAs, loose trim assets, `sStartingCell=RiverwoodSleepingGiantInn`, 7+2
+archive list). Cfg is IR8, `N3DS_TEX_GPU_LIMIT=12M`,
+`N3DS_TEX_GUEST_LIMIT=16M`, target 12, swap 32, `N3DS_GUEST_MAP=1`, no sync. The `dec02e` exact-tree run reached
 `newlib arena=99864576`, `Present frame=8800 draws=0 refused=17598
 tries=17598`, `release h=504` thread 13, `00876f60` 0, then faulted at
 `64070040`. `dec02g` names the draw refusals: indexed
@@ -2222,7 +2335,10 @@ KiB linear after the 32 MiB pool, drives rehydration and unbound counts to 0,
 and keeps the menu state (`frame=27000 singleton=41e9c850 view=424a1810
 inload=0`); last `frame=27400 draws=77128 refused=16749`, with the remaining
 rejections being 11,328 backend + 5,664 `menu.generic.vs` not the fixed CPU
-transform. No capture file. No run is active.
+transform. No capture file. The Riverwood cell run then reached the first
+measured `cell != 0` (`frame=99125 cell=552078f0`, ws=0, inload=1) and faulted
+at `4275c080` with `[guest] backing nomem ... used=39914603 limit=96468992
+slab_backed=129214606731111928 page=1073741824`; no run is active.
 `%APPDATA%\Azahar\sdmc\Skyrim_N3DS.cfg.ir4-trim` remains prepared for a later
 IR4 test. No menu/frame claim.
 
