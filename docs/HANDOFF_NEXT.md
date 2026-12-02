@@ -3425,3 +3425,18 @@ write shape (likely dp4 into a temp followed by a mov, or c4/c5 rows written
 separately), or bind the vertex TEXCOORD0 as the fallback UV.  Until then the
 shapes drawn with that VS member are refused and the frame stays black behind
 the working text/plan draws.
+
+### Goal update (2026-12-02 ~05:15): real MainMenuCell next
+
+The GFx menu milestone is measured, but the user needs the real MainMenuCell
+(the menu's 3D cell).  The menu tree never loads the master (`cell=0`), so the
+next run uses the FULL tree `E:\azahar_sd\Skyrim` (249,371,467 B master, 9
+BSAs) with the installed dec02n (96x48, 32 MiB page pool, bridge/plan fixes)
+and cfg `TEX_GPU=12M`, `TEX_GUEST=16M`, IR8, target 12, swap 32, map=1.
+The pool removed the old `64070040` OOM, so the normal data path is feasible.
+
+Watch: `release h=504`, `[cellprobe] cell/ws/grid`, `inload`, any
+`MainMenuCell` load line, the first `Guest fault`, io.  Only a real
+`cell != 0` (or an explicit MainMenuCell load line) plus the menu/draws counts
+as the cell milestone.  Door A/B (trim+MainMenuCell vs full master) only after
+the cell path proceeds.
