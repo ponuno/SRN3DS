@@ -24,7 +24,7 @@ param(
     [string]$PilotGen = "",
     [string]$TesvGen = "",
     [string]$Opt = "-O2",
-    [ValidateSet("", "96x8", "96x24", "96x40", "104x16", "120x24", "128x16", "132x12", "136x8")]
+    [ValidateSet("", "96x8", "96x24", "96x40", "96x48", "104x16", "120x24", "128x16", "132x12", "136x8")]
     [string]$MemProfile = "",
     [string]$Isolated = "",
     [switch]$NoClean,
@@ -68,6 +68,9 @@ $memProfiles = @{
 # 96x40: 32 MiB of the linear heap becomes the second guest page pool (the
 # measured 178 MiB region leaves 67 MiB free outside the 96 MiB heap area).
 "96x40"  = @{ Heap = 96;  Linear = 40 }
+# 96x48: same pool, but ~16 MiB of linear stays for citro textures so the
+# GPU-side texture cache stops evicting/needing mid-scene rehydration.
+"96x48"  = @{ Heap = 96;  Linear = 48 }
     "104x16" = @{ Heap = 104; Linear = 16 }
     "120x24" = @{ Heap = 120; Linear = 24 }
     # 178 MiB CIA budget: heap + linear + 34 MiB non-heap == 178.
@@ -79,7 +82,7 @@ $memProfiles = @{
 }
 if ($MemProfile) {
     if (-not $memProfiles.ContainsKey($MemProfile)) {
-        throw "Unknown -MemProfile '$MemProfile'; expected 96x8, 96x24, 96x40, 104x16, 120x24, 128x16, 132x12 or 136x8"
+        throw "Unknown -MemProfile '$MemProfile'; expected 96x8, 96x24, 96x40, 96x48, 104x16, 120x24, 128x16, 132x12 or 136x8"
     }
     $p = $memProfiles[$MemProfile]
     # Pass DEFINES through the environment: make imports environment variables,
