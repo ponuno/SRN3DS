@@ -2660,13 +2660,48 @@ tex_guest=10694152 swap_compressed=33552166`. The lock fix worked (no
 `0xceb2c0`/garbage vtable), but 12M still leaves only 2.17 MB free and the
 cell hits the `0xce0110` null.
 
-8M run (one variable): `N3DS_TEX_GUEST_LIMIT=8M`, budget 128, TEX_GPU=16M,
-release on, swap 1/32/12, IR4, map=1, `N3DS_MEM_EVERY=2000`,
-`TESV_FAULT_REGS=1`; same Riverwood tree/INI. Run active:
-`bsa_dec02z_riverwood_texg8_14400`, 14,400 s. Boot window 25 min; cell at
-~frame 99k. Report at 94k/99k/fault: newlib used/free, `tex_guest`/
-`tex_evictions_gpu`, `swap_compressed`, `budget_trim_short`, `refused`,
-cell/ws/inload, first fault with registers.
+8M run (one variable, `bsa_dec02z_riverwood_texg8_14400`, same app/tree/INI,
+budget 128, TEX_GPU=16M, release on, swap 1/32/12, IR4, map=1,
+`N3DS_MEM_EVERY=2000`, `TESV_FAULT_REGS=1`) is measured: **8M does not clear
+the shortfall and does not buy the cell any usable guest headroom.**
+
+Boot/first Present normal; 5-min rate 9,100 frames = 1,819.7 f/min.
+
+| frame | newlib used / free | tex_guest | tex_evictions_gpu | swap_compressed | refused | cell / ws / inload |
+|---|---|---|---|---|---|---|
+| 92,000 | 56,706,648 / 1,030,568 | 2,057,504 | 0 | 27,560,420 | 0 | 0 / 0 / 1 |
+| 94,000 | 56,571,032 / 1,166,184 | 2,057,504 | 0 | 27,443,739 | 0 | 0 / 0 / 1 |
+| 98,000 | 56,531,584 / 1,213,824 | 2,057,504 | 0 | 27,377,970 | 0 | 0 / 0 / 1 |
+| 99,044 | — | — | — | — | 0 | `552078f0` / 0 / 1 |
+| 99,761 fault | 98,155,616 / 2,356,128 | 7,690,016 (peak 8,384,352) | 317 | 33,554,051 | 3,064 | `552078f0` / 0 / 1 |
+
+`budget_trim_short=0` throughout. `tex_gpu_peak=16,769,024`, `tex_guest_peak=
+8,384,352` (both limits saturated). The cell load wave still allocates ~41.6 MB
+(`56.5 MB -> 98.2 MB` newlib between 98k and fault) and faults at frame
+99,761:
+
+```text
+Guest fault at 00cdd3c0: IR container: cache error (sdmc:/Skyrim/ir/tesv.irc)
+[thread] id=11 start=00a4b4a0 terminated without returning
+```
+
+No `[guest] regs`/`ret[]` pair: this is an emulator-side IR-container failure,
+not a guest-memory fault. The same run shows a GPU-side churn storm first:
+`tex_evictions_gpu=317`, `tex_store_reallocs=91`
+(`realloc_nondiscard=91`), 2,872 `rehydration requires a MANAGED CPU store`
+lines, and one `[d3d9] D3D9: COM object table exhausted (8192 objects)` with
+`d3d9_obj_live=8192` at fault. `irc_records=255` (steady state 256) at the
+fault. The run also stalls ~6 min right at the load boundary (frame 99,000 at
+22:29:31 -> 99,100 at 22:35:31), then `refused` climbs 0 -> 3,064.
+
+Interpretation: shrinking `TEX_GUEST` 12M -> 8M moves ~4 MB of texture state
+into GPU eviction + managed-store reallocation churn instead of newlib
+headroom (free is still 1.2 MB before the load, 2.36 MB at the fault). The
+2.17 MB shortfall is not a texture-budget problem; it is the cell's ~42 MB
+allocation wave. 8M is retired as a lever.
+
+Evidence: `build_azahar/20261202-212201-bsa_dec02z_riverwood_texg8_14400/`
+(`dec02z_texg8_ir_cache_fault_stderr.log`, 4,445,761 B; `present_trace.txt`).
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
