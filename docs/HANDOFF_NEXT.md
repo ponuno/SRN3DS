@@ -5,17 +5,25 @@ Read this first, then `docs/HANDOFF.md` (current-state section),
 
 ## Continuation 2026-12-02 (later, after dec02t): IR arena bound + swap table to linear
 
-First periodic device tag (dec02t frame=70000, pre-cell, sp8 fix working):
+First periodic device tag (dec02t frame=70000, pre-cell, host-context SP fix working):
 
 ```
 guest_used=38018155 guest_peak=39648363
 newlib_used=79399280 newlib_free=3040912 newlib_arena=82440192
 irc_bytes=1706888 irdec_bytes=19922944 irdec_blocks=89293
 tex_guest=1576840 tex_gpu=7452928 tex_store_released=1485628
+tex_store_reallocs=7 tex_store_realloc_nondiscard=7
+tex_evictions_gpu=0 linear_fail_n=0
 bsa_resident=1769236 bsa_index=1467448
 swap_compressed=20017704 swap_ratio_pct=219
 d3d9_obj_table=1802240 d3d9_device=1453128
 ```
+
+This tag also validates the MANAGED-store release on device: `tex_guest` is
+only 1,576,840 B (not the 16 MiB cap), `tex_store_released=1,485,628` with just
+7 reallocations, `tex_gpu=7,452,928`, `tex_evictions_gpu=0` and
+`linear_fail_n=0`.  The init `newlib_used=18,753,768` matches the COM-table
+prediction (18,753,704 plus the 64 B of new Texture policy fields).
 
 ### IR cache: the budget is per arena, but a global-liveness flush kept two
 
@@ -170,7 +178,9 @@ offset 4208).  Any overflow of `slabs[]` would hit `count/used/limit` first,
 and those are the sane fields.  `guest_dump_slab_map()` now also prints a
 32-bit-only check line (`sp8=`, `used_le_limit=`, `slab_backed_le_used=`, ...)
 plus `slab_backed_words=hi:lo`, so the next log can distinguish bad data from a
-bad 64-bit print without relying on `%llu`.
+bad 64-bit print without relying on `%llu`.  Correction from dec02t: `sp8` is
+the C frame pointer mod 8 and is normally 4 on this ABI, so 4 is expected; the
+six invariant flags are the signal (all 1 in dec02t, with sane aggregates).
 
 `GuestSwapStats` (ILP32, now with the table fields) is 136 B: `pages_out` 0,
 `pages_in` 8, `pages_dropped` 16, `bytes_out` 24, `bytes_in` 32,

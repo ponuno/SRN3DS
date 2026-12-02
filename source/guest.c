@@ -629,11 +629,13 @@ void guest_dump_slab_map(GuestMemory *m, FILE *f) {
     fprintf(f, "[guest] map slab_backed=%llu\n", (unsigned long long)m->slab_backed);
     fprintf(f, "[guest] map meta=%zu\n", m->slab_meta);
     fprintf(f, "[guest] map swap=%d\n", m->swap ? 1 : 0);
-    /* Alignment/invariant self-check.  A 4-mod-8 host SP breaks AAPCS 64-bit
+    /* Invariant self-check.  A 4-mod-8 host-context SP broke AAPCS 64-bit
      * varargs (newlib va_arg aligns the register-save pointer up by 4), which
      * made every %llu above read a shifted word while every 32-bit field stayed
-     * sane.  These comparisons use no 64-bit formatting: if they are all 1 and
-     * sp8=0, any odd-looking 64-bit value above is a print artifact, not data. */
+     * sane.  The `sp8` value is the C frame pointer mod 8 (normally 4 on this
+     * ARM ABI), NOT the incoming SP; the six flags are the signal.  They use no
+     * 64-bit formatting: if all are 1, an odd-looking 64-bit value above is a
+     * print artifact, not data. */
     {
         unsigned sp8 = (unsigned)((uintptr_t)__builtin_frame_address(0) & 7u);
         int count_ok = m->count <= GUEST_MAX_REGIONS;
