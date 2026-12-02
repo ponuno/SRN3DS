@@ -771,7 +771,7 @@ static int walk_vs(const uint32_t *code, size_t words, D9MenuShaderMatch *out,
             ++dumped;
             fprintf(stderr, "[menu-vs] unsafe #%u words=%zu uvgen=%d color_swap=%d\n",
                     dumped, words, uvgen, color_swap);
-            for (size_t k = 0; k < words && k < 96u; ++k)
+            for (size_t k = 0; k < words && k < 192u; ++k)
                 fprintf(stderr, "%s%08x", k ? " " : "[menu-vs]   ",
                         (unsigned)code[k]);
             fprintf(stderr, "\n");
