@@ -760,8 +760,25 @@ static int walk_vs(const uint32_t *code, size_t words, D9MenuShaderMatch *out,
      * visible 2D path is executable only when position0/texcoord0/color0 are
      * the fixed transform the COM core already performs; normal and color1
      * work is then provably off that path. */
-    out->backend_cpu_safe = (uint32_t)vs_cpu_safe(code, words, &uvgen,
-                                                  &color_swap);
+    uint32_t cpu_safe = (uint32_t)vs_cpu_safe(code, words, &uvgen,
+                                              &color_swap);
+    if (!cpu_safe) {
+        /* Bounded diagnostic: dump the refused member's vs_3_0 tokens so the
+         * texcoord/colour write shape can be extended in vs_cpu_safe()
+         * offline (measured refusal: "member is not the fixed CPU transform"). */
+        static unsigned dumped;
+        if (dumped < 4u) {
+            ++dumped;
+            fprintf(stderr, "[menu-vs] unsafe #%u words=%zu uvgen=%d color_swap=%d\n",
+                    dumped, words, uvgen, color_swap);
+            for (size_t k = 0; k < words && k < 96u; ++k)
+                fprintf(stderr, "%s%08x", k ? " " : "[menu-vs]   ",
+                        (unsigned)code[k]);
+            fprintf(stderr, "\n");
+            fflush(stderr);
+        }
+    }
+    out->backend_cpu_safe = cpu_safe;
     out->backend_uvgen = (uint32_t)uvgen;
     out->backend_color_swap = (uint32_t)color_swap;
     return 0;
