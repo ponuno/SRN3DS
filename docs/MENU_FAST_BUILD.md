@@ -2226,7 +2226,43 @@ d3d9_device=1440840 d3d9_surface=0
 
 `newlib_used` is **18,753,704** (down from 30,222,504 in dec02q), a saving of
 **11,468,800 B**, exactly the object-table prediction. `d3d9_obj_table=1802240`
-(1.72 MiB), `obj_slot=220`. The cell/OOM lines are pending.
+(1.72 MiB), `obj_slot=220`.
+
+The cell pointer `552078f0` appeared again at frame 98973 and the run faulted
+immediately at `42cb0fa0` (previous dec02q fault: `4275c080`). The `mem tag=fault`
+was emitted but its aggregate fields are corrupted; the sane newlib line is
+`[guest] newlib arena=93880320 used=89838024 free=4042296`.
+
+```text
+[cellprobe] frame=98973 holder=541d4ce0 cell=552078f0 ws=00000000
+            grid=551e41c8 singleton=00000000 view=00000000 inload=1 latch=0
+Guest fault at 42cb0fa0: guest memory backing failed: out of memory
+[thread] id=13 start=00a4b4a0 terminated without returning
+        (Guest fault at 42cb0fa0: guest memory backing failed: out of memory)
+[guest] map used=41946219
+[guest] map limit=96468992
+[guest] map slab_backed=17179869184
+[guest] map meta=4709483
+[guest] map swap=1
+[guest] map swap_out=17179869184
+[guest] map swap_in=17179869184
+[guest] map swap_live=17179869184
+[guest] map resident=17179869184
+[guest] map target=17179869184
+[guest] newlib arena=93880320 used=89838024 free=4042296
+```
+
+The 32 MiB step was sane (`used=33556331`, `slab_backed=24498176`,
+`meta=3999595`, `target=3072`); the 40 MiB step already has
+`slab_backed=17179869184` (16 GiB), and the 45.57 MB step
+`slab_backed=48525378028830720`. The full `mem tag=fault` is corrupted the same
+way (`newlib_used=385851375107101128`, `have_newlib=0`,
+`tex_guest=18620126341506792`, `d3d9_obj_table=7740561865559304`), so the
+texture/object counts in that tag are not usable. `CreateTexture=77`,
+render-target exhausted 0, rehydration 0, unbound 0; last `Present
+frame=98900 draws=212306 refused=5364 tries=217670`; io=60.7 MiB. No cell claim
+beyond the measured pointer. Full log:
+`build_azahar\20261202-072227-bsa_dec02s_riverwood_objfix_14400\dec02s_objfix_fault_stderr.log`.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
