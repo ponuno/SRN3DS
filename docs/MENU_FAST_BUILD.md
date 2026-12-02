@@ -2583,9 +2583,15 @@ At host ~79 min the run was at frame 1400; the full-diag run later reached
 frame 3800 (41 Present lines), about 7x slower than dec02w, so it was stopped.
 The cfg now keeps only `TESV_FAULT_REGS=1` (PC_RING/PC_HIST/IP_WATCH
 removed); run `bsa_dec02x_riverwood_budget128_regs_14400`, budget 128, 4 h.
-The first-5-min rate check is pending; if it is still ~200 frames/min, the
-slowness is not the ring/hist and the budget-128 cell attempt needs a shorter
-path. The cell/fault is pending.
+The first-5-min rate check found **0 Present lines**; at ~40 min host the
+regs-only run is still `frames=0`, `ip=00a58d0d`, `last_call=ff00012c`
+(`inside=kernel32.dll!FindNextFileA`), io=6.1 MiB, no cellprobe. The
+full-diag run at least reached `Present frame=3800` (41 lines); with only
+`TESV_FAULT_REGS` there is no Present at 40 min. **The slowness is not the
+ring/hist** — the init/file-I/O path is the bottleneck, consistent with the
+`FindNextFileA`/low-io stall. The budget-128 cell attempt needs a shorter
+path rather than burning the evening. Log archived at
+`build_azahar\20261202-155747-bsa_dec02x_riverwood_budget128_regs_14400\budget128_regs_stopped_stderr.log`.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
