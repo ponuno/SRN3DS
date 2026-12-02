@@ -109,6 +109,9 @@ typedef struct {float x,y,z,dx,dy,dz,r,g,b,a;} D9CubeVertex;
 /* Three texcoords per vertex: the TEV kernels read T0/T1/T2 for the
  * centre/-tap/+tap samples, exactly like the reference blit shader. */
 typedef struct { float x, y, z, u0, v0, u1, v1, u2, v2; } SrVertex;
+/* Native texture handle.  Declared before D9Citro so the 1x1 white sampler
+ * created in d9_citro_open can use it. */
+typedef struct {C3D_Tex tex;unsigned levels,format;} NativeTex;
 
 struct D9Citro {
     C3D_RenderTarget *target;
@@ -546,7 +549,6 @@ void d9_citro_close(D9Citro *c){
             g_vram.live>>10,g_vram.peak>>10,g_vram.failures);
     C3D_Fini();free(c);
 }
-typedef struct {C3D_Tex tex;unsigned levels,format;} NativeTex;
 typedef struct {C3D_Tex tex;C3D_TexCube cube;unsigned edge,levels,format;} NativeCube;
 typedef struct {
     C3D_RenderTarget *target;

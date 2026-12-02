@@ -7,14 +7,53 @@ is built with `tools/build.ps1 -Mode tesv -MemProfile 96x24`: it boots the real
 `TESV.exe` under the lifted x86 runtime and runs the engine's own startup,
 menu and cell-load code. The SD tree follows `docs/CIA_INSTALL.md` section 4.
 
-**Measured status (2026-12-01 22:30):** the `0x649820` "stall" was a time-window
-artifact. In the 3600 s run (process continued past the budget) the device
-traverses `0x649820` → `0078a0a0` → `00690f90` → `008e1950` → `00691410` →
-`00699960` → `00699100`, and posts `release h=504` from thread 9. `0x649820`
-costs **4232 s (~70.5 min)**, about 25x the host no-cap run. After the pool
-start the run faults at `004b6560` with guest backing OOM. 3047 `Present` lines,
-last `frame=304400 draws=0 tries=0`; `[cellprobe]` `holder=541d4a10 cell=0
-inload=1`; io=35.6 MiB. No menu/frame is claimed.
+**Measured status (2026-12-02 00:15):** `dec02b`'s newlib arena is
+68,304,896 B (65.1 MiB) and full at 32 MiB of guest pages. The application
+region is **already 178 MiB**: the RSF has had `SystemModeExt : 178MB` since
+`c82015a`, `build_cia.ps1` refuses an RSF without it, and the deduplicated
+`dec02c` NCCH/exheader is byte-identical to `dec02b` (`4f97f939…` /
+`e4dcbd36…`). `dec02c` as-is fails makerom with a duplicate `SystemModeExt`.
+So the 65.1 MiB arena is the 96x24 leftover after heap/linear/non-heap
+reservations, not a 96 MB exheader. The dedup `dec02c` run confirmed the same
+`newlib arena=68304896 used=68243760 free=61136` at `map step used=32 MiB`; it was stopped after the arena line. `dec02d` 136x8 cannot build
+(libctru OS_HEAP_AREA is 96 MiB, `TESV_HEAP_MIB > 96` is a compile `#error`);
+the trim tree + IR4 cfg are prepared but not applied. `dec02e` (96x8) also gave 68,304,896. The exact
+host menu deploy (`Data` junction to `harness_menu_trim`, 7.3 MB master, loose
+`interface`) breaks that ceiling: `newlib arena=99864576`, `Present frame=8800
+draws=0 refused=17598 tries=17598`, `release h=504` thread 13, but `00876f60` 0
+and a `64070040` OOM after the draw attempts. `dec02g` names the refusals:
+indexed `compact_ready=0 isz=0 count=3012 n=10038 prims=3346`; TEV
+`plan_ver=0xffff0300 stages=4 textures=0 native=0`; the fault is a 59-page /
+236 KiB bridge at `64070040`. `dec02h` (menu-fixed) then produced real draws:
+first `frame=2 draws=1`, last `frame=21100 draws=21099 refused=21099
+tries=42198`; `00876f60` 0 and `singleton=0`, so the menu is not up. `dec02f`
+reports `region=178 MiB free=67 MiB n3ds=1 heap=96 MiB linear=8 MiB`, so the
+`64070040` bridge failure is fragmentation at the ~96 MiB heap, not total RAM.
+`dec02i` (96x40) then allocates `guest page pool 32 MiB at 0x1460a000`; the
+`64070040` address becomes only a served 59-page bridge with **no guest fault**,
+and draws continue (`frame=6700 draws=6699 tries=13398`), but the indexed
+refusal still appears. Later the cellprobe reaches the menu state:
+`frame=22500 ... singleton=41e9c850 view=424a0c10 inload=0`,
+`Present frame=22600 draws=22598 refused=25037 tries=47635`; `00876f60` is still
+0. `dec02j` gives the shape state `c=1/2/1 a=2/2/1 uv=0 t=0x0 second=1`.
+`dec02k` (untextured fixed-function plan) then removes the indexed refusal:
+`indexed refusal` 0, `frame=28600 draws=57195 refused=20296` (draws now exceed
+refused), menu state still `singleton=41e9c850 view=424a1810 inload=0`.
+Remaining refusals are TEV stage 0 `c2` absent + unbound texture stage. No
+capture file appeared. `dec02l` then passes the TEV constants: `indexed refusal`
+0, `menu draw refused` 0, `menu TEV refusal` 0, and the last seen
+`frame=24500 draws=54388 refused=2696` with the menu state still
+`singleton=41e9c850 view=424a0c10 inload=0`. Only 2,762 unbound-texture pixel
+plans and one `rcp` shader rejection remain. `dec02m` (white sampler) removes
+the unbound-texture line but replaces it with 29,062
+`SetTexture: 2D texture rehydration inside BeginScene/EndScene is not
+implemented` and 29,065 backend rejections (`frame=24200 draws=24199
+refused=31197`), so it is a negative result. `dec02n` (96x48, TEX 12M/16M,
+32 MiB pool) removes the rehydration line entirely (`0`) and keeps the menu
+state (`frame=27000 singleton=41e9c850 view=424a1810 inload=0`), with
+`frame=27400 draws=77128 refused=16749`; the remaining rejections are 11,328
+backend + 5,664 `menu.generic.vs` not the fixed CPU transform. No `00876f60`
+claim.
 
 **This is NOT the `menu_frame`/PICA diagnostic harness.** The artifact formerly
 called "fast menu" (`Skyrim_N3DS_menu_frame_fastmenu*.3dsx`/CIA) is
@@ -226,6 +265,30 @@ unresolved-import list), not a menu frame. The harness result is not used here.
 | dec01v (HEAD 5f448c1) | 1,801,664 B, SHA-256 `abf58def8073be7fc48889cc99ab977ca79946f6b65660e68d7c0b99b3ee5088` | `67ec579a.app`, 1,772,032 B, SHA-256 `becd6525c1444a03aa259235b1c5e3a667869d8b123ab00de4b98f3e7a62761d` | ELF 14,669,432 B, SHA-256 `22de56df7f05c1d45831a73c677b559f2f355a42e2d655ee3e54d1195cd036c1`; built 20:04:44; source `cda4716e…` |
 | dec01x (HEAD 4754bf0) | 1,802,176 B, SHA-256 `7287434bbe702285a115524da3d241492d2b51c1a6c4fef467b563cf2bc6a5fd` | `5449038e.app`, 1,772,544 B, SHA-256 `f1ede0f9b9b96ca83978b03d325a0d6c9f76f6ba52867e839a404b31e955537f` | ELF 14,675,016 B, SHA-256 `1b7796942abc2ff241b6e427647b0d401dff647763ab57861a02d5aaf01fbb60`; built 20:24:12; source `0b541edc…` |
 | dec01y (HEAD d035c9c) | 1,802,176 B, SHA-256 `e5b572cd8acbc57acdd126a5abf32354154490a4b1fe677f6624e2fc126ab903` | `532c3c1b.app`, 1,772,544 B, SHA-256 `ec2e9c8623ff4fd15a2e5680f7ef2b22f408d61f3eaae3cd9002601183bd0464` | ELF 14,675,012 B, SHA-256 `0477f12384e6888468380776f30f34e2cbcc7a5ef464a96f9ac790e28938f094`; built 20:41:09; source `92cb8994…` |
+| dec01z (HEAD 29235db) | 1,802,688 B, SHA-256 `3162c8f6bd45c5b5c835fe8b8852bf2943a515c6520bc792f0056bb98cf72d19` | `0fbc0e7a.app`, 1,773,056 B, SHA-256 `c6439c8bb0017cd5ea38f39ceb581985d089c163297985b906715804e1bf08e5` | ELF 14,676,348 B, SHA-256 `8c1005b514ce1b5104be08a7b241a89f388b33286a03a7a101a57d9fccc33826`; built 22:02:19; source `8f821250…` |
+| dec02a (HEAD 825fb05, packaged only) | 1,802,688 B, SHA-256 `65bf73b6d318329da9d150c3f61bc3999b4b32743e0b6cde64d3ac3ec6def90f` | not installed | ELF 14,678,640 B, SHA-256 `a374637ecb7a5f857c24c7e93166018a66fb235f2d7f1acff6888d64f08ca969`; built 22:27:33; source `b2bf067f…` |
+| dec02b (HEAD 5be1002; source same as dcd4fde) | 1,803,712 B, SHA-256 `0f4912901396c77f37633acc6fe0c5612e1e360a9a01ef9276b8c1021b3d844a` | `506f1a8e.app`, 1,774,080 B, SHA-256 `4f97f93967818a4290c92b822faff059c0c9fc4420d7e86e97fe54bbfb62fe25` | ELF 14,686,096 B, SHA-256 `45355b114e7b507de87e248d177cbb12dbdca776bb8f4b6d4b01da118f94f536`; built 23:52:24; source `01e8a577…` |
+| dec02c (HEAD 49bf4b2, dedup RSF) | 1,803,712 B, SHA-256 `053fed1347ebd108a03adc3a1cd783ae2281b858d27df322d5ec61d6a271c975` | `2dfe2eef.app`, 1,774,080 B, SHA-256 `4f97f93967818a4290c92b822faff059c0c9fc4420d7e86e97fe54bbfb62fe25` | ELF 14,686,096 B, SHA-256 `fbf53d67b294ffdaa126f73fc51eda5f7b3760da593c17ac94ce14fa9522ad4b`; built 00:09:05; source `01e8a577…`; dedup RSF `9a1e0bf2…`; NCCH/exheader identical to dec02b |
+| dec02d (HEAD 62eb0cd, 136x8) | not built | not installed | `#error` in `tesv_slice_main.c:68`: libctru `OS_HEAP_AREA` is 96 MiB; `TESV_HEAP_MIB > 96` is rejected. 136x8 is .3dsx-only; CIA profiles are 96x24/96x8. |
+| dec02e (HEAD f69033b, 96x8) | 1,803,712 B, SHA-256 `3b7c217050cbe901668489add34e523b508e16d974f156ecb413973094415a69` | `36f13b9c.app`, 1,774,080 B, SHA-256 `4427b49973d9daadf96243d6edce233f58088b0d7b05bad94511e79712d58ed4` | ELF 14,686,096 B, SHA-256 `3d8b9a24d526920c8851b250e7d80dfadc97ed71c2f3a405fe8751e131d5e8ee`; built 00:24:30; source `01e8a577…`; defines `96x8` |
+| dec02f (HEAD bbcda66; tree 8d45c48, 96x8 diagnostic) | 1,803,712 B, SHA-256 `6f999f611597ca74b354a15c7720c882ed724945d209c74329df0bf42b6b0f8f` | `2dea35ea.app`, 1,774,080 B, SHA-256 `a45d42ea7ec548f5c96cf80b693aa9e78d6040d775dc9dad925855fd2ccef8b2` | ELF 14,686,800 B, SHA-256 `7be184a8e36f23288a6e98ff2f904c00c5da6b43bddb9e26828d2539c47204df`; built 00:35:37; source `0c70e65f…`; adds `[mem] region=…` |
+| dec02h (HEAD 4ba892d, 96x8 menu-fixed) | 1,805,248 B, SHA-256 `ab0e38affb68ad1038a2f162fc3caf84f1fce6a9b34e7ec14b9b4dbe9ceb7f98` | `3e09580f.app`, 1,775,616 B, SHA-256 `64f60c53b6f2f29ce8af13faecd5c0100362e14faa71ea076ad24e6dcc70a731` | ELF 14,702,788 B, SHA-256 `2b32da348e0ec7404bea22d2b23c84737dc0f15d0fb8f837518e644b1918e4ec`; built 01:59:30; source `f3d3e05c…` |
+| dec02i (HEAD abd4bec, 96x40 second pool) | 1,806,784 B, SHA-256 `73d3cc507673c943509f20b75893abb073b32770539b9ba929cd8552ecd80fa2` | `2a670403.app`, 1,777,152 B, SHA-256 `8f7b6b53110def6b41915256ec58fa29867a3bfbb48870a6c247300da4beb2da` | ELF 14,714,548 B, SHA-256 `f0a224e3ce70f932a558231cce9a5059d6dc24e27369924ee97f90ef713f63d5`; built 02:18:50; source `8f8da180…`; defines `96x40` |
+| dec02j (HEAD bfe92f6, 96x40 diagnostic) | 1,806,784 B, SHA-256 `e0a4e07af859085cccf9f79aaf291fc60539ea785518ce67d7792e77e5948fb6` | `324a6f41.app`, 1,777,152 B, SHA-256 `b82707a9cd930f9f5cefe475d1d7c5d8ccd995734921f962a817739879a1a7cc` | ELF 14,708,464 B, SHA-256 `e59b5573d07637f550719f82797e6672075e6d7b357ff9ccbb626fa7b2c1ea71`; built 02:32:53; ELF contains the state fields |
+| dec02k (HEAD 5d06861, 96x40 untextured menu plan) | 1,806,784 B, SHA-256 `bcf35dd8d690e84521eff376eb8b9e5b6d60e9bd2b56442ae9fb43d150aec50c` | `46d0092f.app`, 1,777,152 B, SHA-256 `bbfae68d7ccc422a4501887c5f3cc3c392b4b2a9da314911365f007c92e33124` | ELF 14,708,760 B, SHA-256 `f69c4cfcd7ba3299c7e617499477e2d4e9b2a75b1c77e839f7e28f913247d979`; built 03:05:01; source `8b516f94…` |
+| dec02l (HEAD 27eda64, 96x40 TEV constants) | 1,806,784 B, SHA-256 `d94b9ca5a30da61627cb73485feb39e30685fe7d787484108bf57f6c959ba586` | `56133873.app`, 1,777,152 B, SHA-256 `9c12729cea1d3b651148c12d17e9a7361cce238eaf4232db7ff4a7997dff9a03` | ELF 14,708,768 B, SHA-256 `7a2da9b5e4ddf346bde3caaefe443584103c6d817b47089a0306cb6ef0eb0e4a`; built 03:29:14; source `61d8540b…` |
+| dec02m (HEAD 5cfe775 + decl fix, 96x40 white stage-0) | 1,807,296 B, SHA-256 `79673d36a6444d4254d6f8229480bb55b5abf5bd9a3c2b6c08b02a4e79886878` | `65527e37.app`, 1,777,664 B, SHA-256 `a712a18e2b9773fbc7f8e796ffc73f68250a0b8f86b4504a43e04196667a2465` | ELF 14,709,768 B, SHA-256 `f9bdebee76141941a0e24d5ef91b03262b2670d17f987e94839fe5ac47be5c00`; built 03:57:24; source `3e27c305…`; local typedef-order build fix; negative (rehydration) |
+| dec02n (HEAD 6eeaba5, 96x48 white + TEX 12M/16M) | 1,807,296 B, SHA-256 `6fd900c2616fd3ff309ea49ddab81610fbf45f29a3fbc2ae3b8c546e206fe9fa` | `4e8145dd.app`, 1,777,664 B, SHA-256 `4c12902cc245114cae45cffef042a0a832532ea73fd80a7abd5e4625d0eaad46` | ELF 14,709,768 B, SHA-256 `3247def73fe94bb29cc71e0c6535d6087eb08b935bd8036e7fb9210fe1278754`; built 04:19:22; source `3e27c305…`; defines `96x48`; pool linear_free 14809 KiB; rehydrate 0; frame=27400 draws=77128 refused=16749 |
+| dec02g (HEAD 5c001da, 96x8 diagnostics) | 1,805,248 B, SHA-256 `ba64eeef57ff4fab5decb0b0c5806a435af03955f9b665f70f9a9b6683895310` | `7bfd1975.app`, 1,775,616 B, SHA-256 `e1eca9a2aa1396f62aeaae1ceacf7fcfbf68ec670e1d530e3df9926236c4a4a3` | ELF 14,696,396 B, SHA-256 `e3ad162cec67111103c35bf0e04ccf02db93394619519c27cf03eb6d48620547`; built 01:38:59; source `fbc535d4…` |
+| dec02e trim, 96x8/TEX8M | running | 0 | 0 | 7.3M master, 3 BSAs, ir/Plugins/Prefs; first 640x480 renderer fail fixed; second run arena 65,396,736 at 32 MiB, no fault yet |
+| dec02e exact menu deploy | stopped (fault) | 0 | 0 | arena 99,864,576; Present 8800 draws=0 tries=17598; 00876f60 0; release 504 thread13; fault 64070040 thread13; 16-bit/TEV refusals |
+| dec02g exact menu diagnostics | stopped (fault) | 0 | 0 | indexed `compact_ready=0 isz=0 n=10038`; TEV `ps_3_0 textures=0 native=0`; bridge 59p/236K at 64070040; 00876f60 0; Present 5200 draws=0 tries=10397 |
+| dec02h exact menu, menu-fixed | stopped (fault) | 1 | 0 | first draw `frame=2 draws=1`; last `frame=21100 draws=21099 tries=42198`; 00876f60 0, singleton 0; fault 64070040 after first draw |
+| dec02f region probe | **pass** | 0 | 0 | `region=178 free=67 n3ds=1 heap=96 linear=8`; first arena 36,417,536 |
+| dec02i 96x40 second pool | running | 1 | 0 | pool 32 MiB at 0x1460a000; 64070040 served bridge 59p, no fault; draws frame=2..6700 (6699), try 13398; indexed refusal still; 00876f60 0 |
+| dec02j 96x40 state line | **pass** | 1 | 0 | `c=1/2/1 a=2/2/1 uv=0 t=0x0 second=1`; menu state frame=26500; draws 26798/refused 41759 |
+| dec02k 96x40 untextured plan | running | 1 | 0 | indexed refusal 0; frame=28600 draws=57195 refused=20296; menu frame=28000; remaining TEV c2/texture-stage refusals; no capture file |
+| dec02l 96x40 TEV constants | running | 1 | 0 | c2/menu draw refused 0; frame=24500 draws=54388 refused=2696; menu frame=22000; 2762 texture-stage unbound + 1 rcp; no capture |
 | fast tree | — | same `26b94e31.app` (no reinstall) | Data: 73,489 files, 7,543,692,767 B; `Skyrim.esm` 7,324,358 B, SHA-256 `f7b6025a720475013bce4f2e521948035ceb3b05516037e58e936afe707d0084` |
 
 The fast tree uses the loose `E:\harness_loose_ok2\Data` copy, the trimmed
@@ -1448,6 +1511,495 @@ io=35.6 MiB.
 Note: the init at `t=5641 s` is beyond the 3600 s wall budget; the process was
 allowed to continue, so the 3600 s budget alone is not enough to reach it.
 
+### BSA tree, dec01z, slab guard + OOM (7200 s)
+
+Cfg: IR8, `N3DS_GUEST_TARGET_MB=12`, `N3DS_SWAP_BUDGET_MB=32`,
+`TESV_DUMP_AFTER_MS=300000`, no sync key.
+
+The 2-hour run reached the init and pool post, then the `0x64070040` bridge OOM:
+
+```text
+[swap] enabled: compressed_budget=32 MiB resident_target=12 MiB
+[sync] release h=504 count=1 thread=9 caller=00a59851
+Guest fault at 64070040: guest memory backing failed: out of memory
+[thread] id=9 start=00a4b4a0 terminated without returning (Guest fault at 64070040 ...)
+```
+
+`slab_valid=` **0 occurrences**: the new slab-pointer guard did not fire, and
+there was no `[guest] backing nomem: calloc ...` line. The fault is the
+contiguous host bridge allocation at `0x64070040`, not a slab pointer.
+
+Final counters:
+
+```text
+[d3d9] Present: frame=817800 draws=0 refused=0 tries=0 rc=0x0
+[cellprobe] frame=817500 holder=541d4a10 cell=00000000 ws=00000000
+            grid=5483c350 singleton=00000000 view=00000000 inload=1 latch=0
+[menu] enter 00876f60 -> 0
+[menu] name=1d20fd84 len=24 "Interface/KinectMenu.swf"   (last name line)
+io=36.6 MiB; frames=817882 draws=0 tries=0
+```
+
+StartMenu 0; no menu/frame is claimed. The next fix targets the bridge
+allocation with page-chunked zeroing/native memset/memcpy.
+
+### dec02b: newlib arena is the 96x24 leftover, not a 96 MB exheader
+
+`dec02b` (page-chunked heap/native memset, `N3DS_GUEST_MAP=1`) was stopped after
+~2 min once the decisive lines appeared:
+
+```text
+[guest] map step used=8 MiB
+[guest] newlib arena=36417536 used=36341520 free=76016
+[guest] map step used=16 MiB
+[guest] newlib arena=43909120 used=43896936 free=12184
+[guest] map step used=24 MiB
+[guest] newlib arena=52314112 used=52301960 free=12152
+[guest] map step used=32 MiB
+[guest] newlib arena=68304896 used=68243776 free=61120
+```
+
+The arena is 68,304,896 B (65.1 MiB) and full at 32 MiB of guest pages.
+
+`49bf4b2` cannot be built as-is: `tools/cia/template.rsf` already has
+`SystemModeExt : 178MB` (line 93, added in `c82015a`; `build_cia.ps1` refuses an
+RSF without it), and the new line is a duplicate:
+
+```text
+[RSF ERROR] Item 'SystemModeExt' is already set
+makerom failed (exit -4)
+```
+
+The deduplicated `dec02c` build produces an NCCH **byte-identical** to
+`dec02b` (`4f97f939…`), and the exheader SHA-256 is also identical
+(`e4dcbd36…`, flags `00 03 00 00 00 00 10 00`). The run confirms it: the first
+arena line is the same 65.1 MiB, not ~96 MiB:
+
+```text
+[guest] map step used=32 MiB
+[guest] newlib arena=68304896 used=68243760 free=61136
+```
+
+So the 178 MiB region was already requested in `dec02b`; the 65.1 MiB arena is
+what remains after the 96 MiB heap / 24 MiB linear / non-heap reservations.
+Changing the exheader cannot raise it; the lever is the 96x24 memory profile
+(heap/linear) or the newlib arena placement. The `dec02c` run was stopped after
+the arena line; its bridge-fix portion is subsumed by the next test.
+
+### dec02d: 136x8 CIA is impossible (libctru 96 MiB heap area)
+
+`build.ps1 -MemProfile 136x8` fails at compile time:
+
+```text
+source/tesv_slice_main.c:68:2: error: #error "libctru OS_HEAP_AREA is
+0x08000000..0x0E000000 = 96 MiB; a larger __ctru_heap_size fails
+svcControlMemory in __system_allocateHeaps before main (svcBreak at prefetch
+abort). Use 96x24 for the CIA and 96x8 for a .3dsx."
+```
+
+The `136x8` entry in `build.ps1` is not CIA-buildable; the 3DS/CIA heap is
+capped at 96 MiB. No ELF/CIA was produced, so nothing was installed or run.
+
+Prepared fallback (not run, live state untouched):
+
+- `E:\azahar_sd\Skyrim_trim` — hardlinks to `TESV.exe`, the DLLs/flags,
+  `Data\Skyrim.esm`, `Data\Skyrim - Shaders.bsa`, `Skyrim - Interface.bsa`,
+  `Skyrim - Misc.bsa`, `Data\Video\BGS_LOGO.BIK`.
+- `Skyrim.ini` in the trim root, `Documents\My Games\Skyrim\Skyrim.INI` and
+  `LocalAppData\Skyrim\Skyrim.ini` all set to
+  `sResourceArchiveList=Skyrim - Shaders.bsa, Skyrim - Interface.bsa, Skyrim - Misc.bsa`
+  and empty `sResourceArchiveList2=`.
+- `%APPDATA%\Azahar\sdmc\Skyrim_N3DS.cfg.ir4-trim` — copy of the live cfg with
+  `N3DS_IR_CACHE_MB=4` (target 12, swap 32, `N3DS_GUEST_MAP=1`, no sync).
+- The live `Skyrim` junction still points at the full BSA tree and the live cfg
+  remains IR8.
+
+### dec02e: linear 24 -> 8 does not move the arena
+
+`dec02e` (HEAD `f69033b`, `-MemProfile 96x8`: heap 96, linear 8) installed and
+ran. The first newlib lines are **identical** to 96x24:
+
+```text
+[guest] map step used=8 MiB
+[guest] newlib arena=36417536 used=36341520 free=76016
+[guest] map step used=16 MiB
+[guest] newlib arena=43909120 used=43896936 free=12184
+[guest] map step used=24 MiB
+[guest] newlib arena=52314112 used=52301960 free=12152
+[guest] map step used=32 MiB
+[guest] newlib arena=68304896 used=68243744 free=61152
+```
+
+Still 68,304,896 B (65.1 MiB), not ~84 MiB. No `[d3d9-citro]` allocation
+failure and no guest fault appeared; `Present: frame=5200 draws=0` before the
+run was stopped per the condition. The `N3DS_TEX_GUEST_LIMIT=8M` variant was
+**not** started because the arena precondition (~84 MiB) failed.
+
+So the linear heap is not carved from the newlib arena's region: 24 -> 8 MiB
+does not move it. The arena is fixed at ~65 MiB by the current 96 MiB
+OS-application-heap layout; the texture CPU-copy cap is the remaining host-heap
+lever to test.
+
+### Trim-tree menu run (dec02e, 96x8 + TEX 8M)
+
+Setup: `E:\azahar_sd\Skyrim_trim` now contains the **7,324,358 B** menu master
+(SHA-256 `f7b6025a…`, from `E:\harness_menu_trim\Data\Skyrim.esm`), the three
+BSAs (`Shaders`, `Interface`, `Misc`), a junction `ir` -> the 65,688,624 B
+`tesv.irc`, `Data\Plugins.txt`, and `SkyrimPrefs.ini` with `iSize W=400 H=240`.
+The Documents INI mirrors the host trim tree (no `sStartingCell`); both root and
+Documents archive lists are Shaders/Interface/Misc with empty list2.
+`sdmc:/Skyrim` now points at the trim tree. Cfg: IR8, `N3DS_TEX_GUEST_LIMIT=8M`,
+target 12, swap 32, `N3DS_GUEST_MAP=1`, no sync.
+
+The first trim attempt failed before Present:
+
+```text
+[d3d9] CreateDevice: back buffer is not the 400x240 display mode
+       (requested 640x480 fmt=22 count=1 ms=0 swap=1 windowed=1)
+[messagebox] Failed to initialize renderer.
+[guest] ExitProcess(0) from 0069107d
+```
+
+Cause: the trim tree lacked `SkyrimPrefs.ini` (`iSize W=400 H=240`). After
+copying it, the renderer no longer refuses.
+
+Second run at `map step used=32 MiB`:
+
+```text
+[guest] newlib arena=65396736 used=65369960 free=26776
+```
+
+No `Guest fault`, no `Present`, no `00876f60`, and no `release h=504` yet; the
+slow init is still running. No menu/frame is claimed.
+
+### Exact host menu tree deploy (dec02e, 96x8/TEX8M)
+
+The first trim variant stalled at thread 9/`h=607` with no `00649820`. The device
+deploy was rebuilt from the **exact host-proven tree** instead:
+
+- `E:\azahar_sd\Skyrim_menu`: root `TESV.exe`, the `tesv_*` flags/budget and the
+  four DLLs from the full tree; `Data` is a **junction to
+  `E:\harness_menu_trim\Data`** (7,324,358 B master, loose `interface` with
+  `loadingmenu.swf`, `meshes`, `shadersfx`, `Strings`, `textures`,
+  `Plugins.txt`); `ir` junction to `tesv.irc`; `Documents` has the host
+  `Skyrim.INI` and `SkyrimPrefs.ini` with `iSize W=400 H=240`; `LocalAppData`
+  matches the host tree. `sdmc:/Skyrim` points at this deploy.
+
+Run result (stopped on the fault):
+
+```text
+newlib arena: 36,417,536 at 8 MiB -> 62,672,896 at 32 MiB -> 99,864,576 (~95.2 MiB)
+[sync] release h=504 count=1 thread=13 caller=00a59851
+[d3d9] Present: frame=8800 draws=0 refused=17598 tries=17598 rc=0x0
+[cellprobe] frame=8000 holder=541db5e0 cell=00000000 ws=00000000
+            grid=547b0118 singleton=00000000 view=00000000 inload=1 latch=0
+[menu] enter 00876f60 -> 0
+Guest fault at 64070040: guest memory backing failed: out of memory
+[thread] id=13 start=00a4b4a0 terminated without returning (Guest fault at 64070040 ...)
+io=28.1 MiB
+```
+
+This is **not** the thread 9/`h=607` stall: the exact tree grows the arena past
+68 MiB and reaches Present with `tries` > 0. The draw attempts are refused by
+the backend:
+
+```text
+[d3d9] DrawIndexedPrimitive: indexed draw exceeds the expanded 4,096-vertex
+       limit; a 16-bit menu-indexed backend is required
+[d3d9] DrawPrimitive: menu TEV draw rejected by the backend
+```
+
+`00876f60` is still 0, so no menu/frame is claimed. The residual `64070040`
+guest-backing OOM remains after the menu draw attempts.
+
+### dec02g: named draw refusals (exact menu tree, 96x8)
+
+`5c001da` adds bounded refusal diagnostics. The run (stopped on the
+`64070040` fault) captured 8 of each kind:
+
+```text
+[d3d9] indexed refusal: indexed=1 type=4 cube=0 lit=0 compact_ready=0 text_menu=0 ops=1 up=0x0 isz=0 count=3012 n=10038 prims=3346
+[d3d9] menu TEV refusal: n=30 has_color=1 plan_ver=0xffff0300 stages=4 textures=0 flags=0x0 tex=0x0 native=0x0 second=0x0
+[d3d9-citro] menu draw refused: TEV apply plan_ver=0xffff0300 stages=4 textures=0 flags=0x0 tex0=0x0 tex1=0x0
+```
+
+(The eight indexed lines are identical; the eight TEV and eight citro lines are
+also identical.)
+
+Guest bridge lines:
+
+```text
+[guest] bridge 103 pages (412 KiB) at 41ea61e8 access=417809 bytes
+[guest] bridge 59 pages (236 KiB) at 64070040 access=237735 bytes
+[guest] bridge 86 pages (344 KiB) at 640aa120 access=349672 bytes
+[guest] bridge 87 pages (348 KiB) at 4200adf0 access=349672 bytes
+[guest] bridge 171 pages (684 KiB) at 640aa120 access=699216 bytes
+[guest] bridge 172 pages (688 KiB) at 4200adf0 access=699216 bytes
+[guest] bridge 87 pages (348 KiB) at 64070fd0 access=349680 bytes
+[guest] bridge 86 pages (344 KiB) at 420f0240 access=349680 bytes
+```
+
+The old 663-page bridge is gone. The fault is now on a **59-page / 236 KiB**
+bridge at `64070040`; larger bridges 86–172 pages also appear.
+
+Counters:
+
+```text
+first newlib arena=36417536 used=36341520 free=76016
+[sync] release h=504 count=1 thread=13 caller=00a59851
+[d3d9] Present: frame=5200 draws=0 refused=10397 tries=10397
+[cellprobe] frame=5000 holder=541db5e0 cell=00000000 ws=00000000
+            grid=547b0118 singleton=00000000 view=00000000 inload=1
+[menu] enter 00876f60 -> 0
+Guest fault at 64070040: guest memory backing failed: out of memory
+```
+
+Interpretation: the indexed draw is `count=3012 n=10038 prims=3346` with
+`compact_ready=0`/`isz=0` — the 16-bit compact index backend is not ready, so
+the >4096-vertex draw is refused. The TEV plan is `ps_3_0`
+(`plan_ver=0xffff0300`) with `stages=4` but `textures=0`, `native=0`,
+`second=0`; TEV apply refuses the menu draw. No menu/frame is claimed.
+
+### dec02h: first nonzero draws (exact menu tree)
+
+`4ba892d` validates the UI `ps_3_0` plan under the menu fixed-function contract
+and enables the compact indexed path. The run produced **real citro draws**:
+
+```text
+[d3d9] Present: frame=2 draws=1 refused=1 tries=2 rc=0x0
+...
+[d3d9] Present: frame=21100 draws=21099 refused=21099 tries=42198 rc=0x0
+```
+
+The first nonzero draw is stderr line 2475 (`frame=2 draws=1`); the first
+`Guest fault at 64070040` is line 2582, i.e. **after** the first draw. The last
+Present is line 25724 at `frame=21100 draws=21099 refused=21099 tries=42198`.
+The thread-13 fault terminated the loader, but the process kept presenting
+after it.
+
+```text
+[sync] release h=504 count=1 thread=13 caller=00a59851
+[menu] enter 00876f60 -> 0
+[cellprobe] frame=21000 holder=541db5e0 cell=00000000 ws=00000000
+            grid=547b0118 singleton=00000000 view=00000000 inload=1 latch=0
+```
+
+`draws>0` is real but the main menu is not up (`singleton=0`, `00876f60` 0). The
+remaining gates are the fixed-function shape batch (`indexed refusal
+compact_ready=0 text_menu=0`) and the `64070040` bridge OOM.
+
+### dec02f: region query
+
+The startup probe reports:
+
+```text
+[mem] region=178 MiB free=67 MiB n3ds=1 heap=96 MiB linear=8 MiB arena=140 KiB linear_free=2008 KiB
+[guest] newlib arena=36417536 used=36341520 free=76016
+```
+
+So the app region is 178 MiB with **67 MiB free**, n3ds=1, heap 96 MiB, linear
+8 MiB. The `64070040` bridge failure is therefore fragmentation/placement at
+the ~96 MiB heap, not a lack of total RAM; the unused 67 MiB can back a second
+guest page pool. No menu/frame is claimed.
+
+### dec02i: second 32 MiB page pool (96x40)
+
+`abd4bec` adds a second guest page pool backed by 32 MiB of the linear heap.
+Startup:
+
+```text
+[mem] region=178 MiB free=35 MiB n3ds=1 heap=96 MiB linear=40 MiB arena=140 KiB linear_free=34776 KiB
+[mem] guest page pool 32 MiB at 0x1460a000 (linear free 2008 KiB)
+```
+
+Map steps now reach 40 MiB; newlib balance changed (e.g. `arena=80330752` at
+`map step used=40 MiB`). The `64070040` address is now only a **served bridge**:
+
+```text
+[guest] bridge 59 pages (236 KiB) at 64070040 access=237735 bytes
+```
+
+No `Guest fault` at all in the ~10-minute window (the fault list is empty). The
+run continued:
+
+```text
+[d3d9] Present: frame=2 draws=1 refused=1 tries=2
+[d3d9] Present: frame=6700 draws=6699 refused=6699 tries=13398
+[sync] release h=504 count=1 thread=13 caller=00a59851
+[cellprobe] frame=5500 holder=541db5e0 cell=00000000 ws=00000000
+            grid=547b0118 singleton=00000000 view=00000000 inload=1
+[menu] enter 00876f60 -> 0
+io=32.8 MiB
+```
+
+The `indexed refusal compact_ready=0 text_menu=0` still appears (8 lines,
+`count=3012 n=10038 prims=3346`). `00876f60` is still 0 and `singleton=0`, so
+the menu is not up. No menu/frame is claimed.
+
+Later in the same run the cellprobe changed to the **menu state**:
+
+```text
+[cellprobe] frame=22500 holder=541db5e0 cell=00000000 ws=00000000
+            grid=547b0118 singleton=41e9c850 view=424a0c10 inload=0 latch=0
+[d3d9] Present: frame=22500 draws=22498 refused=24637 tries=47135
+[d3d9] Present: frame=22600 draws=22598 refused=25037 tries=47635
+[menu] t=6248.396ms enter 008779d0 from=00a5dc8a
+       mode=0/0 prog=0 inload=0 lstate=0 phase=2 singleton=41e9c850 ...
+```
+
+`00876f60` still has **0** occurrences. No fault; io=38.8 MiB. So the engine
+reports the menu singleton/view and `inload=0`, with real nonzero draws, but the
+`00876f60` entry is absent and refusals continue. The run is still active.
+
+### dec02j: shape state line
+
+The state fields identify the refused solid GFx shape batch:
+
+```text
+[d3d9] indexed refusal: indexed=1 type=4 cube=0 lit=0 compact_ready=0
+text_menu=0 ops=1 up=0x0 isz=0 count=3012 n=10038 prims=3346
+| c=1/2/1 a=2/2/1 uv=0 decl=1 fmt=0x0 t=0x0 second=1
+```
+
+`c=1/2/1` is colorop DISABLE; `a=2/2/1` is alpha SELECTARG1(TEXTURE); `t=0x0`
+means no texture bound. The run still reached the menu state
+(`frame=26500 singleton=41e9c850 view=424a1410 inload=0`), with
+`Present frame=26800 draws=26798 refused=41759`; `00876f60` 0.
+
+### dec02k: indexed refusal gone
+
+`5d06861` accepts the untextured fixed-function plan. In the run:
+
+- `indexed refusal:` **0** occurrences; `menu TEV refusal:` **0**.
+- First Present `frame=1 draws=0`; at 10 min `frame=2300 draws=4597 refused=0
+  tries=4597`; later `frame=28600 draws=57195 refused=20296 tries=77491`.
+  Disposals now **draws > refused** (previously draws 26,698 vs refused 41,759).
+- Menu state still appears: `[menupresent] frame=22000 ... phase=2
+  singleton=41e9c850 view=424a1810 inload=0`; `[cellprobe] frame=28000`
+  matches. `00876f60` count still 0 in this stderr.
+- No `Guest fault`.
+
+The remaining refusals are now named:
+
+```text
+[d3d9-citro] menu draw refused: TEV apply plan_ver=0xffff0300 stages=4
+textures=0 flags=0x2 tex0=0x0 tex1=0x0
+why=TEV stage 0 needs external constant c2 but the bank is absent/short
+```
+
+plus 14,762 `menu indexed draw rejected by the backend` and 7,379
+`pixel plan ui.ps.6fef9f9b: pass 0 texture stage 0 is not bound`, and one
+`D3D9 shader rejected: PICA200 backend: rcp source r5 ... no per-pixel
+reciprocal`.
+
+`[d3d9-capture] first-draw capture enabled (max 1 records, max 1 presents)` is
+logged, but no new capture file appeared; `pica-lab\captures` still contains
+only the old `fill_test.bmp`/`raw.txt`. No menu/frame claim beyond the measured
+menu state and draws.
+
+### dec02l: TEV constants passed -> refusals collapse
+
+`27eda64` passes `d->tev_constants` through `draw_menu_indexed_text`. In the
+run:
+
+- `indexed refusal:` **0**; `menu TEV refusal:` **0**;
+  `menu draw refused:` **0**.
+- `DrawIndexedPrimitive` backend rejections are gone; only the unbound-texture
+  pixel plan remains.
+- Last seen: `[d3d9] Present: frame=24500 draws=54388 refused=2696 tries=57084`.
+  (Compare dec02k: `frame=28600 draws=57195 refused=20296`.)
+- Menu state persists: `[menupresent] frame=22000 singleton=41e9c850
+  view=424a0c10 inload=0`; `[cellprobe] frame=24500` matches.
+  `00876f60` count is still 0 in this stderr.
+
+Remaining refusals:
+
+```text
+2762x [d3d9] DrawIndexedPrimitive: pixel plan ui.ps.6fef9f9b: pass 0 texture stage 0 is not bound
+1x    D3D9 shader rejected: PICA200 backend: rcp source r5 is a temporary/computed
+      or aliased value; PICA TEV has no per-pixel reciprocal
+```
+
+No `Guest fault`; no new capture file. No menu/frame claim beyond the measured
+menu state and draws.
+
+### dec02m: white sampler -> texture-rehydration refusal (negative)
+
+`5cfe775` adds a 1x1 A8 white sampler for an unbound stage 0. The build failed
+first on a declaration-order bug (`NativeTex` used in `d9_citro_open` before its
+typedef at line 549); the local uncommitted fix moves that typedef above
+`struct D9Citro`. With that fix the run installed `65527e37.app`
+(1,777,664 B, SHA-256 `a712a18e2b9773fbc7f8e796ffc73f68250a0b8f86b4504a43e04196667a2465`).
+
+Measured (1200 s run, 96x40, baseline TEX_GPU=6M / TEX_GUEST=8M):
+
+```text
+[d3d9] Present: frame=24100 draws=24099 refused=30797 tries=54896 rc=0x0
+[d3d9] Present: frame=24200 draws=24199 refused=31197 tries=55396 rc=0x0
+[menupresent] frame=22000 singleton=41e9c850 view=424a1810 ... inload=0 lstate=0 phase=2
+[cellprobe]   frame=24000 ... singleton=41e9c850 view=424a1810 inload=0 latch=0
+```
+
+- `texture stage 0 is not bound` = **0** (the white sampler removed it).
+- `SetTexture: 2D texture rehydration inside BeginScene/EndScene is not implemented`
+  = **29,062**; `menu indexed draw rejected by the backend` = **29,065**.
+  Every menu indexed draw is refused by the backend because the managed texture
+  was evicted and cannot be rehydrated inside the scene.
+- `indexed refusal` = 0; `menu draw refused` = 0. `00876f60` count 0; no
+  `Guest fault`; no capture file. The screen stayed black with the console
+  repeating the rehydration/rejection pair.
+- Pool line this run: `guest page pool 32 MiB at 0x1418a000 (linear free 6617 KiB)`
+  (dec02i: `0x1460a000`, `linear free 2008 KiB`). The 32 MiB pool inside the
+  40 MiB linear heap leaves only ~8 MiB for citro textures; the eviction state
+  therefore varies with allocation order.
+
+Conclusion: the white-sampler experiment is a negative result. It exposes the
+next wall (managed-texture eviction/rehydration), and `dec02l` remains the best
+measured menu frame: last `[d3d9] Present: frame=30500 draws=78388 refused=8696
+tries=87084`, `[menustate] frame=279120 singleton=41e9c850 view=424a1810`.
+
+### dec02n: 96x48 + TEX 12M/16M -> rehydration gone, generic-VS wall
+
+`6eeaba5` adds the 96x48 profile (heap 96, linear 48; the 32 MiB pool leaves
+~14.5 MiB). Cfg for this run only: `N3DS_TEX_GPU_LIMIT=12M`,
+`N3DS_TEX_GUEST_LIMIT=16M`; IR8 / target 12 / swap 32 / map=1 / no sync
+unchanged. The build also needs the uncommitted `NativeTex` typedef-order fix.
+
+Boot and pool:
+
+```text
+[mem] region=178 MiB free=27 MiB n3ds=1 heap=96 MiB linear=48 MiB
+      arena=140 KiB linear_free=47577 KiB
+[mem] guest page pool 32 MiB at 0x1418a000 (linear free 14809 KiB)
+[init] citro open done gpu=0x0
+```
+
+Measured (1200 s):
+
+- `SetTexture: ... rehydration ...` = **0** (dec02m: 29,062).
+- `texture stage 0 is not bound` = **0**; `indexed refusal` = 0;
+  `menu draw refused` = 0.
+- `Present frame=27400 draws=77128 refused=16749 tries=93877`; first
+  `frame=1 draws=0`.
+- Menu state: `[menupresent] frame=22000 singleton=41e9c850 view=424a1810
+  inload=0`; `[cellprobe] frame=27000` matches. `00876f60` count 0.
+- No `Guest fault`; no capture file (only the old `fill_test.bmp`/`raw.txt`).
+
+The remaining rejections are no longer texture-related:
+
+```text
+11,328x menu indexed draw rejected by the backend
+ 5,664x menu.generic.vs: menu.generic.vs member is not the fixed CPU transform
+        (position dp4 c0..c3 + texcoord/color passthrough)
+```
+
+So 96x48 + 12M/16M removes the eviction/rehydration wall; the next gate is the
+`menu.generic.vs` vertex-transform path. `dec02l` still has the best end
+draw/refusal ratio (`frame=30500 draws=78388 refused=8696`), while `dec02n`
+submits more menu draws but also collects the generic-VS refusals. The screen
+content is not claimed; it needs a visual check. No menu/frame claim beyond the
+measured lines.
+
 ### What changed against earlier runs
 
 | run | renderer gate | StartMenu | Present/draw | first fault/exit |
@@ -1481,6 +2033,11 @@ allowed to continue, so the 3600 s budget alone is not enough to reach it.
 | dec01v + BSA tree, loader body | **pass** | 0 | 0 | `00a4bad0` 4x from `00a4b4a9`; 00699960/00699100/r504 0; returns `00649820 from=0069db92`; 286 Present, last 28300, draws=0; io=28.8 MiB |
 | dec01x + BSA tree, init-helper this | **pass** | 0 | 0 | 4 rows `this/vtable/slot1`; host cell-gen rows identical; both 00699960 0; 142 Present, last 13900, draws=0; io=27.5 MiB |
 | dec01y + BSA tree, post-intro callees | **pass** | 0 | 0 | `0x649820`→`0078a0a0` takes 4232 s; reaches 00699960/00699100; `release h=504` thread 9; later fault `004b6560` OOM; 3047 Present, last 304400, draws=0; io=35.6 MiB |
+| dec01z + BSA tree, 12/32, 7200 s | **pass** | 0 | 0 | init+`release h=504`; slab_valid 0; fault `64070040` bridge OOM; 8181 Present, last 817800, draws=0; io=36.6 MiB |
+| dec02b + BSA tree, guest map | **pass** | 0 | 0 | newlib arena 68,304,896 at 32 MiB map; stopped ~2 min; 119 Present, last 11600, draws=0 |
+| dec02c + BSA tree, dedup RSF | **pass** | 0 | 0 | 49bf4b2 fails duplicate SystemModeExt; dedup NCCH/exheader identical to dec02b; first arena 68,304,896 at 32 MiB; run continues for bridge fix |
+| dec02d 136x8 | **fail (build)** | 0 | 0 | `#error` libctru OS_HEAP_AREA 96 MiB; 136x8 CIA impossible; trim tree + IR4 cfg prepared |
+| dec02e 96x8 | **pass** | 0 | 0 | arena still 68,304,896 at 32 MiB (not ~84); no citro alloc failure/fault; Present 5200; stopped; tex8 not run |
 
 dec01’s 0 draws were not a plain startup miss: the caps-probe flag also enabled
 the shader-skip probe, which created a non-executable
@@ -1565,6 +2122,20 @@ function entry.
 run faults at `004b6560` with `guest memory backing failed: out of memory`;
 that OOM (and the still-zero `draws`) is the next blocker.
 
+`dec01z` (12/32, 7200 s) confirms the same pool post and moves the fault to
+`64070040`: `Guest fault at 64070040: guest memory backing failed: out of
+memory`. `slab_valid=` never prints, so this is not the slab-pointer path; it
+is the contiguous host bridge allocation. `dec02b` (page-chunked heap zeroing
+and native memset/memcpy, plus `N3DS_GUEST_MAP=1`) is the targeted retry.
+
+`dec02b` measured the newlib arena at 68,304,896 B (65.1 MiB), full at 32 MiB
+of guest pages. `49bf4b2`'s RSF fix cannot change that: the template already
+requests `SystemModeExt : 178MB` (line 93, from `c82015a`), the commit adds a
+duplicate that makerom rejects, and the deduplicated NCCH/exheader is
+byte-identical to `dec02b`. The 65.1 MiB is the leftover of the 96x24 profile,
+so the next lever is the heap/linear reservation or the newlib arena layout,
+not the exheader.
+
 ## Earlier limitation: renderer gate without caps (memgate run)
 
 For the old no-caps memgate run, the renderer gate was the blocker. This is
@@ -1593,21 +2164,67 @@ shows `[menu] enter 00876f60` and/or `[d3d9] Present: frame=N draws=M` with
 ## Revert the host SD state
 
 Current resumable state (deliberately not restored): the Azahar `Skyrim`
-junction points at `E:\azahar_sd\Skyrim` (BSA tree, full
-`Data\Skyrim.esm` 249,371,467 B); `sdmc:/Skyrim_N3DS.cfg` is the repo 96x24 cfg
-plus `N3DS_IR_CACHE_MB=8`, `N3DS_GUEST_TARGET_MB=16`,
-`N3DS_SWAP_BUDGET_MB=24`, and `TESV_DUMP_AFTER_MS=300000` (no sync timeout);
-the installed title is `532c3c1b.app` (dec01y, SHA-256
-`ec2e9c8623ff4fd15a2e5680f7ef2b22f408d61f3eaae3cd9002601183bd0464`); the tree has
-`tesv_caps_probe.flag`, `tesv_caps_only.flag` and `tesv_cell_probe.flag`. No
-reinstall is needed to resume. The pre-IR8 cfg backup is
-`%APPDATA%\Azahar\sdmc\Skyrim_N3DS.cfg.bak-ir8-20261201-135928`. The old title
-dirs were renamed to `0f0d5900.bak-191230` and later `bak-dec01s-*` through
-`bak-dec01y-*`. The dec01y 3600 s run has completed; `0x649820` took 4232 s and
-the device reached `00699960`/`00699100` with `release h=504` from thread 9,
-then faulted at `004b6560` with guest backing OOM. 3047 `Present` lines,
-`draws=0`/`tries=0`, io=35.6 MiB. No Azahar process was left running. The next
-blocker is the `004b6560` OOM (and the still-zero draws).
+junction points at `E:\azahar_sd\Skyrim_trim` (7,324,358 B menu master,
+Shaders/Interface/Misc BSAs, `ir` junction to `tesv.irc`, `Plugins.txt`,
+`SkyrimPrefs.ini`); `sdmc:/Skyrim_N3DS.cfg` is the repo 96x24 cfg
+plus `N3DS_IR_CACHE_MB=8`, `N3DS_TEX_GUEST_LIMIT=8M`,
+`N3DS_GUEST_TARGET_MB=12`,
+`N3DS_SWAP_BUDGET_MB=32`, `TESV_DUMP_AFTER_MS=300000`, and
+`N3DS_GUEST_MAP=1` (no sync timeout); the installed title is `4e8145dd.app`
+(dec02n 96x48; SHA-256
+`4c12902cc245114cae45cffef042a0a832532ea73fd80a7abd5e4625d0eaad46`); the cfg is
+back to the baseline `N3DS_TEX_GPU_LIMIT=6M` / `N3DS_TEX_GUEST_LIMIT=8M`
+(the 12M/16M pair was only used for the dec02n run). The tree has
+`tesv_caps_probe.flag`, `tesv_caps_only.flag` and
+`tesv_cell_probe.flag`. No reinstall is needed to resume. The pre-IR8 cfg backup
+is `%APPDATA%\Azahar\sdmc\Skyrim_N3DS.cfg.bak-ir8-20261201-135928`. The old
+title dirs were renamed to `0f0d5900.bak-191230` and later `bak-dec01s-*`
+through `bak-dec02c-*`. `dec01z` (12/32, 7200 s) reached the pool post but
+faulted at `64070040` with `slab_valid=` never printing; 8181 `Present`,
+`draws=0`, io=36.6 MiB. `dec02b` measured newlib `arena=68304896 used=68243776
+free=61120` at 32 MiB; `49bf4b2` as-is fails makerom (duplicate
+`SystemModeExt`), and the dedup `dec02c` NCCH/exheader is byte-identical to
+`dec02b`. `dec02d` 136x8 cannot build (libctru `OS_HEAP_AREA` is 96 MiB,
+`TESV_HEAP_MIB > 96` `#error`). The exact host menu deploy is live: `E:\azahar_sd\Skyrim_menu` (root
+`TESV.exe`/flags/DLLs, `Data` junction to `E:\harness_menu_trim\Data`, `ir`
+junction, `Documents` `SkyrimPrefs.ini` with `iSize W=400 H=240`);
+`sdmc:/Skyrim` points there. Cfg is IR8, `N3DS_TEX_GUEST_LIMIT=8M`, target 12,
+swap 32, `N3DS_GUEST_MAP=1`, no sync. The `dec02e` exact-tree run reached
+`newlib arena=99864576`, `Present frame=8800 draws=0 refused=17598
+tries=17598`, `release h=504` thread 13, `00876f60` 0, then faulted at
+`64070040`. `dec02g` names the draw refusals: indexed
+`compact_ready=0 isz=0 count=3012 n=10038 prims=3346`; TEV
+`plan_ver=0xffff0300 stages=4 textures=0 native=0`; the fault is a 59-page /
+236 KiB bridge at `64070040`. `dec02h` then produced real draws:
+first `frame=2 draws=1`, last `frame=21100 draws=21099 refused=21099
+tries=42198`; `00876f60` 0 and `singleton=0`, so the menu is not up. `dec02f`
+reports `region=178 MiB free=67 MiB n3ds=1 heap=96 MiB linear=8 MiB
+arena=140 KiB linear_free=2008 KiB`. `dec02i` (96x40) allocated
+`guest page pool 32 MiB at 0x1460a000 (linear free 2008 KiB)`; the `64070040`
+address is now only a served 59-page bridge with **no guest fault**, and draws
+continue (`frame=6700 draws=6699 refused=6699 tries=13398`). Later the cellprobe
+reaches `frame=22500 singleton=41e9c850 view=424a0c10 inload=0`, with
+`Present frame=22600 draws=22598 refused=25037 tries=47635`. `dec02j` measured
+the shape state `c=1/2/1 a=2/2/1 uv=0 t=0x0 second=1`; `dec02k` (untextured
+fixed-function plan) removes the indexed refusal (`indexed refusal` 0) and at
+`frame=28600` has `draws=57195 refused=20296` (draws exceed refused), with the
+menu state `singleton=41e9c850 view=424a1810 inload=0`. Remaining refusals are
+TEV stage 0 `c2` absent + unbound texture stage; no capture file. `dec02l`
+passes the TEV constants: `menu draw refused` 0, `indexed refusal` 0, and at
+`frame=24500` `draws=54388 refused=2696`, with the menu state
+`singleton=41e9c850 view=424a0c10 inload=0`. Only 2,762 unbound-texture pixel
+plans and one `rcp` shader rejection remain; no capture file. `dec02m` (white
+sampler) then removed the unbound line but introduced 29,062
+`SetTexture: 2D texture rehydration inside BeginScene/EndScene is not
+implemented` lines and 29,065 backend rejections (`frame=24200 draws=24199
+refused=31197`), a negative result. `dec02n` (96x48, TEX 12M/16M) leaves 14,809
+KiB linear after the 32 MiB pool, drives rehydration and unbound counts to 0,
+and keeps the menu state (`frame=27000 singleton=41e9c850 view=424a1810
+inload=0`); last `frame=27400 draws=77128 refused=16749`, with the remaining
+rejections being 11,328 backend + 5,664 `menu.generic.vs` not the fixed CPU
+transform. No capture file. No run is active.
+`%APPDATA%\Azahar\sdmc\Skyrim_N3DS.cfg.ir4-trim` remains prepared for a later
+IR4 test. No menu/frame claim.
 
 To restore the previous host state, point the junction back and restore the
 backup:
