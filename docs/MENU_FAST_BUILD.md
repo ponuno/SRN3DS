@@ -281,6 +281,7 @@ unresolved-import list), not a menu frame. The harness result is not used here.
 | dec02n (HEAD 6eeaba5, 96x48 white + TEX 12M/16M) | 1,807,296 B, SHA-256 `6fd900c2616fd3ff309ea49ddab81610fbf45f29a3fbc2ae3b8c546e206fe9fa` | `4e8145dd.app`, 1,777,664 B, SHA-256 `4c12902cc245114cae45cffef042a0a832532ea73fd80a7abd5e4625d0eaad46` | ELF 14,709,768 B, SHA-256 `3247def73fe94bb29cc71e0c6535d6087eb08b935bd8036e7fb9210fe1278754`; built 04:19:22; source `3e27c305…`; defines `96x48`; pool linear_free 14809 KiB; rehydrate 0; frame=27400 draws=77128 refused=16749 |
 | dec02o (HEAD afa931f, 96x48 menu-VS dump) | 1,807,296 B, SHA-256 `6f4e75947bc36c8b78fe4a99d97fb1cec9f23d04c5639f91d66f413cfa97ff7f` | not installed | ELF 14,713,876 B, SHA-256 `2bc1d925f42d2f5a9b18fd2af4686115ab2fb4a737a9fddc69a98ae37dabe9f1`; built 05:11:59; source `15dd16ad…`; defines `96x48`; ELF contains `[menu-vs] unsafe`; kept packaged while the Riverwood run is active |
 | dec02q (HEAD 5f1bef9, 96x48 mem stats) | 1,811,392 B, SHA-256 `6e204ea64279a5e54dc48a5507b98ee6aaec9f94443230241eab5813fef9c8f5` | `27690de3.app`, 1,764,352 B, SHA-256 `d0a0d228c5e3b60359f7a976fcf5da529262d28ac6829fece83e672d06151602` | ELF 14,730,404 B, SHA-256 `78b8baea9d67de890e0161b66074d13f599abcc6de2e77774ba96bbdd2b5655f`; built 06:46:43; source `68e1f527…`; defines `96x48`; ELF has `N3DS_MEM_EVERY` + `[guest] map slab_backed=` |
+| dec02r (HEAD `c1c1dfb`, 96x48 cd34/48dd carriers) | 1,795,520 B, SHA-256 `8e0940af3ad0336fe19a27f72f6d89904f7f77b8ee23e2459ba2e63953d25d24` | not installed | ELF 14,403,484 B, SHA-256 `bf09371c12ac66d4e5551952a0e159a5cd8d28318ee550ecece1dddfc3dcf5fb`; built 07:07:02; source `14372068…`; defines `96x48`; Update.bsa `cd34e497` color1 carrier + `48dd9028` paired-PS row; follow-up 3D-fog visual artifact |
 | dec02p (HEAD `2793602`, 96x48 PICA-VS 3D fog) | 1,809,856 B, SHA-256 `617658b8cb149ba29bfe506ba3694f5240020ddcabab4ed2f6cde2dd3880b633` | not installed | ELF 14,727,340 B, SHA-256 `df476c586c5355fc8c6ed0643c6af0675f6a447e509547d8b9241599f6257eee`; built 06:22:07; source `6906110c…`; defines `96x48`; `lit.vs.19a5aa4f`/`9ed41037`/`d6017dc6`/`20d17633` runtime-enabled with a TEV fragment submit; packaged for the post-cell 3D-fog menu visual test |
 | dec02g (HEAD 5c001da, 96x8 diagnostics) | 1,805,248 B, SHA-256 `ba64eeef57ff4fab5decb0b0c5806a435af03955f9b665f70f9a9b6683895310` | `7bfd1975.app`, 1,775,616 B, SHA-256 `e1eca9a2aa1396f62aeaae1ceacf7fcfbf68ec670e1d530e3df9926236c4a4a3` | ELF 14,696,396 B, SHA-256 `e3ad162cec67111103c35bf0e04ccf02db93394619519c27cf03eb6d48620547`; built 01:38:59; source `fbc535d4…` |
 | dec02e trim, 96x8/TEX8M | running | 0 | 0 | 7.3M master, 3 BSAs, ir/Plugins/Prefs; first 640x480 renderer fail fixed; second run arena 65,396,736 at 32 MiB, no fault yet |
@@ -2178,6 +2179,24 @@ Host repack note: repackaging the recorded ELF `78b8baea…` produced
 `c6a61352433e445f3d33b3f76b3e58f8413e2f9a3685c789c775a10195a6c6a4`).  Makerom
 output is not byte-deterministic, so that differs from the installed CIA
 `6e204ea6…`; the installed app `27690de3.app` is unchanged.
+
+`dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
+post-cell visual check, packaged and **not installed**:
+
+```text
+CIA  E:\cia_menu\Skyrim_N3DS_tesv_96x48_dec02r.cia
+     1,795,520 B  SHA-256 8e0940af3ad0336fe19a27f72f6d89904f7f77b8ee23e2459ba2e63953d25d24
+ELF  dist\Skyrim_N3DS_tesv_dec02r\Skyrim_N3DS_tesv_dec02r.elf
+     14,403,484 B SHA-256 bf09371c12ac66d4e5551952a0e159a5cd8d28318ee550ecece1dddfc3dcf5fb
+3DSX 4,196,740 B  SHA-256 686eb6a808916f8b5eea4dc760f28e3d7146532a42afc2ff8f68d7aca8c64325
+profile 96x48; source 14372068…; generated 596f7abd…
+manifest E:\cia_menu\work_dec02r_fresh\cia_manifest.json
+```
+
+It adds the Update.bsa `cd34e497` color1 carrier (color1->outclr, color0
+dropped; paired PS `b8f4e53c` reads color1+texcoord3) and the `48dd9028`
+color1->color row (paired PS `b81f407f`).  Host measurement only; no device
+result is claimed.
 
 ### What changed against earlier runs
 
