@@ -2264,6 +2264,19 @@ frame=98900 draws=212306 refused=5364 tries=217670`; io=60.7 MiB. No cell claim
 beyond the measured pointer. Full log:
 `build_azahar\20261202-072227-bsa_dec02s_riverwood_objfix_14400\dec02s_objfix_fault_stderr.log`.
 
+### dec02s texture-cap variant (TEX_GUEST 8M / TEX_GPU 16M)
+
+One-variable, cfg-only run on the installed `dec02s` (same Riverwood
+tree/INI). Caps: `N3DS_TEX_GUEST_LIMIT=8M` (was 16M) and
+`N3DS_TEX_GPU_LIMIT=16M` (was 12M); swap 1/32/12, IR8, map=1,
+`N3DS_MEM_EVERY=2000` unchanged. Rationale: cap the MANAGED CPU stores at
+8 MiB and give the GPU side 16 MiB; the 96x48 linear heap has ~16 MiB free
+after the 32 MiB pool, so this should remove GPU evictions without the
+dec02m rehydration storm. Run active: `bsa_dec02s_riverwood_tex8g16_14400`,
+14,400 s. Report: init `mem tag=`, `release h=504`, gate, cell-load call,
+cell probes, first fault with newlib used/free and map `used`, rehydration
+counts, `CreateTexture`. No result yet.
+
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
 
