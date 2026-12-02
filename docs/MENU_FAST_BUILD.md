@@ -2577,6 +2577,12 @@ steps with no guest fault, frame 4700, `004352d0` fired, D3D9 peak
 gate/load call; cellprobe/ws/inload; first fault with regs/rings. If the boot
 is still pre-Present after ~10 min, rerun with only `TESV_FAULT_REGS=1`.
 
+Boot with budget 128: `[d3d9] Present: frame=1` appears (the 32 MiB run had
+0 Present), and `budget trim ... still short` is **0** (vs 226 at 32 MiB).
+At host ~79 min the run is at `Present frame=1400 draws=2797`,
+`cellprobe frame=1000 cell=0 inload=1`, io=34.4 MiB. The pre-Present stall is
+gone; no diagnostic-drop rerun is indicated. The cell/fault is pending.
+
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
 
