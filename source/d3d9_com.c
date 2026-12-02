@@ -2576,6 +2576,11 @@ static uint32_t present_common(CPU *c){
     /* Log the first frames and every 100th: this is the only place a successful
      * frame is visible in a log at all. */
     ++g.frame_no;
+    /* Advance the mem-stats frame clock from the D3D9 Present, not only from
+     * the citro 3D end-scene: the loading/menu 2D path presents here every
+     * frame, so N3DS_MEM_EVERY produces the periodic breakdown curve even
+     * before any 3D scene runs. */
+    mem_stats_frame();
     if(g.frame_no<=3u||(g.frame_no%100u)==0u)
         fprintf(stderr,"[d3d9] Present: frame=%u draws=%u refused=%u tries=%u rc=0x%lx\n",
                 g.frame_no,g.draw_calls,g.draw_refusals,g.draw_attempts,
