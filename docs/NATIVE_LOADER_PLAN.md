@@ -389,3 +389,22 @@ copy one page at a time, so no multi-MiB contiguous bridge is requested.  The
 guest-visible result is unchanged.  `N3DS_GUEST_MAP=1` dumps the per-slab map
 every 8 MiB plus newlib `arena/used/free` at the first fault, which separates
 "guest budget full" from "host heap full" in the dec02b run.
+
+### Menu milestone (2026-12-02 night) - device reaches the main menu with draws
+
+Measured in Azahar on the exact host menu tree (7,324,358 B master, loose
+`Data/interface`, no archive list), CIA `dec02i/dec02k/dec02l/dec02n`,
+profile 96x40/96x48 + 32 MiB second page pool:
+
+```
+[menu] enter 00876f60 from=0069de0f                  (dec02i)
+[menupresent] frame=22000 phase=2 singleton=41e9c850 view=424a1810 inload=0
+[cellprobe]  frame=24500 singleton=41e9c850 view=424a1810 inload=0
+[d3d9] Present: frame=24500 draws=54388 refused=2696
+```
+
+The second pool (32 MiB from the linear heap) removed the `64070040` bridge
+OOM; the 96x48/GPU-12M cfg removed the texture eviction/rehydration refusals.
+The main menu singleton and GFx view are up with real citro draws.  `cell=0`:
+this tree never loads the master, so `MainMenuCell` remains the separate
+normal-path question; the door A/B run is now feasible memory-wise.
