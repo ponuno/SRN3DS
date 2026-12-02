@@ -969,8 +969,10 @@ static uint32_t g_arena_gen = 1;
 static IrExecCtl g_ctl[IR_EXEC_CTL_MAX];
 static IrExecCtl *g_ctl_free, *g_ctl_active;
 static int g_ctl_ready;
-static unsigned g_untracked; /* live executions with no control (pool empty) */
+static unsigned g_untracked; /* live executions with no control */
 static uint64_t g_evac_live, g_evac_total;
+static uint64_t g_skip_untracked, g_skip_pool, g_skip_cap, g_skip_malloc,
+                g_skip_mismatch;
 #define IR_EVAC_CAP_BYTES (1u << 20)
 
 static void ctl_reset(void) {
@@ -989,22 +991,55 @@ static void ctl_reset(void) {
     if (active) n3ds_ir_live_adjust(-(int)active);
     g_untracked = 0;
     g_evac_live = 0;
+    g_skip_untracked = g_skip_pool = g_skip_cap = g_skip_malloc =
+        g_skip_mismatch = 0;
     g_ctl_ready = 1;
 }
 static void ctl_init(void) {
     if (!g_ctl_ready) ctl_reset();
 }
+static void ctl_unlink(IrExecCtl *c);
+/* A control whose arena generation is neither the current arena nor a live
+ * retired arena belongs to a thread that was killed (longjmp/ExitThread) before
+ * exec_block could leave.  Its words are unreachable; reclaim the pool slot
+ * instead of falling back to a heap control for every later block. */
+static int ctl_is_stale(const IrExecCtl *c) {    if (c->detached || !c->arena) return 0; /* detached = live evac copy;
+                                               NULL = container/AOT stream */
+    if (c->arena == g_arena) return c->gen != g_arena_gen;
+    for (unsigned i = 0; i < g_retired_n; ++i)
+        if (c->arena == g_retired[i].arena) return c->gen != g_retired[i].gen;
+    return 1;
+}
+static IrExecCtl *ctl_reclaim_stale(void) {
+    for (IrExecCtl *c = g_ctl_active; c; c = c->next) {
+        if (!ctl_is_stale(c)) continue;
+        if (c->evac) { free(c->evac); c->evac = NULL; }
+        ctl_unlink(c);
+        return c;
+    }
+    return NULL;
+}
 IrExecCtl *n3ds_ir_ctl_acquire(void) {
     ctl_init();
     IrExecCtl *c = g_ctl_free;
-    if (!c) return NULL;
-    g_ctl_free = c->next;
-    c->next = c->prev = NULL;
-    c->p = c->end = NULL;
-    c->evac = NULL;
-    c->arena = NULL;
-    c->gen = 0;
-    c->detached = 0;
+    if (c) g_ctl_free = c->next;
+    else c = ctl_reclaim_stale();
+    if (c) {
+        c->next = c->prev = NULL;
+        c->p = c->end = NULL;
+        c->evac = NULL;
+        c->arena = NULL;
+        c->gen = 0;
+        c->detached = 0;
+        c->heap = 0;
+        return c;
+    }
+    /* Deep guest recursion or many blocked workers can exhaust the fixed pool.
+     * A heap control keeps those executions evacuated too; only a real malloc
+     * failure marks the run untracked and disables evacuation. */
+    c = (IrExecCtl *)calloc(1, sizeof *c);
+    if (!c) { ++g_skip_pool; return NULL; }
+    c->heap = 1;
     return c;
 }
 static void ctl_push(IrExecCtl *c) {
@@ -1050,6 +1085,10 @@ void n3ds_ir_ctl_leave(IrExecCtl *c) {
         c->evac = NULL;
     }
     ctl_unlink(c);
+    if (c->heap) {
+        free(c);
+        return;
+    }
     c->next = g_ctl_free;
     c->prev = NULL;
     g_ctl_free = c;
@@ -1094,33 +1133,39 @@ static void retired_free_unpinned(void) {
 static int evacuate_current(size_t cap) {
     if (!g_arena) return 0;
     /* An execution without a control cannot be relocated: retire instead. */
-    if (g_untracked) return -1;
+    if (g_untracked) { ++g_skip_untracked; return -1; }
     if (!g_cur_pins) return 0;
-    uint8_t *buf[IR_EXEC_CTL_MAX];
     unsigned n = 0;
     size_t total = 0;
     for (IrExecCtl *c = g_ctl_active; c; c = c->next) {
         if (c->detached || c->arena != g_arena || c->gen != g_arena_gen)
             continue;
         size_t bytes = (size_t)(c->end - c->p) * 4u;
-        if (n >= IR_EXEC_CTL_MAX || total > cap || bytes > cap - total)
-            return -1;
-        buf[n] = NULL;
-        if (bytes) {
-            buf[n] = (uint8_t *)malloc(bytes);
-            if (!buf[n]) {
-                for (unsigned k = 0; k < n; ++k) free(buf[k]);
-                return -1;
-            }
-        }
+        if (total > cap || bytes > cap - total) { ++g_skip_cap; return -1; }
         total += bytes;
         ++n;
     }
-    if (n != g_cur_pins) { /* an executing block was not tracked */
-        for (unsigned k = 0; k < n; ++k) free(buf[k]);
-        return -1;
-    }
+    if (n != g_cur_pins) { ++g_skip_mismatch; return -1; }
+    if (!n) return 0;
+    uint8_t **buf = (uint8_t **)calloc(n, sizeof *buf);
+    if (!buf) { ++g_skip_malloc; return -1; }
     unsigned i = 0;
+    for (IrExecCtl *c = g_ctl_active; c; c = c->next) {
+        if (c->detached || c->arena != g_arena || c->gen != g_arena_gen)
+            continue;
+        size_t bytes = (size_t)(c->end - c->p) * 4u;
+        if (bytes) {
+            buf[i] = (uint8_t *)malloc(bytes);
+            if (!buf[i]) {
+                for (unsigned k = 0; k < i; ++k) free(buf[k]);
+                free(buf);
+                ++g_skip_malloc;
+                return -1;
+            }
+        }
+        ++i;
+    }
+    i = 0;
     for (IrExecCtl *c = g_ctl_active; c; c = c->next) {
         if (c->detached || c->arena != g_arena || c->gen != g_arena_gen)
             continue;
@@ -1133,6 +1178,7 @@ static int evacuate_current(size_t cap) {
         c->detached = 1;
         ++i;
     }
+    free(buf);
     g_cur_pins = 0;
     g_evac_live += total;
     g_evac_total += total;
@@ -1255,6 +1301,11 @@ void n3ds_ir_cache_stats(IrCacheStats *out) {
     out->evac_bytes = g_evac_live;
     out->evac_total = g_evac_total;
     out->evac_cap = IR_EVAC_CAP_BYTES;
+    out->evac_skip_untracked = g_skip_untracked;
+    out->evac_skip_pool = g_skip_pool;
+    out->evac_skip_cap = g_skip_cap;
+    out->evac_skip_malloc = g_skip_malloc;
+    out->evac_skip_mismatch = g_skip_mismatch;
 }
 
 static IrSlot *slot_find(uint32_t start) {

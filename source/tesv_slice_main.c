@@ -152,6 +152,10 @@ static void mem_refresh(void *ctx) {
                                   ir.slot_bytes, ir.retired_bytes,
                                   ir.budget_bytes);
     mem_stats_set_irdecode_evac(ir.evac_bytes, ir.evac_total, ir.evac_cap);
+    mem_stats_set_irdecode_evac_skips(ir.evac_skip_untracked,
+                                      ir.evac_skip_pool, ir.evac_skip_cap,
+                                      ir.evac_skip_malloc,
+                                      ir.evac_skip_mismatch);
     N3dsIrcStats irc = {0};
     if (n3ds_lift_container_stats(&irc) == 0)
         mem_stats_set_irc_detail(n3ds_lift_container_index_bytes(),

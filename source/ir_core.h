@@ -194,6 +194,12 @@ typedef struct {
     uint64_t evac_bytes;
     uint64_t evac_total;
     uint64_t evac_cap;
+    /* Why evacuation fell back to retirement (cumulative counters). */
+    uint64_t evac_skip_untracked; /* an execution had no control */
+    uint64_t evac_skip_pool;      /* pool + heap allocation both failed */
+    uint64_t evac_skip_cap;       /* > evac_cap bytes of pinned words */
+    uint64_t evac_skip_malloc;    /* copying a range failed */
+    uint64_t evac_skip_mismatch;  /* tracked controls != g_cur_pins */
 } IrCacheStats;
 void n3ds_ir_cache_stats(IrCacheStats *out);
 
@@ -212,6 +218,7 @@ typedef struct IrExecCtl {
     uint8_t *arena;               /* arena p belongs to (NULL once detached) */
     uint32_t gen;                 /* arena generation */
     int detached;
+    int heap;                     /* allocated from malloc (pool exhausted) */
 } IrExecCtl;
 IrExecCtl *n3ds_ir_ctl_acquire(void);
 /* Register an executing block over [p,end).  ctl may be NULL (pool exhausted);

@@ -3,6 +3,55 @@
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
+## Continuation 2026-12-02 (latest): why dec02v did not evacuate - pool/untracked
+
+Device dec02v (evacuation build), frame 22000:
+
+```
+irdec_bytes=9,175,040 = arena 4,194,304 + slot 786,432 + retired 4,194,304
+irdec_evac_bytes=0 irdec_evac_total=0
+```
+
+Exactly one arena retired and no evacuation.  The ARM ELF rules out the
+weak-fallback/inlining theory: `exec_block` calls the strong
+`n3ds_ir_ctl_acquire/enter/leave`.  The remaining global guard is
+`g_untracked`: a single execution whose `n3ds_ir_ctl_acquire()` returned NULL
+(the fixed 64-entry pool was exhausted by blocked/nested frames or leaked by
+threads killed before `exec_block` returned) makes `evacuate_current()` return
+-1 for the whole run.
+
+Fix in `ir_decode.c`:
+
+* When the pool is empty, `n3ds_ir_ctl_acquire()` first **reclaims a stale
+  control** (non-detached, arena pointer/gen matches neither the current nor a
+  live retired arena: its thread is gone) and otherwise falls back to a
+  `calloc` control.  Only a real malloc failure now sets `g_untracked`, so
+  evacuation no longer depends on the 64-frame pool.
+* New cumulative skip counters, reported by the mem tag:
+  `irdec_evac_skip_untracked`, `_pool`, `_cap`, `_malloc`, `_mismatch`, so the
+  next device run names the exact guard if any remains.
+* The per-control `heap` flag frees fallback controls at leave; stale controls
+  are reclaimed from the active list under the arena generation check.
+
+Host reproduction, now through the **real** `exec_block` path rather than the
+manual ctl API: a guest `rep movsb` block runs with the yield hook set to fill
+the decode cache.  The hook flushes while the block is suspended in
+`do_string`; the block's remaining word is evacuated, the string copy finishes
+from the copied words, and no arena retires.  The fixed pool is deliberately
+drained (64 controls entered) before the run:
+
+```
+ir cache flush exec_block: PASS (evac_total=48 retired=0, string copy complete)
+ir cache flush smoke: PASS (2 flushes, ..., retired=0 evac=48/1048576)
+```
+
+The exec_block case also asserts all five skip counters are zero.
+
+Expected on the next build: `irdec_evac_total>0` (tens of bytes per flush),
+`irdec_retired_bytes=0`, `irdec_bytes` 4,980,736 at IR4 / 9,961,472 at IR8,
+and all `irdec_evac_skip_*` zero.  If a skip counter is nonzero, it names the
+remaining guard.  This needs a new build.
+
 ## Continuation 2026-12-02 (latest): pinned-block evacuation for the IR arena
 
 ### dec02u (IR4) measured: retirement, not the free, was the leak

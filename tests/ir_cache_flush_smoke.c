@@ -23,8 +23,109 @@
 #define BLOCKS 20000u
 
 static GuestMemory mem;
+static uint8_t img[BLOCKS * STRIDE];
 
 static void dummy_fn(CPU *c) { (void)c; }
+
+static void wr32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+}
+static int fail(const char *what);
+
+/* ---- exec_block evacuation reproduction ----------------------------------
+ * Run a real IR block whose `rep movsb` yields (do_string -> yield hook) and
+ * have the hook fill the decode cache so it flushes while the block is
+ * suspended.  This exercises the exec_block control path, not just the manual
+ * ctl API: the block must be evacuated, the string copy must finish from the
+ * copied words, and no arena may be retired. */
+#define EV_BASE   0x50100000u
+#define EV_SRC    (EV_BASE + 0x1000u)
+#define EV_DST    (EV_BASE + 0x9000u)
+#define EV_COUNT  0x4000u
+#define EV_STACK  (EV_BASE + 0x1f000u)
+static CPU ev_cpu;
+static unsigned ev_hook_hits;
+static int ev_hook_busy;
+
+static void ev_flush_hook(void) {
+    if (ev_hook_busy || ev_hook_hits++) return;
+    ev_hook_busy = 1;
+    for (unsigned i = 0; i < BLOCKS; ++i) {
+        IrExecBlock b;
+        if (n3ds_ir_fetch_block(&ev_cpu, BASE + i * STRIDE,
+                                BASE + sizeof img, &b))
+            break;
+        IrCacheStats st;
+        n3ds_ir_cache_stats(&st);
+        if (st.flushes) break;
+    }
+    ev_hook_busy = 0;
+}
+
+static int test_exec_block_evacuation(void) {
+    uint8_t code[32];
+    memset(code, 0x90, sizeof code);
+    code[0] = 0xb9; wr32(code + 1, EV_COUNT);          /* mov ecx, count */
+    code[5] = 0xbe; wr32(code + 6, EV_SRC);            /* mov esi, src */
+    code[10] = 0xbf; wr32(code + 11, EV_DST);          /* mov edi, dst */
+    code[15] = 0xf3; code[16] = 0xa4;                  /* rep movsb */
+    code[17] = 0xc3;                                   /* ret */
+    if (guest_map(&mem, EV_BASE, 0x20000)) return fail("ev map");
+    if (guest_write(&mem, EV_BASE, code, sizeof code)) return fail("ev code");
+    uint8_t page[256];
+    for (unsigned off = 0; off < EV_COUNT; off += sizeof page) {
+        for (unsigned i = 0; i < sizeof page; ++i)
+            page[i] = (uint8_t)(off + i);
+        if (guest_write(&mem, EV_SRC + off, page, sizeof page)) return fail("ev src");
+    }
+    uint8_t zero[256];
+    memset(zero, 0, sizeof zero);
+    for (unsigned off = 0; off < EV_COUNT; off += sizeof zero)
+        if (guest_write(&mem, EV_DST + off, zero, sizeof zero)) return fail("ev dst");
+
+    static const IrFnEntry evtab[] = {{EV_BASE, EV_BASE + sizeof code}};
+    if (n3ds_ir_bind(evtab, 1)) return fail("ev bind");
+    if (n3ds_ir_cache_init(1u << 16)) return fail("ev cache");
+
+    /* Exhaust the fixed 64-control pool first: the device keeps controls from
+     * deep/blocked worker frames, and the old code then treated every block as
+     * untracked and disabled evacuation.  The heap fallback must keep this
+     * working. */
+    IrExecCtl *held[64];
+    unsigned nheld = 0;
+    for (; nheld < 64; ++nheld) {
+        IrExecCtl *h = n3ds_ir_ctl_acquire();
+        if (!h) break;
+        n3ds_ir_ctl_enter(h, NULL, NULL);
+        held[nheld] = h;
+    }
+    if (nheld != 64) return fail("could not drain the control pool");
+
+    n3ds_lift_init_cpu(&ev_cpu, EV_STACK, 0);
+    ev_hook_hits = 0;
+    ev_hook_busy = 0;
+    n3ds_ir_yield_hook = ev_flush_hook;
+    n3ds_ir_run(&ev_cpu, EV_BASE, EV_BASE + sizeof code);
+    n3ds_ir_yield_hook = NULL;
+    for (unsigned i = 0; i < nheld; ++i) n3ds_ir_ctl_leave(held[i]);
+
+    for (unsigned off = 0; off < EV_COUNT; off += sizeof page) {
+        if (guest_read(&mem, EV_DST + off, page, sizeof page)) return fail("ev read dst");
+        for (unsigned i = 0; i < sizeof page; ++i)
+            if (page[i] != (uint8_t)(off + i)) return fail("ev copy mismatch");
+    }
+    IrCacheStats st;
+    n3ds_ir_cache_stats(&st);
+    if (!st.evac_total) return fail("exec_block did not evacuate a pinned block");
+    if (st.retired_bytes) return fail("exec_block evac still retired an arena");
+    if (st.evac_skip_untracked || st.evac_skip_pool || st.evac_skip_cap ||
+        st.evac_skip_malloc || st.evac_skip_mismatch)
+        return fail("exec_block evac hit a fallback guard");
+    printf("ir cache flush exec_block: PASS (evac_total=%llu retired=0, "
+           "string copy complete)\n", (unsigned long long)st.evac_total);
+    return 0;
+}
 
 static int fail(const char *what) {
     printf("ir cache flush smoke: FAIL: %s\n", what);
@@ -32,7 +133,6 @@ static int fail(const char *what) {
 }
 
 int main(void) {
-    static uint8_t img[BLOCKS * STRIDE];
     for (unsigned i = 0; i < BLOCKS; ++i) {
         uint8_t *p = img + i * STRIDE;
         p[0] = 0xb8;                      /* mov eax, i */
@@ -136,6 +236,8 @@ int main(void) {
         return fail("slot bytes not reported");
     if (st.bytes > st.arena_bytes)
         return fail("live decoded bytes exceed the arena");
+
+    if (test_exec_block_evacuation()) return 1;
 
     printf("ir cache flush smoke: PASS (%llu flushes, live block preserved, "
            "live=%llu arena=%llu slots=%llu retired=%llu evac=%llu/%llu)\n",

@@ -57,6 +57,8 @@ typedef struct {
     uint64_t irdec_bytes, irdec_blocks;
     uint64_t irdec_arena, irdec_slots, irdec_retired, irdec_budget;
     uint64_t irdec_evac, irdec_evac_total, irdec_evac_cap;
+    uint64_t irdec_skip_untracked, irdec_skip_pool, irdec_skip_cap,
+             irdec_skip_malloc, irdec_skip_mismatch;
     uint64_t bsa_resident;
     uint64_t bsa_index, bsa_page_cache, bsa_range_cache;
     unsigned bsa_archives, bsa_mounted;
@@ -292,6 +294,17 @@ void mem_stats_set_irdecode_evac(uint64_t live_bytes, uint64_t total_bytes,
     g.irdec_evac = live_bytes;
     g.irdec_evac_total = total_bytes;
     g.irdec_evac_cap = cap_bytes;
+}
+
+void mem_stats_set_irdecode_evac_skips(uint64_t untracked, uint64_t pool,
+                                       uint64_t cap, uint64_t malloc_fail,
+                                       uint64_t mismatch)
+{
+    g.irdec_skip_untracked = untracked;
+    g.irdec_skip_pool = pool;
+    g.irdec_skip_cap = cap;
+    g.irdec_skip_malloc = malloc_fail;
+    g.irdec_skip_mismatch = mismatch;
 }
 
 void mem_stats_set_bsa(uint64_t resident_bytes, unsigned archives) {
@@ -661,6 +674,14 @@ size_t mem_stats_format(char *dst, size_t cap, const char *tag, const char *extr
            (unsigned long long)g.irdec_evac,
            (unsigned long long)g.irdec_evac_total,
            (unsigned long long)g.irdec_evac_cap);
+    APPEND(" irdec_evac_skip_untracked=%llu irdec_evac_skip_pool=%llu "
+           "irdec_evac_skip_cap=%llu irdec_evac_skip_malloc=%llu "
+           "irdec_evac_skip_mismatch=%llu",
+           (unsigned long long)g.irdec_skip_untracked,
+           (unsigned long long)g.irdec_skip_pool,
+           (unsigned long long)g.irdec_skip_cap,
+           (unsigned long long)g.irdec_skip_malloc,
+           (unsigned long long)g.irdec_skip_mismatch);
     APPEND(" d3d9_obj_table=%llu d3d9_obj_slot=%llu d3d9_obj_live=%llu "
            "d3d9_device=%llu d3d9_surface=%llu",
            (unsigned long long)g.d3d9_obj_table,
