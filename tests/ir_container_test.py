@@ -272,6 +272,7 @@ def main():
                            ROOT / "source" / "ir_core.c"],
                    work / "ir_container_pack.exe")
     integ = build(compiler, [ROOT / "tests" / "ir_container_integrity.c",
+                          ROOT / "tests" / "ir_exec_probe_stubs.c",
                           ROOT / "source" / "ir_container.c",
                           ROOT / "source" / "ir_decode.c",
                           ROOT / "source" / "ir_core.c",
@@ -279,6 +280,7 @@ def main():
                           ROOT / "staged" / "fpu.c"],
                   work / "ir_container_integrity.exe")
     equiv = build(compiler, [ROOT / "tests" / "ir_container_equiv.c",
+                          ROOT / "tests" / "ir_exec_probe_stubs.c",
                           ROOT / "source" / "ir_container.c",
                           ROOT / "source" / "ir_decode.c",
                           ROOT / "source" / "ir_exec.c",
@@ -291,6 +293,7 @@ def main():
                           ROOT / "tests" / "ir_aot_fixture.c"],
                   work / "ir_container_equiv.exe")
     preentry = build(compiler, [ROOT / "tests" / "ir_container_preentry.c",
+                             ROOT / "tests" / "ir_exec_probe_stubs.c",
                              ROOT / "source" / "ir_container.c",
                              ROOT / "source" / "ir_decode.c",
                              ROOT / "source" / "ir_exec.c",
@@ -311,6 +314,8 @@ def main():
                                      ROOT / "source" / "ir_core.c",
                           ROOT / "source" / "rep_movs.c",
                                      ROOT / "source" / "n3ds_lift_runtime.c",
+    ROOT / "tests" / "win32_host_call_stubs.c",
+    ROOT / "source" / "win32_hostctx.c",
                                      ROOT / "staged" / "fpu.c"],
                               work / "ir_container_preentry_dispatch.exe")
     integration = build(compiler, [ROOT / "tests" / "ir_container_integration.c",
@@ -323,6 +328,8 @@ def main():
                                 ROOT / "source" / "ir_core.c",
                           ROOT / "source" / "rep_movs.c",
                                 ROOT / "source" / "n3ds_lift_runtime.c",
+    ROOT / "tests" / "win32_host_call_stubs.c",
+    ROOT / "source" / "win32_hostctx.c",
                                 ROOT / "staged" / "fpu.c",
                                 ROOT / "tests" / "ir_aot_fixture.c"],
                   work / "ir_container_integration.exe")
@@ -336,6 +343,8 @@ def main():
                                 ROOT / "source" / "ir_core.c",
                           ROOT / "source" / "rep_movs.c",
                                 ROOT / "source" / "n3ds_lift_runtime.c",
+    ROOT / "tests" / "win32_host_call_stubs.c",
+    ROOT / "source" / "win32_hostctx.c",
                                 ROOT / "staged" / "fpu.c"],
                   work / "ir_gap_dispatch.exe")
 
