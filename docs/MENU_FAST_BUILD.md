@@ -2599,7 +2599,45 @@ Boot25 result: `[d3d9] Present: frame=1`; over the next 5 min frame 1 -> 9000,
 93 Present lines, **1799.7 frames/min**, `budget trim ... still short` = 0,
 last `Present frame=9000 draws=17997`, `cellprobe frame=9000 cell=0 inload=1`,
 io=35.6 MiB. The earlier 5-min 0 Present was the boot scan, not a hang; with
-the 25-min window the rate is normal. The gate/cell/fault are pending.
+the 25-min window the rate is normal.
+
+The run reached the cell at frame 99177 (`cell=552078f0`, cell-load call
+`004352d0 from=0043a3b9` at t=15124.934ms). First fault:
+`Guest fault at 4438d780: guest memory backing failed: out of memory`
+(thread 13), then `Guest fault at 00000004: unmapped guest memory`
+(thread 11). The fault site is **not** `0x00ce0110`/`0xce18af`:
+
+```text
+[guest] regs eax=00000000 ebx=0000001c ecx=4438d530 edx=0000001c
+        esi=40750864 edi=00000000 ebp=0000001c esp=1d20f264 eip=00f537f0
+[guest] unmapped addr=00000004 bytes=4 last_call=00f537f0
+        irc_fn=00f79e22 irc_block=00f79e22 ir_ip=00a313ba
+[guest] page state=-1 protect=00 slab=no
+[guest] last_block_pc=00a313ba
+[guest] ret[1d20f284]=00a31510  [1d20f28c]=00a1cc6e  [1d20f2d0]=009e2c8d
+        [1d20f318]=00a4fc81  [1d20f328]=00a48e62  [1d20f358]=00a614a6
+        [1d20f454]=009de651  [1d20f478]=009e2e3a  [1d20f4ac]=009e369a
+        [1d20f4f8]=00a1a4bc  [1d20f5b8]=00f7fb8e  [1d20f5f8]=00f7fdc7
+        [1d20f614]=00f7bc61  [1d20f620]=00a2995b  [1d20f62c]=009e4c83
+        [1d20f644]=009df2a6  [1d20f6e4]=009e0491  [1d20f7a0]=0092ed02
+        [1d20f7ac]=009348b5  [1d20f7dc]=0095d099  [1d20f7e4]=0095cf63
+        [1d20f7f4]=0095d05e  [1d20f8e0]=009348b5  [1d20f908]=00957f0f
+[guest] pc ring (96, oldest first): 00a48e47 00a48e4b 00a48e53
+        00a4fdc0 00a4fdfe ... (repeats 00a4fdc0/00a4fdfe) ... 00a48f0f 00a48f11
+[guest] bad word 00000004 not in ebp[0..0x200] (ebp=0000001c)
+[guest] bad word 00000004 at esp+68=1d20f2cc (1 hit(s) in esp[0..0x100])
+```
+
+No `[hist] fault` was emitted because `N3DS_PC_HIST` is off in the regs-only
+run. `mem tag=fault frame=99177`: `newlib_used=98512952`,
+`newlib_free=2019272`, `guest_used=58322027`, `irdec_bytes=4980736`,
+`irdec_retired_bytes=0`, `irdec_evac_events=61`, all skip counters 0,
+`tex_guest=16144696`, `tex_gpu=15724800`, `tex_evictions_gpu=128`,
+`tex_store_released=11771628`, `swap_compressed=33553124`,
+`swap_fail_budget=15530`, `budget_trim_short=0`, `linear_fail_n=0`,
+`CreateTexture=236`, io=99.2 MiB. The first fault is the backing OOM; the
+registers/ret/ring belong to the following thread-11 unmapped fault. No cell
+claim beyond the measured pointer and load call.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
