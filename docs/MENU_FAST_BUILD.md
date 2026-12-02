@@ -2411,7 +2411,15 @@ fault point (guest 57 MB / newlib 98.98 MB) without
 Init `mem tag=init frame=0`: `newlib_used=13773064`, `newlib_free=685816`,
 `newlib_arena=14458880`, `irdec_bytes=4980736` (arena 4194304 + slot 786432),
 `irdec_retired_bytes=0`, `irdec_budget=4194304`; TEX 16M/16M, swap 1; the
-8/16 MiB split map is sane. The fault/end tag is pending.
+8/16 MiB split map is sane.
+
+At `release h=504` (frame 70000): `newlib_used=64650256`,
+`newlib_free=2810864`, `irdec_bytes=13369344` (arena 4194304 + slot 786432 +
+retired 8388608), `irdec_retired_bytes=8388608`, `swap_compressed=20065230`,
+`swap_tab_bytes=524288`, `swap_blob_linear_bytes=8388215`,
+`tex_store_released=1485628`. The retired 8 MiB persists with IR4, so
+`irdec_bytes` is 13.37 MB, not the 8-9 MB target. The fault/end tag is
+pending.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
