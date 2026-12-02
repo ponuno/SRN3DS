@@ -4262,7 +4262,8 @@ static int core_ff_func(unsigned op,unsigned a1,unsigned a2,unsigned *func,
     }
     return -1;
 }
-static int core_ff_plan_from_state(const D9DrawState *state,D9TevProgram *p){
+static int core_ff_plan_from_state(const D9DrawState *state,int has_tex,
+                                  D9TevProgram *p){
     if(!state||!p||state->stage_texcoordindex!=0)return -1;
     unsigned cf,cs[3],af,as[3];
     if(core_ff_func(state->stage_colorop,state->stage_colorarg1,
@@ -4271,10 +4272,12 @@ static int core_ff_plan_from_state(const D9DrawState *state,D9TevProgram *p){
                     state->stage_alphaarg2,&af,as))return -1;
     memset(p,0,sizeof *p);
     p->version=0xFFFF0300u;p->instructions=1u;p->stages=1u;
-    p->stage_limit=D9TEV_MAX_STAGES;p->backend_flags=0u;
-    p->textures=1u;
-    p->texture[0].texcoord_reg=0u;p->texture[0].sampler_reg=0u;
-    p->texture[0].sampler_type=2u;
+    p->stage_limit=D9TEV_MAX_STAGES;p->backend_flags=D9TEV_PLAN_MENU_FIXED;
+    p->textures=has_tex?1u:0u;
+    if(has_tex){
+        p->texture[0].texcoord_reg=0u;p->texture[0].sampler_reg=0u;
+        p->texture[0].sampler_type=2u;
+    }
     p->inputs=1u;p->input[0].usage=D9TEV_USAGE_COLOR;p->input[0].usage_index=0u;
     p->input[0].reg_index=1u;p->input[0].tev_source=D9TEV_SRC_PRIMARY;
     p->uses_vertex_color=1u;
@@ -4283,6 +4286,15 @@ static int core_ff_plan_from_state(const D9DrawState *state,D9TevProgram *p){
     for(unsigned i=0;i<3;++i){
         s->src_rgb[i]=cs[i];s->src_a[i]=as[i];
         s->op_rgb[i]=D9TEV_RGB_COLOR;s->op_a[i]=D9TEV_A_ALPHA;
+    }
+    if(!has_tex){
+        /* No texture is bound: D3D9 samples white, so a TEXTURE source acts
+         * like the primary (diffuse) value.  Solid GFx shapes use exactly
+         * this state (colorop DISABLE, alpha SELECTARG1(TEXTURE)). */
+        for(unsigned i=0;i<3;++i){
+            if(s->src_rgb[i]==D9TEV_SRC_TEX0)s->src_rgb[i]=D9TEV_SRC_PRIMARY;
+            if(s->src_a[i]==D9TEV_SRC_TEX0)s->src_a[i]=D9TEV_SRC_PRIMARY;
+        }
     }
     s->const_reg=0xFFu;
     return 0;
@@ -5109,9 +5121,9 @@ static int draw(D9Device *d,unsigned type,int32_t base,unsigned start,unsigned p
         menu_plan=&text_plan;
         compact_plan=menu_plan;
         text_menu=1;
-    }else if(!menu_plan&&(d->ops.draw_menu||d->ops.draw_menu_indexed)&&t&&
+    }else if(!menu_plan&&(d->ops.draw_menu||d->ops.draw_menu_indexed)&&
              d->second.stage_colorop==D9_TOP_DISABLE&&
-             !core_ff_plan_from_state(&state,&ff_plan)){
+             !core_ff_plan_from_state(&state,t?1:0,&ff_plan)){
         /* GFx menu shapes live in DXT atlases: the same fixed-function stage
          * as the expanded colour path, but executed on the real texture
          * format.  A stale stage-1 binding does not matter while stage 1 is
