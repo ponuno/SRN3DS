@@ -269,6 +269,37 @@ If `0xceb2c0` persists on dec02z, keep `TESV_FAULT_REGS=1`, `N3DS_PC_RING=1`,
 print the COM guest address, its `[guest]` vtable word, the owning slab/region
 and the lock window.  Do not change budget/TEX/swap in the same run.
 
+## Continuation 2026-12-02 22:42: 8M lever failed; new wall is the IR container cache
+
+`dec02z` + `TEX_GUEST=8M` (same build/cfg otherwise, budget 128) did **not**
+gain newlib headroom; it traded 4 MB of guest store for GPU churn:
+
+| frame | newlib used / free | tex_guest (peak) | evictions_gpu | swap_compressed | cell / ws / inload |
+|---:|---|---:|---:|---:|---|
+| 94,000 | 56,571,032 / 1,166,184 | 2,057,504 | 0 | 27,443,739 | 0 / 0 / 1 |
+| 98,000 | 56,531,584 / 1,213,824 | 2,057,504 | 0 | 27,377,970 | 0 / 0 / 1 |
+| 99,044 | — | — | — | — | `552078f0` / 0 / 1 |
+| **99,761 fault** | **98,155,616 / 2,356,128** | 7,690,016 (8,384,352) | **317** | 33,554,051 | `552078f0` / 0 / 1 |
+
+The cell load wave is unchanged: newlib rises 56.5 -> 98.2 MB between 98k and
+the fault (~42 MB), so the texture budget is not the lever. 8M added 317 GPU
+evictions, 91 managed-store reallocs (all nondiscard), 2,872
+`rehydration requires a MANAGED CPU store` lines, and the COM table reached
+`d3d9_obj_live=8192` (table exhausted).
+
+First fault (emulator-side, no guest regs):
+
+```
+Guest fault at 00cdd3c0: IR container: cache error (sdmc:/Skyrim/ir/tesv.irc)
+irc_records=255  (cache cap 256, 2 MiB)
+```
+
+So the next wall is the **IR container cache** (256 records / 2 MiB), not guest
+RAM. Next one-variable experiments: raise `N3DS_IRC_CACHE_RECORDS` and/or
+`N3DS_IRC_CACHE_BYTES` (currently 2 MiB/256), then the COM object table
+(8192 x 220 B; exhausted at the fault). Cell pointer `552078f0` is measured,
+but `ws=0` / `inload=1` throughout; nothing is claimed.
+
 ## Continuation 2026-12-02 15:20: cell fault is now a null deref, not memory
 
 `dec02w` (pinned-block IR evacuation, HEAD `38201f0`) met every evac target and
