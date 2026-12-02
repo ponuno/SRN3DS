@@ -2161,24 +2161,45 @@ swap.
 `N3DS_MEM_EVERY`, and splits `guest_dump_slab_map` into one value per line
 (`[guest] map used=`, `limit=`, `slab_backed=`, `meta=`, `swap=`, ...). The
 separate lines distinguish real corruption from the long 32-bit-ARM vararg
-line. `dec02q` is built (96x48) and installed: CIA `6e204ea6…`, ELF
-`78b8baea…`, app `27690de3.app` (SHA-256
-`d0a0d228c5e3b60359f7a976fcf5da529262d28ac6829fece83e672d06151602`).
+line. `dec02q` is built (96x48): ELF `78b8baea…`, CIA `c6a61352…`
+(1,811,392 B), installed app `51300106.app` (1,781,760 B, SHA-256
+`394c5790639558c45f57b33ba148131ff3e627f255541224dadad936dc903f67`).
 Cfg: `N3DS_SWAP=1`, budget 32, target 12, `N3DS_TEX_GPU_LIMIT=12M`,
 `N3DS_TEX_GUEST_LIMIT=16M`, IR8, map=1, no sync, `N3DS_MEM_EVERY=2000`.
 Same Riverwood tree/INI (`sStartingCell=RiverwoodSleepingGiantInn`). Run
-active: `bsa_dec02q_riverwood_memstats_14400`, 14,400 s. No results yet.
+active: `bsa_dec02q_riverwood_memstats_v2_14400`, 14,400 s.
+
+App-identity correction: the first install (06:47) used the earlier CIA
+`6e204ea6…` and installed `27690de3.app` (1,764,352 B, `d0a0d228…`); that
+runtime still logged the old single-line map and **0** `mem tag=` lines. The
+repacked CIA `c6a61352…` produces a **different** app `51300106.app`; a clean
+reinstall of it logs the new diagnostics:
+
+```text
+mem tag=init frame=0 ... guest_used=5261611 guest_limit=96468992
+  newlib_used=30222504 newlib_arena=31698944 newlib_free=1476440
+  irc_bytes=1477176 irdec_bytes=9961472 irdec_arena_bytes=8388608
+  swap=1 ... tex_guest_limit=16777216 tex_gpu_limit=12582912 ...
+[guest] map used=25169771
+[guest] map limit=96468992
+[guest] map slab_backed=18239488
+[guest] map meta=3850091
+[guest] map swap=1
+[guest] map swap_out=0
+[guest] map swap_in=0
+[guest] map swap_live=0
+[guest] map resident=1151
+[guest] map target=3072
+```
+
+So makerom is not byte-deterministic **and** the repack changes the NCCH app
+(the stale `27690de3.app` was not the verified ELF). The `frame=2000` periodic
+`mem tag=` is captured by the active run.
 
 `dec02q` is built from `5f1bef9`, whose parent is `53a45ba` (the Update.bsa
 `lit.vs.bfb524a4` menu-3D tier plus the `5abb071a`/`5e26c2ae` UI wide rows),
 so the installed cell-run artifact already contains the menu follow-up.  No
 duplicate CIA was packaged; `dec02p` remains the separate 3D-fog-only artifact.
-
-Host repack note: repackaging the recorded ELF `78b8baea…` produced
-`E:\cia_menu\Skyrim_N3DS_tesv_96x48_dec02q.cia` (1,811,392 B, SHA-256
-`c6a61352433e445f3d33b3f76b3e58f8413e2f9a3685c789c775a10195a6c6a4`).  Makerom
-output is not byte-deterministic, so that differs from the installed CIA
-`6e204ea6…`; the installed app `27690de3.app` is unchanged.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
