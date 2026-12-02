@@ -3483,3 +3483,18 @@ The init delta is 2,512.64 ms on this run (the earlier menu-tree runs measured
 post fired, the player holder and a nonzero grid exist, 143k draws, but
 `cell=0`, `ws=0`, `inload=1`: the engine is still loading and the
 `sStartingCell` gate (`0x6982c0`) has not been traced yet.  No cell claim.
+
+### Riverwood gate fired with the full cell name (measured)
+
+```
+[menu] t=10890.227ms enter 006982c0 from=0069dda4 ... inload=1
+[menu] gate s0=500432cb len=25 "RiverwoodSleepingGiantInn" s1=... len=0 "" s2=... len=0 ""
+```
+
+`RiverwoodSleepingGiantInn` is 25 characters (9+8+5+3), so len=25 is the full
+value, not a truncation.  After the gate the engine loads world/cell assets
+(`DATA\TEXTURES\blood\decalsbloodsplatterblend01.dds`, `effects\fxsteamthinanim.dds`,
+gradients) with `Present: frame=88900 draws=177797`, while `[cellprobe]` still
+reads `cell=0`, `inload=1`.  That is the cell/world load in progress; the
+`menu.generic.vs` refusals in the same window are the loading-screen 3D
+members (the full-visual work).
