@@ -2323,8 +2323,34 @@ swap_ratio_pct=219
 ```
 
 `cellprobe frame=70500` is still `cell=0 ws=0 inload=1`; `Present
-frame=70500 draws=140997 refused=0`; io=43.1 MiB. The 40 MiB+ map step and the
-gate/cell are pending.
+frame=70500 draws=140997 refused=0`; io=43.1 MiB. The 40 MiB map step is
+**sane** (`used=41946219`, `slab_backed=32018432`, `meta=4807787`,
+`swap_live=28780003`, `resident=5955`, `target=3072`).
+
+The cell pointer `552078f0` appeared at frame 102521 and the cell-load call
+was recorded (`004352d0 from=0043a3b9`, a0=1); the run faulted immediately at
+`42f61500`. `mem tag=fault frame=102525` is **sane** and is the texture-policy
+input:
+
+```text
+guest_used=46795883 guest_peak=46980203 guest_limit=96468992
+newlib_used=95050392 newlib_free=1619304 newlib_arena=96669696
+tex_guest=8343672 tex_gpu=16744704 tex_guest_peak=10856032
+tex_gpu_peak=16769280 tex_trims=229 tex_trim_evictions=0
+tex_evictions_gpu=67 tex_non_evictable=46 tex_pinned_refusals=2
+tex_store_released=9356236 tex_store_reallocs=31
+tex_store_realloc_nondiscard=31 d3d9_obj_live=1576
+linear_fail_n=0 swap=1 swap_out=351573 swap_in=336173
+swap_resident=7139 swap_target=3072 swap_compressed=28759756
+swap_ratio_pct=222 swap_fail_incompressible=5346660
+guest_backing_failures=1
+```
+
+`CreateTexture=406`, `rehydrate=38`, render-target exhausted 0, unbound 0;
+`Present frame=102500 draws=218462 refused=0`; io=158.8 MiB. The managed-store
+release freed 9.36 MB over 31 reallocs; `tex_gpu` sits at the 16 MiB cap with
+67 evictions. `linear_fail_n=0`, so the 12M fallback was not needed. Full log:
+`build_azahar\20261202-085751-bsa_dec02t_riverwood_sp8_texrelease_14400\dec02t_fault_stderr.log`.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
