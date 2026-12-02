@@ -287,6 +287,7 @@ unresolved-import list), not a menu frame. The harness result is not used here.
 | dec02v (HEAD 76f3d07, 96x48 pinned-block evac) | 1,817,536 B, SHA-256 `21a7216c3b3efb5fe6ff87145ebed822d1388e8e8e7e16f62bd5113c0afe6006` | `56611bc9.app`, 1,787,904 B, SHA-256 `a24ec5a0a7f29a95d96e51ef8fc2cf0dc2ad66848b76184866a9504826f73f56` | ELF 14,812,256 B, SHA-256 `3566263f06ea157597b50b8aa3335c94f10983267a9405a31a353412325e8302`; built 12:44:04; source `35d7981c…`; defines `96x48`; ELF has `irdec_evac_bytes/total/cap` |
 | dec02w (HEAD 38201f0, 96x48 evac control fix) | 1,818,048 B, SHA-256 `916bc2915358e9facccf455af3b5771f38437657062633fffe502f2ab84446d6bd` | `799b0142.app`, 1,788,416 B, SHA-256 `045f50cc7c94babbe23cb8aaa252150a08fe53ec61670bf601325913cf5f2646` | ELF 14,819,824 B, SHA-256 `95208336eb1aa1a2c85d6d0c07e3aa463d70486e96ca6b3730590648359e3fb4`; built 13:48:54; source `bf985ddb…`; defines `96x48`; ELF has `irdec_evac_events` + `skip_untracked/_pool/_cap/_malloc/_mismatch` |
 | dec02x (HEAD 06e3774/01531b3, 96x48 fault diag) | 1,819,072 B, SHA-256 `12c2515632cddd6ac3190ff5092e5db6865199e1e5b1fa302cd1f3b17fb3a528` | `4f7d5706.app`, 1,789,440 B, SHA-256 `17333a15596bd6f8db21af3db3b19aed0a72d3289b30cd26a6b0b86c597b70c9` | ELF `3eea0f7c…`; diagnostics `TESV_FAULT_REGS` / `N3DS_PC_RING` / `N3DS_PC_HIST` / `N3DS_IP_WATCH` |
+| dec02z (HEAD aa4b093, 96x48 lock-window free list) | 1,820,608 B, SHA-256 `38908a08949dead79731c8387cdf38344beaabd4e5b8d55746b65a3c169f163d` | `56337fdb.app`, 1,790,976 B, SHA-256 `6db813d5f6b45ab44667420a3dbeaf5422d33bfe6eea7fcb5e913eb81c204ca3` | ELF `6dd589c9…`; lock-window free list `0x31000000..0x3EFFFFFF`; Obj 224 B, table 1,835,008 |
 | dec02r (HEAD `c1c1dfb`, 96x48 cd34/48dd carriers) | 1,812,928 B, SHA-256 `266a2437004e739e10c68c04beff82270ef17c9407884282643b6653fdf361f5` | not installed | ELF 14,730,896 B, SHA-256 `5bc788984a978f09beea2a6f0ff7ec5be8e94e8f53393bf6d3d9dd9928643e43`; built 07:10:45; source `14372068…`; defines `96x48`; Update.bsa `cd34e497` color1 carrier + `48dd9028` paired-PS row; follow-up 3D-fog visual artifact |
 | dec02p (HEAD `2793602`, 96x48 PICA-VS 3D fog) | 1,809,856 B, SHA-256 `617658b8cb149ba29bfe506ba3694f5240020ddcabab4ed2f6cde2dd3880b633` | not installed | ELF 14,727,340 B, SHA-256 `df476c586c5355fc8c6ed0643c6af0675f6a447e509547d8b9241599f6257eee`; built 06:22:07; source `6906110c…`; defines `96x48`; `lit.vs.19a5aa4f`/`9ed41037`/`d6017dc6`/`20d17633` runtime-enabled with a TEV fragment submit; packaged for the post-cell 3D-fog menu visual test |
 | dec02g (HEAD 5c001da, 96x8 diagnostics) | 1,805,248 B, SHA-256 `ba64eeef57ff4fab5decb0b0c5806a435af03955f9b665f70f9a9b6683895310` | `7bfd1975.app`, 1,775,616 B, SHA-256 `e1eca9a2aa1396f62aeaae1ceacf7fcfbf68ec670e1d530e3df9926236c4a4a3` | ELF 14,696,396 B, SHA-256 `e3ad162cec67111103c35bf0e04ccf02db93394619519c27cf03eb6d48620547`; built 01:38:59; source `fbc535d4…` |
@@ -2638,6 +2639,34 @@ run. `mem tag=fault frame=99177`: `newlib_used=98512952`,
 `CreateTexture=236`, io=99.2 MiB. The first fault is the backing OOM; the
 registers/ret/ring belong to the following thread-11 unmapped fault. No cell
 claim beyond the measured pointer and load call.
+
+### dec02z: lock-window free list (address-collision fix)
+
+`aa4b093` fixes the `0xceb2c0` garbage-vtable fault: the old lock windows
+`0x31000000 + index*4MiB` collided with the `0x40000000` guest heap slab
+(object 76 -> `0x44000000..0x443fffff`, containing the earlier OOM page
+`0x4438d780`). The fix is a 60-slot free list `0x31000000..0x3EFFFFFF`
+shared by buffer/texture/cube/volume/surface locks, released by unlock and
+`destroy_obj`; exhaustion returns `D3DERR_OUTOFMEMORY`. `dec02z` (HEAD
+`aa4b093`, includes `eefb93e` + swap-pool + lock fix) is installed: CIA
+`38908a08…` (1,820,608 B), app `56337fdb.app` (1,790,976 B, SHA
+`6db813d5…`). `Obj` 224 B, `d3d9_obj_table=1,835,008`.
+
+dec02z 12M (v2) reached frame 99,523 and faulted at `Guest fault at
+00000000: unmapped guest memory`: regs `eax=42747ffe ebx=4481a400 ecx=48
+edx=937 esi=0 edi=1d20fe04 ebp=0xc eip=00ce0110`; tag
+`newlib_used=98345064 free=2174872 guest_used=64756843
+tex_guest=10694152 swap_compressed=33552166`. The lock fix worked (no
+`0xceb2c0`/garbage vtable), but 12M still leaves only 2.17 MB free and the
+cell hits the `0xce0110` null.
+
+8M run (one variable): `N3DS_TEX_GUEST_LIMIT=8M`, budget 128, TEX_GPU=16M,
+release on, swap 1/32/12, IR4, map=1, `N3DS_MEM_EVERY=2000`,
+`TESV_FAULT_REGS=1`; same Riverwood tree/INI. Run active:
+`bsa_dec02z_riverwood_texg8_14400`, 14,400 s. Boot window 25 min; cell at
+~frame 99k. Report at 94k/99k/fault: newlib used/free, `tex_guest`/
+`tex_evictions_gpu`, `swap_compressed`, `budget_trim_short`, `refused`,
+cell/ws/inload, first fault with registers.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
