@@ -35,6 +35,7 @@ static void clear_env(void) {
         "N3DS_IRC_CACHE_RECORDS", "N3DS_IRC_TRACE", "N3DS_IRC_TRACE_LIMIT",
         "N3DS_MEM_EVERY", "N3DS_TEXT_WINDOW_MB",
         "TESV_MEMPROBE",
+        "TESV_FAULT_REGS", "N3DS_PC_RING", "N3DS_PC_HIST", "N3DS_IP_WATCH",
         "TESV_D3D9_CAPS_PROBE", "UNKNOWN_DEVICE_CFG_KEY"
     };
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i)
@@ -70,10 +71,14 @@ int main(void) {
         "N3DS_IRC_TRACE_LIMIT=64\n"
         "N3DS_MEM_EVERY=\n"
         "N3DS_SYNC_TIMEOUT_MS=50\n"
+        "TESV_FAULT_REGS=1\n"
+        "N3DS_PC_RING=1\n"
+        "N3DS_PC_HIST=1\n"
+        "N3DS_IP_WATCH=0x4353ca,0x4355a6\n"
         "UNKNOWN_DEVICE_CFG_KEY=ignored\n"
         "TESV_D3D9_CAPS_PROBE=1\n"
         "malformed line\n";
-    assert(n3ds_env_cfg_parse(text, &cfg, &ignored) == 10);
+    assert(n3ds_env_cfg_parse(text, &cfg, &ignored) == 14);
     assert(ignored == 3);
     assert(!strcmp(n3ds_env_cfg_get(&cfg, "N3DS_SYNC_TIMEOUT_MS"), "50"));
     assert(!strcmp(n3ds_env_cfg_get(&cfg, "N3DS_TEX_GPU_LIMIT"), "6M"));
@@ -87,6 +92,11 @@ int main(void) {
                    "0x6982c0,0x69ddf9"));
     assert(!strcmp(n3ds_env_cfg_get(&cfg, "N3DS_IRC_TRACE_LIMIT"), "64"));
     assert(!strcmp(n3ds_env_cfg_get(&cfg, "N3DS_MEM_EVERY"), ""));
+    assert(!strcmp(n3ds_env_cfg_get(&cfg, "TESV_FAULT_REGS"), "1"));
+    assert(!strcmp(n3ds_env_cfg_get(&cfg, "N3DS_PC_RING"), "1"));
+    assert(!strcmp(n3ds_env_cfg_get(&cfg, "N3DS_PC_HIST"), "1"));
+    assert(!strcmp(n3ds_env_cfg_get(&cfg, "N3DS_IP_WATCH"),
+                   "0x4353ca,0x4355a6"));
     assert(!n3ds_env_cfg_get(&cfg, "UNKNOWN_DEVICE_CFG_KEY"));
     assert(!n3ds_env_cfg_get(&cfg, "TESV_D3D9_CAPS_PROBE"));
 
@@ -97,6 +107,11 @@ int main(void) {
                "N3DS_TEX_GUEST_LIMIT=12M\r\n"
                "N3DS_IRC_TRACE=0x6982c0,0x69ddf9\r\n"
                "N3DS_IRC_TRACE_LIMIT=64\r\n"
+               "TESV_FAULT_REGS=1\r\n"
+               "N3DS_PC_RING=1\r\n"
+               "N3DS_PC_HIST=1\r\n"
+               "N3DS_IP_WATCH=0x4353ca\r\n"
+               "UNKNOWN_DEVICE_CFG_KEY=ignored\r\n"
                "TESV_D3D9_CAPS_PROBE=1\r\n");
     FILE *log = fopen("device_cfg_test.log", "w");
     assert(log);
@@ -106,7 +121,12 @@ int main(void) {
     expect_env("N3DS_TEX_GUEST_LIMIT", "12M");
     expect_env("N3DS_IRC_TRACE", "0x6982c0,0x69ddf9");
     expect_env("N3DS_IRC_TRACE_LIMIT", "64");
+    expect_env("TESV_FAULT_REGS", "1");
+    expect_env("N3DS_PC_RING", "1");
+    expect_env("N3DS_PC_HIST", "1");
+    expect_env("N3DS_IP_WATCH", "0x4353ca");
     expect_env("N3DS_STREAM", "0");
+    assert(!getenv("UNKNOWN_DEVICE_CFG_KEY"));
     assert(!getenv("TESV_D3D9_CAPS_PROBE"));
     log = fopen("device_cfg_test.log", "rb");
     assert(log);

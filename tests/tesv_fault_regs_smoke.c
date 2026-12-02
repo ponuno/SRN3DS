@@ -66,6 +66,13 @@ static void fault_entry(CPU *c) {
     (void)M32(0xdeadbeefu);
 }
 
+/* Route dispatches into the PC ring and histogram the same way
+ * win32_thread.c does, so the fault dump's ring/hist output is exercised. */
+static void note_hook(uint32_t pc, unsigned thread, uint32_t esp,
+                      uint32_t ecx, uint32_t eax) {
+    guest_pc_ring_note(pc, thread, esp, ecx, eax);
+}
+
 /* Traced, but never touched: returns a recognisable value so the test can show
  * that tracing observed the call and still ran the guest function.  The +8 is
  * the frame the harness pushes (return word + one argument), i.e. what a real
@@ -90,6 +97,8 @@ int main(void) {
     /* Enabled before the first dispatch: the trace switch is latched once. */
     CHECK(!set_env("N3DS_CALL_TRACE", "0x402000"));
     CHECK(!set_env("N3DS_CALL_TRACE_LIMIT", "8"));
+    CHECK(!set_env("N3DS_PC_RING", "1"));
+    CHECK(!set_env("N3DS_PC_HIST", "1"));
     guest_init(&memory, 0x10000);
     CHECK(!guest_map(&memory, OBJECT, 0x1000));
     CHECK(!guest_map(&memory, INNER, 0x1000));
@@ -102,6 +111,7 @@ int main(void) {
     CHECK(!guest_write32(&memory, STRING, 0x64616f4cu));
     CHECK(!guest_write32(&memory, STRING + 4, 0x4d676e69u));
     CHECK(!n3ds_lift_bind(&memory, table, 2));
+    n3ds_ir_pc_note_hook = note_hook;
 
     n3ds_lift_init_cpu(&cpu, STACK_TOP, 0);
     cpu.r[0] = 0x11111111u;
@@ -136,6 +146,9 @@ int main(void) {
     CHECK(strstr(text,
         "[guest] ecx_deref: [ecx+0x40]=00501000 "
         "[[ecx+0x40]]=12345678 [ecx+0x8]=90abcdef"));
+    CHECK(strstr(text, "[guest] pc ring ("));
+    CHECK(strstr(text, "[guest] thread 0 block ring ("));
+    CHECK(strstr(text, "[hist] fault "));
     free(text); text = NULL;
 
     /* An unreadable ECX is diagnosed without introducing a second fault. */
@@ -185,6 +198,9 @@ int main(void) {
     }
 
     CHECK(!set_env("TESV_FAULT_REGS", ""));
+    CHECK(!set_env("N3DS_PC_RING", ""));
+    CHECK(!set_env("N3DS_PC_HIST", ""));
+    n3ds_ir_pc_note_hook = NULL;
     n3ds_lift_release();
     guest_destroy(&memory);
     puts("PASS tesv_fault_regs");

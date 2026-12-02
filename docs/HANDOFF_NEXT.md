@@ -48,9 +48,52 @@ Next measured step (host, ~8 min per run): replay on the device tree
 (`E:\azahar_sd\Skyrim_riverwood`, same TESV.exe + nine full BSAs + INIs) with
 `TESV_D3D9_BUDGET_MB=128` and a 512 MiB guest budget, `TESV_FAULT_REGS=1`,
 `N3DS_PC_RING=1`, `N3DS_PC_HIST=1`; register dump + block ring will name the
-null source.  If the device site still differs, the device needs the same
-diagnostics: add `TESV_FAULT_REGS`/`N3DS_PC_RING` to the cfg allowlist or the
-`TESV_DIAG_PROBES` bundle (one rebuild, one run).
+null source.
+
+### dec02x: device fault/PC diagnostics reachable from cfg (packaged, not installed)
+
+The three keys were outside `source/n3ds_env_cfg.c`'s allowlist, so a CIA could
+not turn them on.  The allowlist now includes `TESV_FAULT_REGS`,
+`N3DS_PC_RING`, `N3DS_PC_HIST` and `N3DS_IP_WATCH`.  The code reads exactly
+`N3DS_IP_WATCH`; there is no `TESV_IP_WATCH`.  All four are measurement-only and
+change no capability; no D3D9 probe/capability key was added.
+
+`device_cfg` now parses those lines from a cfg file, applies them, and still
+rejects an unknown key.  `tesv_fault_regs` installs the same PC-note hook as
+`win32_thread.c` and asserts the fault dump contains the `[guest] regs ...`
+block, the process ring, the per-thread 96-entry ring and `[hist] fault`.
+
+The register block and both rings already printed under `TESV_FAULT_REGS`.  The
+histogram did not on device: its only dump call lived in the host-only `_WIN32`
+watchdog.  The fault path now calls `guest_pc_hist_dump_and_reset(stderr,
+"fault")`, a no-op unless `N3DS_PC_HIST` is set, so one run reports the hot
+4 KiB buckets.
+
+`dec02x` is built with the dec02w pipeline and generator
+(`live_arm_check2\gen`), `-MemProfile 96x48`, `TESV_ARM_STEPS=2000000000`:
+
+* CIA `E:\cia_menu\Skyrim_N3DS_tesv_96x48_dec02x.cia`, 1,819,072 B,
+  SHA-256 `1ab63ceba848d0d20422e745ffa4dc2215bb67227dc1d3c4ed7bccc87d421c68`
+* ELF `dist\Skyrim_N3DS_tesv_dec02x\Skyrim_N3DS_tesv_dec02x.elf`,
+  14,824,228 B, SHA-256
+  `db9e6276992671ad245cfd52c8ea2c2e283faaced1c7c01f967c05d8f4a7fd45`
+* 3DSX 4,272,776 B, SHA-256
+  `092178d7bfceea346ee230bff59af35b6caee91e0493b8d1f1ce3d684cf4fd82`;
+  build source hash `01fca47526bc1ac59e957c4a566665bb4ed9190988edb1633e646bd78aa460f9`.
+* ELF contains `TESV_FAULT_REGS`, `N3DS_PC_RING`, `N3DS_PC_HIST`,
+  `N3DS_IP_WATCH` and `irdec_evac_events`.
+
+Cfg lines to add for the run (keep IR4/TEX/swap unchanged):
+
+```
+TESV_FAULT_REGS=1
+N3DS_PC_RING=1
+N3DS_PC_HIST=1
+# optional, only when a specific block address is already suspected:
+N3DS_IP_WATCH=0x00ce0110
+```
+
+Not installed and not run.  No cell or memory claim.
 
 ## Continuation 2026-12-02: menu refusal root causes (host measured)
 

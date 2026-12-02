@@ -1022,6 +1022,12 @@ void *n3ds_guest_ptr(uint32_t addr,size_t bytes) {
                             (unsigned)c->r[5],(unsigned)esp,(unsigned)g_last_call);
                     fprintf(stderr,"[guest] last_block_pc=%08x\n",(unsigned)guest_watch_last_pc());
                     guest_pc_ring_dump(stderr);
+                    /* The histogram is otherwise printed only by the host
+                     * watchdog (win32_thread.c is _WIN32 there), so a device
+                     * run with N3DS_PC_HIST=1 would count without ever
+                     * printing.  Flush it at the fault so the same run names
+                     * the hot blocks.  No-op when the key is off. */
+                    guest_pc_hist_dump_and_reset(stderr, "fault");
                     {
                         unsigned tid = n3ds_ir_thread_id_hook ? n3ds_ir_thread_id_hook() : 0u;
                         fprintf(stderr,"[guest] fault thread=%u\n", tid);

@@ -7,7 +7,8 @@
 #define ENV_CFG_LINE_CAP 1024
 
 /* Deliberately excludes every D3D9 probe/capability switch.  These keys only
- * select memory, streaming, IRC or diagnostic-memory behaviour. */
+ * select memory, streaming, IRC, diagnostic-memory or runtime fault/PC
+ * diagnostic behaviour. */
 static const char *const supported_keys[] = {
     "N3DS_TEX_GPU_LIMIT",
     "N3DS_TEX_GUEST_LIMIT",
@@ -94,6 +95,13 @@ static const char *const supported_keys[] = {
     "N3DS_AUDIO",
     /* File-system probe block in tesv_slice_main.c (off by default). */
     "TESV_FS_PROBE",
+    /* Runtime fault/PC diagnostics (measurement only): register + stack dump,
+     * per-thread 96-entry block ring, exact block histogram, and IP watchpoints.
+     * They change no capability and only emit output. */
+    "TESV_FAULT_REGS",
+    "N3DS_PC_RING",
+    "N3DS_PC_HIST",
+    "N3DS_IP_WATCH",
     /* 804 MHz/L2 speed-up request (default on; 0 skips osSetSpeedupEnable). */
     "N3DS_SPEEDUP",
     /* Text console on the top screen (default off: consoleInit crashes). */
