@@ -155,6 +155,39 @@ Host `guest_swap_smoke`: 2048/2048 anonymous pages come from the pool across an
 evict/restore cycle, i.e. **8,388,608 B kept out of newlib**; byte-exact
 restore, budget refusal and ASan all pass.
 
+### dec02y: pool-backed swap pages (packaged, not installed)
+
+`dec02y` is built from HEAD `00b9758`, which includes the visual agent's
+`eefb93e` FLOAT1-wide-TEXCOORD fix and this lever, with the dec02x pipeline
+(`live_arm_check2\gen`, 96x48, `TESV_ARM_STEPS=2000000000`):
+
+* CIA `E:\cia_menu\Skyrim_N3DS_tesv_96x48_dec02y.cia`, 1,820,096 B,
+  SHA-256 `538b8882aa4c1e6c283702e006a9874c98db2ff1d734e5d7fc2bc468ad8677f5`
+* ELF `dist\Skyrim_N3DS_tesv_dec02y\Skyrim_N3DS_tesv_dec02y.elf`,
+  14,835,948 B, SHA-256
+  `d70b023d8bc257d3fd0d6fe265e0aa1c461c8699c4f5a896ba6955b7adf4040b`
+* 3DSX 4,273,444 B, SHA-256
+  `c74ed267075024af61a0ca0680380cb847058068849e71147be4373dba233a7b`;
+  build source hash `cdac1c03cc49ef1c19db0c64a20ce638be006da620c964f3f37b7e6f7fbec038`.
+* ELF contains `irdec_evac_events`, `swap_blob_linear_bytes` and
+  `guest_page_block`.  No new cfg key: the lever uses the already-reserved
+  pool.  Cfg unchanged from the running budget-128 cell test:
+
+```
+# sdmc:/Skyrim/tesv_d3d9_budget.txt: 128
+N3DS_SWAP=1
+N3DS_SWAP_BUDGET_MB=32
+N3DS_GUEST_TARGET_MB=12
+N3DS_SWAP_LINEAR_MB=8
+N3DS_TEX_GUEST_LIMIT=16M   # keep 12M while the TEX12M run is the active test
+N3DS_TEX_GPU_LIMIT=16M
+N3DS_TEX_RELEASE_MANAGED_STORE=1
+N3DS_IR_CACHE_MB=4
+N3DS_MEM_EVERY=2000
+```
+
+Not installed and not run.  No cell or memory claim.
+
 ## Continuation 2026-12-02 15:20: cell fault is now a null deref, not memory
 
 `dec02w` (pinned-block IR evacuation, HEAD `38201f0`) met every evac target and
