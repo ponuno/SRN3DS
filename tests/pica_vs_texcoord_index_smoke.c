@@ -448,10 +448,65 @@ int main(void) {
 
             d.elements[3] = entry(0, 24, D9_DECL_FLOAT2, D9_USAGE_TEXCOORD, 1);
             why[0] = 0;
+            CHECK(d9_pica_vs_declare(m, &d, &loaders, why, sizeof why) == 0,
+                  "menu ignores an extra, unread texcoord1 element");
+            CHECK(loaders.count == m->attr_count,
+                  "extra texcoord1 does not change the menu loader set");
+
+            /* A declaration that only supplies texcoord1 must not be
+             * substituted into the plan's texcoord0 slot.  The missing read
+             * slot is still named. */
+            d.count = 2;
+            d.elements[1] = entry(0, 12, D9_DECL_FLOAT2, D9_USAGE_TEXCOORD, 1);
+            why[0] = 0;
             CHECK(d9_pica_vs_declare(m, &d, &loaders, why, sizeof why) != 0,
-                  "menu refuses an undeclared texcoord1 slot");
-            CHECK(strstr(why, "texcoord1") != NULL, why);
-            CHECK(strstr(why, "not an input") != NULL, why);
+                  "a menu declaration without texcoord0 is refused");
+            CHECK(strstr(why, "no texcoord0 element") != NULL, why);
+            CHECK(strstr(why, "required as v") != NULL, why);
+        }
+    }
+
+    /* ---- 6b. the measured 3D-menu declaration against lit.vs.19a5aa4f ----
+     *
+     * The device declaration is position/normal/texcoord0/texcoord1/color
+     * (plus texcoord5 in some batches) while the emitted program reads only
+     * position0, texcoord0 and color0.  The pack plan's `inputs` prove the
+     * shader does not read texcoord1; it outputs texcoord5->texcoord1 and
+     * color1->texcoord2 instead.  The extra TEXCOORD1/TEXCOORD5/NORMAL
+     * elements are therefore genuinely unread and must be ignored, not fed to
+     * v1.  COLOR0 is FLOAT4 (measured) and is packed as float RGBA. */
+    {
+        const D9PicaVsProgram *fog = d9_pica_vs_lookup(
+            "19a5aa4f57be45fd4aa72a66b181b177ccef31a6ff1babf5cdcf35b56408a508");
+        CHECK(fog != NULL, "lit.vs.19a5aa4f is present in the runtime table");
+        if (fog) {
+            D9Decl d;
+            memset(&d, 0, sizeof d);
+            d.elements[0] = entry(0, 0,  D9_DECL_FLOAT3, D9_USAGE_POSITION, 0);
+            d.elements[1] = entry(0, 12, D9_DECL_FLOAT3, 3u /* normal */, 0);
+            d.elements[2] = entry(0, 24, D9_DECL_FLOAT2, D9_USAGE_TEXCOORD, 0);
+            d.elements[3] = entry(0, 32, D9_DECL_FLOAT2, D9_USAGE_TEXCOORD, 1);
+            d.elements[4] = entry(0, 40, D9_DECL_FLOAT4, D9_USAGE_COLOR, 0);
+            d.elements[5] = entry(0, 56, D9_DECL_FLOAT2, D9_USAGE_TEXCOORD, 5);
+            d.count = 6;
+            d.stream_mask = 1u;
+            why[0] = 0;
+            CHECK(d9_pica_vs_declare(fog, &d, &loaders, why, sizeof why) == 0,
+                  why);
+            CHECK(loaders.count == 3u && loaders.mask == 0x7u,
+                  "lit.vs.19a5aa4f loads exactly position0/texcoord0/color0");
+            if (loaders.count == 3u) {
+                CHECK(loaders.loader[0].reg == 0u &&
+                      loaders.loader[0].offset == 0u,
+                      "position0 stays at its declaration offset");
+                CHECK(loaders.loader[1].reg == 1u &&
+                      loaders.loader[1].offset == 24u,
+                      "texcoord0->v1 uses TEXCOORD0, not TEXCOORD1");
+                CHECK(loaders.loader[2].reg == 2u &&
+                      loaders.loader[2].offset == 40u &&
+                      loaders.loader[2].format == D9_PICA_VS_FMT_FLOAT,
+                      "FLOAT4 COLOR0->v2 is packed as float RGBA");
+            }
         }
     }
 

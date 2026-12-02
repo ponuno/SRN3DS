@@ -27,7 +27,8 @@
  * plan's v5 slot.  Every plan entry is one declared slot (budget
  * `D9_PICA_VS_MAX_VARYINGS`); a slot the plan does not declare is a named
  * refusal, never an implicit re-use of index 0.  The one exception is the
- * shared Scaleform declaration, described at `d9_pica_vs_declare()`.
+ * shared Scaleform declaration for a program that reads only index 0, described
+ * at `d9_pica_vs_declare()`.
  */
 
 #include <stddef.h>

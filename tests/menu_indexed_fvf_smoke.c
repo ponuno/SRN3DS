@@ -28,18 +28,25 @@ static size_t seen_vertex_count, seen_index_count;
 static uint16_t seen_indices[16];
 static D9ColorVertex seen_vertices[8];
 static D9TevStage seen_stage0;
+static void *seen_tex0;
+static unsigned seen_textures;
 
 static int record_indexed(void *ctx, const D9ColorVertex *vertices, size_t count,
                           const uint16_t *indices, size_t index_count,
                           const D9Matrix *clip, void *tex0, void *tex1,
                           const D9DrawState *state, const float (*constants)[4]) {
     (void)ctx; (void)constants;
-    assert(vertices && indices && clip && tex0 && !tex1 && state);
-    /* Either the certified A8 text plan or the fixed-function
-     * MODULATE(TEXTURE0,DIFFUSE) plan for a non-A8 atlas. */
-    assert(state->pixel_shader);
-    assert((state->pixel_shader->backend_flags & D9TEV_PLAN_MENU_TEXT) ||
-           state->pixel_shader->backend_flags == 0);
+    assert(vertices && indices && clip && state && state->pixel_shader);
+    /* A solid fixed-function plan has textures==0 and passes tex0=NULL; the
+     * measured dec02v null-backend rejection was this guard, not the indices. */
+    seen_textures = state->pixel_shader->textures;
+    if (seen_textures >= 1) assert(tex0);
+    assert(!tex1);
+    /* Either the certified A8 text plan or the fixed-function plan for an
+     * untextured/non-A8 menu batch. */
+    assert((state->pixel_shader->backend_flags &
+            (D9TEV_PLAN_MENU_TEXT | D9TEV_PLAN_MENU_FIXED)) != 0);
+    seen_tex0 = tex0;
     seen_stage0 = state->pixel_shader->stage[0];
     assert(index_count % 3 == 0);
     for (size_t i = 0; i < index_count; ++i) assert(indices[i] < count);
@@ -219,21 +226,28 @@ int main(void) {
            seen_index_count == RT * 3u);
     assert(!d9_end_scene(r));
     /* The GFx mask shape seen on the real slice: stage-0 COLOROP=DISABLE with
-     * ALPHAOP=SELECTARG1(TEXTURE).  It compacts with the fixed-function plan
-     * (diffuse colour, texture alpha). */
+     * ALPHAOP=SELECTARG1(TEXTURE) and no texture bound.  It compacts with the
+     * fixed-function plan (diffuse colour, texture alpha) and passes tex0=NULL
+     * because the plan has no texture unit.  This is the null-backend guard
+     * that produced the measured "menu indexed draw rejected by the backend". */
+    assert(!d9_bind_texture(r, 0, 0));
     assert(!d9_set_texture_stage_state(r, 0, D9_TSS_TEXCOORDINDEX, 0));
     assert(!d9_set_texture_stage_state(r, 0, D9_TSS_COLOROP, D9_TOP_DISABLE));
     assert(!d9_set_texture_stage_state(r, 0, D9_TSS_ALPHAOP, D9_TOP_SELECTARG1));
     assert(!d9_set_texture_stage_state(r, 0, D9_TSS_ALPHAARG1, D9_TA_TEXTURE));
     assert(!d9_begin_scene(r, 0));
     indexed_calls = 0;
+    seen_tex0 = (void *)1;
     assert(!d9_draw_indexed_range(r, D9_TRIANGLELIST, 0, 0, RV, 0, RT));
     assert(indexed_calls == 1);
+    assert(seen_textures == 0 && seen_tex0 == NULL);
     assert(seen_stage0.func_rgb == D9TEV_FUNC_REPLACE &&
            seen_stage0.src_rgb[0] == D9TEV_SRC_PRIMARY);
     assert(seen_stage0.func_a == D9TEV_FUNC_REPLACE &&
-           seen_stage0.src_a[0] == D9TEV_SRC_TEX0);
+           seen_stage0.src_a[0] == D9TEV_SRC_PRIMARY);
     assert(!d9_end_scene(r));
+    /* Restore a bound texture for the TEXCOORDINDEX refusal below. */
+    setup_state(r, D9_A8R8G8B8);
     /* TEXCOORDINDEX 1 has no single-TEV texcoord in this port: the expanded
      * path is bounded and the refusal names the 4,096-vertex limit. */
     assert(!d9_set_texture_stage_state(r, 0, D9_TSS_TEXCOORDINDEX, 1));

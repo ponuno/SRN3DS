@@ -55,12 +55,54 @@ static const char *format_name(unsigned format) {
     switch (format) {
     case D9_X8R8G8B8: return "X8R8G8B8";
     case D9_A8R8G8B8: return "A8R8G8B8";
-    default: return "a non-LDR format";
+    case 20u: return "R8G8B8";
+    case 23u: return "R5G6B5";
+    case 24u: return "X1R5G5B5";
+    case 25u: return "A1R5G5B5";
+    case 26u: return "A4R4G4B4";
+    case 28u: return "A8";
+    case 29u: return "A8R3G3B2";
+    case 30u: return "X4R4G4B4";
+    case 31u: return "A2B10G10R10";
+    case 32u: return "A8B8G8R8";
+    case 33u: return "X8B8G8R8";
+    case 34u: return "G16R16";
+    case 36u: return "A16B16G16R16";
+    case 40u: return "A8P8";
+    case 41u: return "P8";
+    case 50u: return "L8";
+    case 51u: return "A8L8";
+    case 52u: return "A4L4";
+    case 60u: return "V8U8";
+    case 63u: return "Q8W8V8U8";
+    case 111u: return "R16F";
+    case 112u: return "G16R16F";
+    case 113u: return "A16B16G16R16F";
+    case 114u: return "R32F";
+    case 115u: return "G32R32F";
+    case 116u: return "A32B32G32R32F";
+    default: return "an unknown/non-LDR format";
     }
 }
 
 static int ldr_format(unsigned format) {
     return format == D9_X8R8G8B8 || format == D9_A8R8G8B8;
+}
+
+/* Byte-reversed 32-bit LDR formats.  D3DFMT_A8R8G8B8 memory is B,G,R,A while
+ * A8B8G8R8 is R,G,B,A (and X8B8G8R8/X8R8G8B8 likewise); the swap is exact. */
+#define D3DX_FMT_A8B8G8R8 32u
+#define D3DX_FMT_X8B8G8R8 33u
+static int swapped_ldr(unsigned src, unsigned dst) {
+    return (src == D3DX_FMT_A8B8G8R8 && dst == D9_A8R8G8B8) ||
+           (src == D3DX_FMT_X8B8G8R8 && dst == D9_X8R8G8B8);
+}
+/* The destination must be one of the two 32-bit LDR surfaces this bridge can
+ * lock.  A source is accepted when it is an LDR surface (a same-format copy or
+ * a named conversion) or the exact byte-reversed twin (implemented below);
+ * every other source stays a named non-LDR refusal. */
+static int surface_source_supported(unsigned src, unsigned dst) {
+    return ldr_format(src) || swapped_ldr(src, dst);
 }
 
 /* 0 = NULL (whole surface), 1 = read, -1 = outside guest memory. */
@@ -179,16 +221,20 @@ static uint32_t load_from_memory(CPU *c) {
                    "back buffer and cannot be CPU-written");
         return SHIM_HR_NOTAVAILABLE;
     }
-    if (!ldr_format(info.format) || !ldr_format(src_format)) {
+    if (!ldr_format(info.format) || !surface_source_supported(src_format, info.format)) {
         diagnostic("D3DXLoadSurfaceFromMemory: only X8R8G8B8/A8R8G8B8 LDR "
-                   "pixels are supported (source %s, destination %s)",
-                   format_name(src_format), format_name(info.format));
+                   "pixels (same format or the A8B8G8R8/X8B8G8R8 byte-reversed "
+                   "twin) are supported (source %s [0x%08x], destination %s "
+                   "[0x%08x])",
+                   format_name(src_format), src_format,
+                   format_name(info.format), info.format);
         return SHIM_HR_NOTAVAILABLE;
     }
-    if (src_format != info.format) {
-        diagnostic("D3DXLoadSurfaceFromMemory: source %s -> destination %s "
-                   "format conversion is not implemented",
-                   format_name(src_format), format_name(info.format));
+    if (src_format != info.format && !swapped_ldr(src_format, info.format)) {
+        diagnostic("D3DXLoadSurfaceFromMemory: source %s [0x%08x] -> "
+                   "destination %s [0x%08x] format conversion is not implemented",
+                   format_name(src_format), src_format,
+                   format_name(info.format), info.format);
         return SHIM_HR_NOTAVAILABLE;
     }
     if (!filter_supported(filter)) {
@@ -257,8 +303,23 @@ static uint32_t load_from_memory(CPU *c) {
                    "span is no longer mapped");
         return SHIM_HR_INVALIDCALL;
     }
-    for (unsigned y = 0; y < rows; ++y)
-        memcpy(dst + (size_t)y * pitch, source + (size_t)y * src_pitch, row_bytes);
+    if (src_format == info.format) {
+        for (unsigned y = 0; y < rows; ++y)
+            memcpy(dst + (size_t)y * pitch, source + (size_t)y * src_pitch, row_bytes);
+    } else {
+        /* A8B8G8R8/X8B8G8R8 -> A8R8G8B8/X8R8G8B8: reverse R and B.  The
+         * fourth byte (alpha or X) is unchanged. */
+        for (unsigned y = 0; y < rows; ++y) {
+            const uint8_t *s = source + (size_t)y * src_pitch;
+            uint8_t *d = dst + (size_t)y * pitch;
+            for (size_t x = 0; x < row_bytes; x += 4u) {
+                d[x + 0] = s[x + 2];
+                d[x + 1] = s[x + 1];
+                d[x + 2] = s[x + 0];
+                d[x + 3] = s[x + 3];
+            }
+        }
+    }
 
     int urc = d9_com_surface_unlock(dest);
     if (urc) {

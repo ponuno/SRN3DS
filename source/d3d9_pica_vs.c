@@ -583,18 +583,23 @@ int d9_pica_vs_declare(const D9PicaVsProgram *program, const D9Decl *decl,
         loader->decl_type = found->type;
         out->mask |= 1u << attr->reg;
     }
-    /* No silent drops: every declared element must belong to the emitted
-     * program, by usage *and* usage index.  A declaration element the shader
-     * never reads is a contract mismatch, not something to ignore; that is how
-     * a TEXCOORD5 declaration element is refused when the plan declares only
-     * texcoord0..4.
+    /* No silent drops on the strict contract: a declaration element the shader
+     * never reads is a contract mismatch and is refused by name.  The GFx menu
+     * family is the documented exception because Scaleform shares one wider
+     * declaration between programs: the measured 3D menu declaration carries
+     * `texcoord1` (and normal0) while `lit.vs.19a5aa4f` reads only
+     * position0/texcoord0/color0.  Matching above is exact on (usage,index), so
+     * an index-1 element cannot feed the plan's index-0 slot; ignoring it
+     * substitutes nothing.  Every plan slot is still required by name in the
+     * loop above (a declaration with only texcoord1 is refused with
+     * "declaration has no texcoord0 element (required as v...)").
      *
-     * The GFx menu family keeps its documented exception: Scaleform shares one
-     * declaration between programs, so an element whose *usage* the program
-     * reads nowhere (normal0 in the menu declaration, for example) is ignored
-     * there.  An element whose usage the program does read, but with a
-     * different index, is a slot the plan does not declare and is refused by
-     * name for every program class -- index 0 is never substituted. */
+     * The exception is limited to programs that read only semantic index 0.
+     * A program that reads any index > 0 keeps the strict exact-set rule, so a
+     * wide plan cannot silently drop a declared slot. */
+    int index0_only = 1;
+    for (unsigned a = 0; a < program->attr_count; ++a)
+        if (program->attrs[a].usage_index) { index0_only = 0; break; }
     for (unsigned i = 0; i < decl->count; ++i) {
         const D9VertexElement *e = &decl->elements[i];
         if (e->stream == 0xff) continue;
@@ -602,10 +607,13 @@ int d9_pica_vs_declare(const D9PicaVsProgram *program, const D9Decl *decl,
         for (unsigned a = 0; a < program->attr_count; ++a) {
             if (e->usage != attr_usage(&program->attrs[a])) continue;
             share_usage = 1;
-            if (e->usage_index == program->attrs[a].usage_index) known = 1;
+            if (e->usage_index == program->attrs[a].usage_index) {
+                known = 1;
+                break;
+            }
         }
         if (known) continue;
-        if (program->bone_rows == 0 && !share_usage) continue;
+        if (program->bone_rows == 0 && (!share_usage || index0_only)) continue;
         char semantic[40];
         decl_semantic(semantic, sizeof semantic, e->usage, e->usage_index);
         if (why && why_size)

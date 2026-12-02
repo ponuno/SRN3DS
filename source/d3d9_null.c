@@ -659,7 +659,13 @@ static int null_draw_menu(void *ctx,const D9ColorVertex *vertices,size_t count,
     return 0;
 }
 /* Indexed menu-text recording.  Vertices stay compact; indices are 16-bit
- * and must name one of them.  No pixel or expansion is claimed. */
+ * and must name one of them.  No pixel or expansion is claimed.
+ *
+ * The texture requirement follows the plan, not the argument: a solid GFx
+ * shape plan has textures==0 and legitimately passes tex0=NULL.  This was the
+ * measured 1,313 "menu indexed draw rejected by the backend" lines in the
+ * dec02v null-backend run; the non-indexed recorder already made the same
+ * distinction. */
 static int null_draw_menu_indexed(void *ctx,const D9ColorVertex *vertices,size_t count,
                                   const uint16_t *indices,size_t index_count,
                                   const D9Matrix *clip,void *tex0,void *tex1,
@@ -667,7 +673,9 @@ static int null_draw_menu_indexed(void *ctx,const D9ColorVertex *vertices,size_t
     D9NullStats *s=stats(ctx);
     (void)tex1;(void)constants;
     if(!s->scene||!vertices||!count||!indices||!index_count||index_count%3||
-       !tex0||!clip||!state)return -1;
+       !clip||!state||!state->pixel_shader)return -1;
+    if(state->pixel_shader->textures>=1&&!tex0)return -1;
+    if(state->pixel_shader->textures>=2&&!tex1)return -1;
     for(size_t i=0;i<count;++i){
         const D9ColorVertex *v=&vertices[i];
         if(!isfinite(v->x)||!isfinite(v->y)||!isfinite(v->z)||

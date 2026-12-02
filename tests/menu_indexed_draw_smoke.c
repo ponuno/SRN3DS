@@ -3,9 +3,10 @@
  * A 16-bit DrawIndexedPrimitiveUP batch with the certified A8 menu-text state
  * reaches draw_menu_indexed with the compact vertex stream and the exact
  * indices, including batches far above the 4,095-index UP expansion limit.
- * 32-bit indices and a backend without the callback keep the expanded
- * draw_menu path; a 16-bit source range above 65,536 or an expanded draw above
- * 4,096 output vertices is a named refusal.  DevCaps stay 0x00082000. */
+ * 32-bit UP indices are range-checked and converted to the same 16-bit PICA
+ * list; a backend without the callback keeps the expanded draw_menu path; a
+ * 16-bit source range above 65,536 or an expanded draw above 4,096 output
+ * vertices is a named refusal.  DevCaps stay 0x00082000. */
 #include "d3d9_core.h"
 #include "d3d9_null.h"
 #include "d3d9_com_demo.h"
@@ -144,13 +145,15 @@ int main(void) {
     assert(seen_vertex_count == BIG_VERTS);
     assert(seen_index_count == BIG_TRIS * 3u);
 
-    /* 32-bit indices do not use the 16-bit callback; the expanded menu path
-     * sees the six output vertices. */
+    /* 32-bit UP indices use the same compact callback after a checked
+     * conversion to the 16-bit PICA index list; the decoded window is 4
+     * vertices, so all six indices are representable. */
     uint32_t idx32[6] = { 0, 1, 2, 0, 2, 3 };
     assert(!d9_draw_indexed_primitive_up(d, D9_TRIANGLELIST, 0, 4, 2,
                                          idx32, D9_INDEX32, small, 24));
-    assert(indexed_calls == 2 && menu_calls == 1);
-    assert(seen_vertex_count == 6);
+    assert(indexed_calls == 3 && menu_calls == 0);
+    assert(seen_vertex_count == 4 && seen_index_count == 6);
+    assert(seen_indices[0] == 0 && seen_indices[5] == 3);
 
     /* A 16-bit source range above 65,536 cannot be compacted, and expanding
      * 4,200 output vertices is refused by name. */
@@ -165,7 +168,7 @@ int main(void) {
                                           huge, 24);
     assert(rc == D9_UNSUPPORTED);
     assert(strstr(d9_last_draw_diagnostic(d), "4,096-vertex limit") != NULL);
-    assert(indexed_calls == 2 && menu_calls == 1);
+    assert(indexed_calls == 3 && menu_calls == 0);
     free(huge_idx); free(huge);
     free(big_idx); free(big);
     assert(!d9_end_scene(d));
@@ -189,7 +192,7 @@ int main(void) {
     assert(!d9_end_scene(p));
     d9_destroy_device(p);
 
-    puts("menu indexed draw: exact 16-bit vertices/indices, >4095 indices, "
-         "32-bit/64k fallbacks, named expansion limit, caps 0x00082000 PASS");
+    puts("menu indexed draw: exact 16-bit/32-bit vertices/indices, >4095 "
+         "indices, 64k fallback, named expansion limit, caps 0x00082000 PASS");
     return 0;
 }

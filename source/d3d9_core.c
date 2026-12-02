@@ -4439,6 +4439,7 @@ static int draw_menu_indexed_text(D9Device *d,
                                   size_t n,int32_t base,int limited,unsigned min,
                                   unsigned count,const D9TevProgram *plan,
                                   const D9Matrix *clip,void *texture,
+                                  void *texture1,
                                   const D9DrawState *state){
     if(vertex_count>MAX_INDEXED_MENU_VERTICES||n>MAX_INDEXED_MENU_INDICES){
         set_diagnosis(d,"indexed menu draw exceeds the 65,536-vertex/262,144-index limit");
@@ -4491,7 +4492,7 @@ static int draw_menu_indexed_text(D9Device *d,
      * fail with "bank is absent/short").  Pass the device bank, like the
      * expanded menu path does. */
     int rc=d->ops.draw_menu_indexed(d->ctx,vertices,vertex_count,indices,n,
-                                    clip,texture,NULL,state,
+                                    clip,texture,texture1,state,
                                     (const float (*)[4])d->tev_constants);
     free(vertices);free(indices);
     if(rc){
@@ -5277,23 +5278,40 @@ static int draw(D9Device *d,unsigned type,int32_t base,unsigned start,unsigned p
         compact_plan=&ff_plan;
         text_menu=1;
     }
+    /* The selected menu plan (text/fixed-function or an explicit shader plan)
+     * is also the plan the expanded path must submit.  Before this assignment
+     * only the compact path saw a plan chosen here, so a 32-bit UP or
+     * >4,096-vertex batch fell through to draw_colored and silently lost the
+     * menu TEV stage. */
+    if(menu_plan)menu_use=menu_plan;
     size_t n=(size_t)primitives*3,in=type==D9_TRIANGLELIST?n:(size_t)primitives+2;
-    /* A 16-bit indexed menu-text batch is submitted compactly; 57k vertices /
-     * 86k indices stay one or a few calls instead of the 4,095-index expansion.
-     * The same path serves a bound index buffer (DrawIndexedPrimitive), where
-     * the decoded window is [base+min, base+min+count).  Anything else (32-bit
-     * UP indices, no callback, another plan) keeps the expanded path and its
-     * 4,096-output-vertex bound. */
+    /* A 16-bit or 32-bit menu batch that fits the compact window is submitted
+     * straight to the backend; the callback converts the 32-bit source to the
+     * 16-bit PICA index list after checking every index against the decoded
+     * window.  Anything else (no callback, another plan) keeps the expanded
+     * path and its 4,096-output-vertex bound. */
     if(menu_any) compact_plan=menu_use;
     int compact_ready=(text_menu||menu_any)&&indexed&&type==D9_TRIANGLELIST&&!cube_mode&&!lit&&
                       d->ops.draw_menu_indexed;
-    if(compact_ready&&!(up&&up->indices&&up->index_size==4)&&n<=MAX_INDEXED_MENU_INDICES){
+    if(compact_ready&&n<=MAX_INDEXED_MENU_INDICES){
         D9DrawState indexed_state=state;indexed_state.pixel_shader=compact_plan;
-        if(up&&up->indices&&up->index_size==2&&
+        void *compact_tex0=t?t->native:NULL;
+        void *compact_tex1=NULL;
+        if(compact_plan&&compact_plan->textures>1){
+            Texture *second=texture(d,d->texture1);
+            if(!second||!second->native||second->locked||
+               !second->level[0].uploaded){
+                set_diagnosis(d,"compact indexed menu plan requires a ready "
+                                "texture unit 1");
+                return D9_UNSUPPORTED;
+            }
+            compact_tex1=second->native;
+        }
+        if(up&&up->indices&&(up->index_size==2||up->index_size==4)&&
            up->count<=MAX_INDEXED_MENU_VERTICES)
             return draw_menu_indexed_text(d,streams,max_index,0,(unsigned)up->count,
-                                          ixdata,2,start,n,0,1,min,count,
-                                          compact_plan,&clip,t?t->native:NULL,
+                                          ixdata,up->index_size,start,n,0,1,min,count,
+                                          compact_plan,&clip,compact_tex0,compact_tex1,
                                           &indexed_state);
         if(!up&&(int64_t)base+(int64_t)min>=0&&count<=MAX_INDEXED_MENU_VERTICES){
             unsigned first=(unsigned)((int64_t)base+(int64_t)min);
@@ -5303,7 +5321,7 @@ static int draw(D9Device *d,unsigned type,int32_t base,unsigned start,unsigned p
             }
             return draw_menu_indexed_text(d,streams,max_index,first,count,
                                           ixdata,step,start,n,base,1,min,count,
-                                          compact_plan,&clip,t?t->native:NULL,
+                                          compact_plan,&clip,compact_tex0,compact_tex1,
                                           &indexed_state);
         }
     }
@@ -5460,9 +5478,18 @@ static int draw(D9Device *d,unsigned type,int32_t base,unsigned start,unsigned p
             set_diagnosis(d,"menu text TEV plan accepts exactly one texture unit");
             return D9_UNSUPPORTED;
         }
-        if(!has_color){
-            set_diagnosis(d,"menu TEV plan requires per-vertex COLOR0; the declaration has no color");
-            return D9_UNSUPPORTED;
+        if(!has_color&&menu_use->uses_vertex_color){
+            /* D3D9 supplies the default vertex colour white when the active
+             * declaration has no COLOR0 element; fetch_raw() already decodes
+             * exactly that default (rgba = 1,1,1,1).  The plan therefore reads
+             * a defined white PRIMARY instead of a dropped tint.  This is the
+             * measured 328 "requires per-vertex COLOR0" lines, not a different
+             * material: the plan's TEV sources stay PRIMARY. */
+            static unsigned color_default_logged;
+            if(color_default_logged<4u){++color_default_logged;
+                fprintf(stderr,"[d3d9] menu TEV plan reads COLOR0 but the "
+                               "declaration has no color; using the D3D9 default "
+                               "white vertex colour (not a refusal)\n");}
         }
         Texture *second=NULL;
         if(menu_use->textures>1){

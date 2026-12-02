@@ -299,6 +299,26 @@ static void test_from_memory(H *h) {
     read_surface(h, dest2, 16, 16, got);
     assert(got[0] == before);
 
+    /* A8B8G8R8 (0x20) -> A8R8G8B8 (0x15) is the exact byte-reversed twin and
+     * is implemented: source bytes R,G,B,A become destination B,G,R,A.  This
+     * is the measured dec02v "non-LDR source" class; the source is LDR 32-bit,
+     * not HDR. */
+    uint8_t rgba_src[16 * 16 * 4];
+    for (unsigned i = 0; i < 16 * 16; ++i) {
+        rgba_src[i * 4 + 0] = 0x11; /* R */
+        rgba_src[i * 4 + 1] = 0x22; /* G */
+        rgba_src[i * 4 + 2] = 0x33; /* B */
+        rgba_src[i * 4 + 3] = 0x44; /* A */
+    }
+    wr(h, DATA + 0x1000, rgba_src, sizeof rgba_src);
+    uint32_t dest4 = create_surface(h, 16, 16, D9_A8R8G8B8);
+    uint32_t swapped[10] = {dest4, 0, 0, DATA + 0x1000, 0x20u, 16 * 4,
+                            0, 0, 0, 0};
+    assert(d3dx_call(h, "D3DXLoadSurfaceFromMemory", swapped, 10, &r) == 0);
+    assert(!d3dx_surface_last_error()[0]);
+    read_surface(h, dest4, 16, 16, got);
+    for (unsigned i = 0; i < 16 * 16; ++i) assert(got[i] == 0x44112233u);
+
     /* Pitch smaller than the source row. */
     uint32_t badpitch[10] = {dest, 0, 0, DATA, D9_A8R8G8B8, 8 * 4, 0, 0, 0, 0};
     assert(d3dx_call(h, "D3DXLoadSurfaceFromMemory", badpitch, 10, &r) == HR_INVALIDCALL);

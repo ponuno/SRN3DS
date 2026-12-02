@@ -3,6 +3,102 @@
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
+## Continuation 2026-12-02: menu refusal root causes (host measured)
+
+Device baseline is the archived `dec02v` stderr (null-backend measurement run,
+cell reached, `cell=552078f0`): 5,676 `texcoord1 is not an input`, 1,313
+`menu indexed draw rejected by the backend`, 328 `requires per-vertex COLOR0`,
+65 anisotropic sampler refusals (expected), and 652
+`D3DXLoadSurfaceFromMemory` non-LDR-source lines.  Nothing below claims a
+visible menu or the cell; those need real Azahar/citro lines.
+
+### 1. `lit.vs.19a5aa4f`: TEXCOORD1 is genuinely unread
+
+`source/shader_packs/lighting/plans.json` gives the plan's `inputs` as
+position0 (v0), texcoord0 (v1), color0 (v2).  Its outputs map texcoord5 ->
+texcoord1 and color1 -> texcoord2; the shader never declares or reads a
+TEXCOORD1 input.  Therefore the measured declaration's `texcoord1` element is
+extra, not a mis-mapped v1.  The strict final loop used to refuse it because
+TEXCOORD is a usage the plan reads at index 0.
+
+`d9_pica_vs_declare()` now keeps the exact (usage,index) matching and, for a
+program that reads only semantic index 0, ignores extra unread declaration
+elements (the standard shared-Scaleform declaration).  It still refuses by name
+when the required index-0 slot is absent ("declaration has no texcoord0 element
+(required as v...)"), and a program that reads any index > 0 keeps the strict
+exact-set rule.  Test `pica_vs_texcoord_index` (57 checks) now pins the measured
+device-style declaration position/normal/texcoord0/texcoord1/FLOAT4 color (plus
+texcoord5) against the real `19a5aa4f` program and asserts TEXCOORD0, not
+TEXCOORD1, feeds v1.
+
+### 2. Indexed draws: `null_draw_menu_indexed` required tex0 unconditionally
+
+Exact guard: `source/d3d9_null.c:null_draw_menu_indexed()` rejected every
+`tex0 == NULL` draw unconditionally, while its non-indexed sibling already
+required a texture only when the plan samples one.  Solid GFx shapes use a
+fixed-function plan with `textures == 0`, so the compact indexed path passed
+`NULL` and every such draw returned -1; `d3d9_core.c` then reported the generic
+`menu indexed draw rejected by the backend`.  The guard now follows
+`state->pixel_shader->textures` (0 passes NULL; unit 1/2 must be bound).
+
+The supported path is now complete:
+* compact 32-bit UP index lists are range-checked and converted to the same
+  16-bit PICA list (PICA indexed 8/16-bit);
+* a compact plan with `textures > 1` receives its ready unit-1 texture instead
+  of the previous hard-coded `NULL`;
+* a plan selected for the expanded path is assigned to `menu_use`, so a
+  32-bit/oversized fallback no longer silently drops the menu TEV stage.
+
+`menu_indexed_draw`, `menu_indexed_fvf` (now proves the untextured
+`textures==0, tex0==NULL` draw is recorded) and the new
+`menu_color_default` pass.
+
+### 3. Missing COLOR0: D3D9 default white, not a different material
+
+`fetch_raw()` already decodes an absent COLOR0 as rgba=(1,1,1,1), which is the
+D3D9 default vertex colour.  The menu TEV plan's sources stay PRIMARY, so the
+draw is the same material with white.  The old refusal was removed and replaced
+by a bounded one-time diagnostic: `menu TEV plan reads COLOR0 but the
+declaration has no color; using the D3D9 default white vertex colour (not a
+refusal)`.  New `tests/menu_color_default_smoke.c` draws an A8 text plan with
+position/texcoord only and asserts every submitted vertex is white.
+
+### 4. D3DX non-LDR source: measured as 32-bit LDR, not HDR
+
+The diagnostic now prints the numeric format and names common D3DFMTs.  Static
+inspection of the two `TESV.exe` call sites (thunk `0x00fc2b52`) shows the
+source format argument is `0x1C` (A8) or `0x20` (A8B8G8R8) with destination
+A8R8G8B8.  The A8B8G8R8/X8B8G8R8 -> A8R8G8B8/X8R8G8B8 byte-reversed conversion
+is exact (swap R/B) and is implemented; `d3dx_surface_shims` now covers it.
+`0x1C`/A8 remains a named non-LDR refusal because the engine's intended RGB
+expansion for alpha-only memory is not proven.  No DXT or
+A16B16G16R16F source was observed at those call sites.
+
+### 5. Host menu-tree before/after (null backend, no pixel claim)
+
+Same `E:\harness_menu_trim` tree and devlike env; `member is not the fixed CPU
+transform` is 0 lines in both.  At frame 900:
+
+| run | draws | refused | tries |
+|---|---:|---:|---:|
+| before (HEAD 834291c binary) | 1,222 | 1,544 | 2,766 |
+| after | 1,985 | **0** | 1,985 |
+
+The visible before refusals were the capped `menu indexed draw rejected by the
+backend` class; after that class is gone.  The host menu tree does not load the
+cell, so the 5,676/328 classes are covered by the unit tests above rather than
+by this tree.  A 240 s host cell replay with
+`sStartingCell=RiverwoodSleepingGiantInn` reached `release h=504` and 6,500
+Present frames but not `cell=`/`00876f60`; it is too slow for this window and is
+not a cell result.
+
+### 6. Unchanged blocker
+
+`rcp` (`shadersfx\lighting\059\p401.fxp`, 440 words, per-pixel reciprocal)
+remains `reason=24` / `rcp-source-not-representable`: the sources are computed
+temporaries and TEV has no per-pixel reciprocal, loop, pow or cmp.  No fake
+fragment path was added.
+
 ## Continuation 2026-12-02 (latest): why dec02v did not evacuate - pool/untracked
 
 Device dec02v (evacuation build), frame 22000:
