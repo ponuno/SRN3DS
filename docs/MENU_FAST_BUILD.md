@@ -2371,8 +2371,33 @@ Init `mem tag=init frame=0`: `newlib_used=18753800`, `irdec_bytes=9961472`
 (9.96 MB, down from 19.9 MB), `irdec_retired_bytes=0`,
 `irdec_arena_bytes=8388608`, `swap_tab_bytes=0`, `swap_tab_linear=0`,
 `swap_blob_linear_bytes=0`, `swap_blob_linear_cap=8388608` (8 MiB default),
-`tex_store_released=0`, `guest_used=5261611`. The fault/end tag and the
-cell/gate/load call are pending.
+`tex_store_released=0`, `guest_used=5261611`. The fault is at frame 99073:
+`Guest fault at 009ffdb0: IR container: cache error
+(sdmc:/Skyrim/ir/tesv.irc)` (thread 11), **not** the previous backing OOM.
+`mem tag=fault frame=99073` is sane:
+
+```text
+newlib_used=98975048  newlib_free=1557176  newlib_arena=100532224
+guest_used=57048171  guest_peak=57048171
+irdec_bytes=18350080  irdec_retired_bytes=8388608  irdec_blocks=108341
+swap=1  swap_out=354361  swap_in=337703  swap_resident=9641  swap_target=3072
+swap_compressed=33552914  swap_ratio_pct=220
+swap_tab_bytes=524288  swap_tab_linear=0
+swap_blob_linear_bytes=8387696  swap_blob_linear_cap=8388608
+tex_guest=6891728  tex_gpu=16512256  tex_store_released=7171996
+tex_store_reallocs=72  tex_evictions_gpu=59  tex_non_evictable=3
+d3d9_obj_live=1535  linear_fail_n=0  guest_backing_failures=0
+```
+
+`irdec_retired_bytes=8,388,608` persisted from frame 6000 through the fault
+(`irdec_bytes=18,350,080`, the worst transient). The cell pointer `552078f0`
+appeared at frame 99073; the cell-load call is `004352d0 from=0043a3b9`
+(`a0=1`) at t=16091.965ms. No `ws`/`inload=0`. The run passed the previous
+guest point (57.05 MB vs 46.8 MB) and newlib 98.98 MB (vs 95.05 MB), but the
+failure is the IR cache. `CreateTexture=146`, `rehydrate=0`, render-target
+exhausted 0, unbound 0; io=85.7 MiB. Fallback indicated by the persistent
+retired IR arena: `N3DS_IR_CACHE_MB=4` (~9.2 MB worst case). Full log:
+`build_azahar\20261202-101320-bsa_dec02u_riverwood_irarena_swap_14400\dec02u_irfault_stderr.log`.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
