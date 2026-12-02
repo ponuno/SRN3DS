@@ -139,8 +139,17 @@ N3DS_GUEST_TARGET_MB=12
 ```
 
 Watch `irdec_bytes` (expect ~9.96 MB, retired 0 or one arena),
-`swap_tab_bytes`/`swap_tab_linear`, `linear_fail_n`, and `newlib_free` at the
-next pre-cell snapshot.  No device result is claimed for the change yet.
+`swap_tab_bytes`/`swap_tab_linear`, `swap_blob_linear_bytes`, `linear_fail_n`,
+and `newlib_free` at the next pre-cell snapshot.  No device result is claimed
+for the change yet.
+
+Expected total on the next run (relative to the dec02t fault tag):
+`irdec_bytes` 19,922,944 -> ~9,961,472 (up to 18.35 MB if a block stays
+suspended in the flushed arena); swap table 4.19 MB -> ~0.26 MB (plus its
+linear move); up to 8 MB of the 28.76 MB blob store -> linear.  So newlib
+should recover roughly **18-22 MB** at the cell peak.  If the tag still shows
+`irdec_retired_bytes>0` at a cell-fault snapshot, the guaranteed bound is
+`N3DS_IR_CACHE_MB=4` (~9.2 MB worst case now that flushes reuse in place).
 
 ## Continuation 2026-12-02 (later): host-context SP bug, and the MANAGED store release
 

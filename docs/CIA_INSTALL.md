@@ -476,6 +476,8 @@ file was read; `[cfg] … ignored` means a key is not in the allowlist below.
 | `N3DS_STREAM` | `0` | `1` enables cooked cell streaming; `0` disables it |
 | `N3DS_STREAM_INDEX` | `sdmc:/Skyrim/stream_index.bin` | stream index path when enabled |
 | `N3DS_STREAM_DATA` | `sdmc:/Skyrim/Data` | archive data directory when enabled |
+| `N3DS_SWAP_TABLE_LINEAR` | on (device) | move the compressed-swap hash table to the linear heap; `0` keeps it in newlib |
+| `N3DS_SWAP_LINEAR_MB` | `8` | max compressed-blob bytes allocated from the linear heap (blobs >= 512 B); `0` disables |
 | `N3DS_IRC_PATH` | `sdmc:/Skyrim/ir/tesv.irc` | IR container path |
 | `N3DS_IRC_ENABLE` | `1` | enable the IR container tier |
 | `N3DS_IRC_REQUIRED` | `0` | `1` makes a missing/bad container a named guest fault |
