@@ -570,7 +570,16 @@ int d9_texture_lock(D9Device *d,D9Handle h,void **ptr,size_t *pitch);
 int d9_texture_unlock(D9Device *d,D9Handle h);
 int d9_texture_lock_level(D9Device *d,D9Handle h,unsigned level,void **ptr,size_t *pitch);
 int d9_texture_lock_level_ex(D9Device *d,D9Handle h,unsigned level,void **ptr,
-                             size_t *pitch,int readonly);
+                             size_t *pitch,int readonly,unsigned lock_flags);
+/* MANAGED-store policy: level views retain a count on the texture so the CPU
+ * store is not released while a GetSurfaceLevel view can still write it. */
+void d9_texture_view_retain(D9Device *d,D9Handle h);
+void d9_texture_view_release(D9Device *d,D9Handle h);
+/* Measured policy counters: CPU bytes released after publish, number of
+ * releases, number of zeroed stores reallocated on a later lock, and how many
+ * of those were not D3DLOCK_DISCARD. */
+void d9_texture_store_stats(size_t *released_bytes,unsigned *releases,
+                            unsigned *reallocs,unsigned *nondiscard);
 int d9_texture_unlock_level(D9Device *d,D9Handle h,unsigned level);
 int d9_texture_unlock_readonly(D9Device *d,D9Handle h,unsigned level);
 int d9_release_texture(D9Device *d,D9Handle h);

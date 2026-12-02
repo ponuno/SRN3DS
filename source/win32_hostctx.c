@@ -215,10 +215,20 @@ struct Win32HostCtx {
     void (*fn)(void *);
     void *arg;
 };
-/* low -> high: [d8..d15 64][r4][r5]..[r11][lr] */
-#define HCTX_ARM_FRAME 104u
+/* low -> high: [d8..d15 64][r4][r5]..[r11][lr]
+ *
+ * HCTX_ARM_FRAME must be exactly the bytes the switch restores:
+ *   vpop {d8-d15} (64) + pop {r4-r11, pc} (36) = 100.
+ * It was 104, so a new context started with SP = top - 4: a 4-mod-8 SP, which
+ * violates AAPCS and silently corrupts 64-bit varargs in every host C function
+ * reached from that guest thread (measured: the late [guest] map and
+ * mem tag=fault 64-bit fields).  Keep the restore size and the frame size
+ * equal, and assert the LR slot is the last word. */
+#define HCTX_ARM_FRAME 100u
 #define HCTX_ARM_LR    96u
 #define HCTX_ARM_R4    64u
+_Static_assert(HCTX_ARM_LR + 4u == HCTX_ARM_FRAME,
+               "ARM host-context frame must restore exactly its LR slot");
 
 __attribute__((used)) static void hostctx_arm_entry_c(Win32HostCtx *ctx) { ctx->fn(ctx->arg); abort(); }
 __attribute__((naked)) static void hostctx_arm_entry(void) {

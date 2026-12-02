@@ -3,6 +3,126 @@
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
+## Continuation 2026-12-02 (later): host-context SP bug, and the MANAGED store release
+
+### Root cause of the corrupt 64-bit aggregate fields: a 4-mod-8 host-context SP
+
+The dec02s `[guest] map` and `mem tag=fault` numbers are **not** heap corruption.
+The 32-bit fields are sane; every 64-bit field read the same or a shifted value.
+The printed values are shifted 32-bit words:
+
+```
+newlib_used  385851375107101128 = 0x055ad1c8_055ad1c8  (real 89,838,024 twice)
+tex_guest     18620126341506792 = 0x004226e8_004226e8  (real 4,335,336 twice)
+irdec_arena   36028797018963968 = 0x00800000_00000000  (real 8,388,608 high)
+d3d9_obj_table 7740561865559304 = 0x001b8000_005bcd08  (real 1,802,240 high)
+slab_backed      17179869184    = 0x00000004_00000000
+```
+
+That is an AAPCS 64-bit vararg alignment failure, not stored data: newlib's
+`va_arg` aligns the register-save area pointer to 8, and a **4-mod-8 incoming
+SP** makes it read one word off.  The caller side is correct: the ARM ELF
+passes the cast value with `ldrd r2,[...]` straight to `fprintf`, and
+`guest_swap_stats` memcpy's a full 128 B `GuestSwapStats`.  No format/argument
+type mismatch was found (every printed 64-bit field is cast to
+`unsigned long long`); the 4-mod-8 SP is the trigger.  The trigger is in
+`source/win32_hostctx.c` (ARM manual switch backend, the one the device uses):
+
+* the switch restores `vpop {d8-d15}` (64 B) + `pop {r4-r11, pc}` (36 B) = **100 B**;
+* the initial frame was `HCTX_ARM_FRAME = 104` and `sp = top - 104`;
+* therefore a new guest host context began with `SP = top - 4`, i.e. 4-mod-8.
+
+Every host C function reached from that guest thread (loader, streamer, the
+faulting worker) then ran with a misaligned stack.  Main-thread snapshots (the
+dec02q `mem tag=init`) were aligned and sane; late snapshots taken on a worker
+were not.  This is the same failure the `[beat] sp8=` field was added for.
+
+Fix (`source/win32_hostctx.c`): `HCTX_ARM_FRAME` is now 100, exactly the bytes
+the switch restores, with `_Static_assert(HCTX_ARM_LR + 4 == HCTX_ARM_FRAME)`.
+The resumed SP is `top` (8-byte aligned) again.  This is a host/ABI fix, not a
+guest-memory fix: the next run's 64-bit fields are the first trustworthy
+`tex_guest`/`swap_compressed`/`bsa_range_cache`/`d3d9_*` numbers.
+
+The ILP32 `GuestMemory` offsets (measured with
+`clang -m32 -Xclang -fdump-record-layouts-complete`) rule out a write past
+`slabs[]`: `regions[64]` 0..767, `slabs[32]` 768..3839, `count` 3840, `used`
+3844, `limit` 3848, `swap` 3852, `slab_meta` 3856, `slab_backed` 3864,
+`slab_backed_peak` 3872, `backing_failures` 3880, `last_fault` 3888,
+`last_io_error` 3896, ..., `fault_handler` 3984, sizeof 3992.  `GuestSlab` is
+96 B; the swap stats are a separate calloc'd `struct GuestSwap` (`st` at
+offset 4208).  Any overflow of `slabs[]` would hit `count/used/limit` first,
+and those are the sane fields.  `guest_dump_slab_map()` now also prints a
+32-bit-only check line (`sp8=`, `used_le_limit=`, `slab_backed_le_used=`, ...)
+plus `slab_backed_words=hi:lo`, so the next log can distinguish bad data from a
+bad 64-bit print without relying on `%llu`.
+
+`GuestSwapStats` (ILP32) is 128 B: `pages_out` 0, `pages_in` 8, `pages_dropped`
+16, `bytes_out` 24, `bytes_in` 32, `compressed_total` 40, `compressed_live` 48,
+`fail_no_memory` 56, `fail_budget` 64, `fail_incompressible` 72, `fail_unsafe`
+80, `fail_reissued` 88, `resident_pages` 96, `target_pages` 104,
+`budget_bytes` 112, `enabled` 120.  Its source is the `st` member at offset 4208
+inside the calloc'd `struct GuestSwap` (after `tmp[4144]`), so a `tmp` overflow
+would hit `st` first; `LZ4_compress_fast_extState` is passed
+`sizeof w->tmp` and `LZ4_decompress_safe` is passed `SWAP_PAGE`, and the only
+heap writes are `memcpy(blob, w->tmp, len)` with `len < SWAP_PAGE`.
+
+### MANAGED CPU store released after GPU publish (the 16 MiB lever)
+
+`source/d3d9_core.c` now implements the 3DS policy (device default on, cfg key
+`N3DS_TEX_RELEASE_MANAGED_STORE`, `0` for an A/B run):
+
+* `release_managed_store()` runs after a successful publish (`publish_texture_store`
+  / a direct `UnlockRect` / `d3d9_texture_surface_unlocked`).  It requires a
+  MANAGED 2D texture, all GPU levels uploaded, no lock, no level view, no pin,
+  and a ready GPU entry;
+* `d9_texcache_drop_guest()` frees the CPU store through the cache callback, so
+  `tex_guest`, `guest_bytes`, `t->pixels` and the host heap all drop together.
+  The GPU copy is marked `no_evict`: it is authoritative and cannot be evicted
+  into a silent content loss.  Explicit `Release` still removes it;
+* a later `LockRect`/`GetSurfaceLevel` calls `ensure_texture_store()`, which
+  allocates one zeroed CPU store, re-adds it to the cache (normal rehydration
+  resumes), clears `no_evict`, and sets `keep_store` so a dynamic texture cannot
+  churn allocate/free every frame.  A non-`D3DLOCK_DISCARD` lock is logged once
+  and counted (`tex_store_realloc_nondiscard`): the pre-lock contents are not
+  restorable (no GPU readback), which is the documented semantic cost;
+* level-surface views take a `views` count (`d9_texture_view_retain/release`
+  from `GetSurfaceLevel`/view destroy), so a live view's `pixels` pointer can
+  never dangle;
+* `EvictManagedResources` treats an already-released store as a no-op success
+  instead of a named refusal, and `rehydrate_texture()` names the released case
+  rather than failing generically.
+
+New mem-tag fields: `tex_store_released`, `tex_store_reallocs`,
+`tex_store_realloc_nondiscard` (cumulative).  `tex_guest` is the live effect.
+
+Host evidence (`tests/texture_store_release_smoke.c`, new, 239 checks):
+published MANAGED store 256 -> 0 B, GPU copy stays; `EvictManagedResources`
+succeeds; a later lock reallocates exactly one zeroed store and keeps it; a live
+level view blocks the release; a released texture still binds.  A controlled
+bulk run creates 64 x 256x256 MANAGED textures: **16,777,728 B of CPU store
+released** with a **peak live CPU store of 0 B** while all 64 GPU copies
+(16,777,216 B accounting) stay resident.  Existing `texture_runtime`,
+`texture_update`, `texture_surface`, `d3d9_texture_bind`, `com`, `private_data`,
+`com_postcaps`, `graphics` pass with the policy off (host default).
+
+Recommended device cfg for the next cell run (one change from dec02s):
+
+```cfg
+N3DS_TEX_GPU_LIMIT=16M
+N3DS_TEX_GUEST_LIMIT=16M
+N3DS_TEX_RELEASE_MANAGED_STORE=1   # device default; set 0 for the A/B
+N3DS_IR_CACHE_MB=8
+N3DS_SWAP=1
+N3DS_SWAP_BUDGET_MB=32
+N3DS_GUEST_TARGET_MB=12
+```
+
+The cache's `gpu_bytes` is accounted at RGBA bytes while the linear heap holds
+ETC1/ETC1A4 (4-8 bpp), so 16M of accounting is far below 16 MiB of linear
+storage; if `linear_fail_n` rises anyway, the first fallback is `12M`.  Watch
+`tex_guest` (should stay near 0 after the first publishes), `tex_gpu`,
+`tex_evictions_gpu`, `tex_pinned_refusals` and `linear_fail_n`.
+
 ## Continuation 2026-12-02 (host, 07:xx): host-heap inventory, 10.9 MiB COM-table saving
 
 No device run was touched.  Everything below is host/static measurement plus a
@@ -115,13 +235,11 @@ without guessing.
 
 1. **COM object table — DONE, -10.94 MiB.** Fixed, behaviour-neutral, host
    tested.
-2. **Texture CPU stores — up to 16 MiB (`tex_guest`).** Not changed: dropping a
-   MANAGED store after publish removes the only rehydration source, and with
-   `N3DS_TEX_GPU_LIMIT=12M` the GPU cache would then fill with non-evictable
-   copies.  The safe variants need the device `tex_guest`/`tex_gpu` values and
-   an eviction-policy A/B (raise GPU limit to stop evicting, then drop stores;
-   or lower the guest limit and accept non-evictable GPU copies).  `t->pixels`
-   is not yet in the new fields because `tex_guest` already reports it exactly.
+2. **Texture CPU stores — implemented in the section above.** The MANAGED
+   store is now released after publish (device default) and reallocated on a
+   later lock; `tex_guest`/`tex_store_released` show the effect.  The old
+   retain-forever behaviour is still available with
+   `N3DS_TEX_RELEASE_MANAGED_STORE=0` for the A/B.
 3. **Swap compressed pages** are in the same heap as the failing 4 KiB
    `swap_block` calloc.  `N3DS_SWAP_BUDGET_MB`/`N3DS_GUEST_TARGET_MB` are cfg
    only; `swap_compressed` in the incoming mem line says how much is real.

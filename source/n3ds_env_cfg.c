@@ -11,6 +11,10 @@
 static const char *const supported_keys[] = {
     "N3DS_TEX_GPU_LIMIT",
     "N3DS_TEX_GUEST_LIMIT",
+    /* MANAGED CPU-store policy: 1 (device default) frees the guest copy after
+     * the GPU publish and keeps the GPU image authoritative; 0 restores the
+     * old retain-forever behaviour for an A/B run. */
+    "N3DS_TEX_RELEASE_MANAGED_STORE",
     "N3DS_VRAM_LIMIT",
     /* Read-only .text paging window (pe_image.c) and the render-target share of
      * the VRAM budget (d3d9_core.c).  A CIA has no shell, so these knobs are

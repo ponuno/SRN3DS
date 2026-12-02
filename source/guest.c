@@ -629,6 +629,28 @@ void guest_dump_slab_map(GuestMemory *m, FILE *f) {
     fprintf(f, "[guest] map slab_backed=%llu\n", (unsigned long long)m->slab_backed);
     fprintf(f, "[guest] map meta=%zu\n", m->slab_meta);
     fprintf(f, "[guest] map swap=%d\n", m->swap ? 1 : 0);
+    /* Alignment/invariant self-check.  A 4-mod-8 host SP breaks AAPCS 64-bit
+     * varargs (newlib va_arg aligns the register-save pointer up by 4), which
+     * made every %llu above read a shifted word while every 32-bit field stayed
+     * sane.  These comparisons use no 64-bit formatting: if they are all 1 and
+     * sp8=0, any odd-looking 64-bit value above is a print artifact, not data. */
+    {
+        unsigned sp8 = (unsigned)((uintptr_t)__builtin_frame_address(0) & 7u);
+        int count_ok = m->count <= GUEST_MAX_REGIONS;
+        int used_le_limit = m->used <= m->limit;
+        int meta_le_used = m->slab_meta <= m->used;
+        int backed_le_used = m->slab_backed <= (uint64_t)m->used;
+        int swap_live_le_budget =
+            !m->swap || st.compressed_live <= (uint64_t)st.budget_bytes;
+        fprintf(f, "[guest] map check sp8=%u count_ok=%d used_le_limit=%d "
+                   "meta_le_used=%d slab_backed_le_used=%d "
+                   "swap_live_le_budget=%d\n",
+                sp8, count_ok, used_le_limit, meta_le_used, backed_le_used,
+                swap_live_le_budget);
+        fprintf(f, "[guest] map slab_backed_words=%08lx:%08lx\n",
+                (unsigned long)(uint32_t)(m->slab_backed >> 32),
+                (unsigned long)(uint32_t)m->slab_backed);
+    }
     fprintf(f, "[guest] map swap_out=%llu\n", (unsigned long long)st.pages_out);
     fprintf(f, "[guest] map swap_in=%llu\n", (unsigned long long)st.pages_in);
     fprintf(f, "[guest] map swap_live=%llu\n", (unsigned long long)st.compressed_live);

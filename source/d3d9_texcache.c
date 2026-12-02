@@ -667,8 +667,20 @@ int d9_texcache_remove(D9TexCache *cache, uint64_t key) {
     return D9TEXCACHE_OK;
 }
 
-int d9_texcache_evict_gpu(D9TexCache *cache, uint64_t key, size_t *freed) {
-    if (freed) *freed = 0;
+int d9_texcache_drop_guest(D9TexCache *cache, uint64_t key) {
+    if (!cache) return D9TEXCACHE_INVALID;
+    D9TexEntry *entry = d9_texcache_find(cache, key);
+    if (!entry || !entry->has_guest) return D9TEXCACHE_NOT_FOUND;
+    if (entry->pins) return D9TEXCACHE_PINNED;
+    int rc = clear_guest(cache, entry);
+    if (rc != D9TEXCACHE_OK) return rc;
+    ++cache->guest_drops;
+    discard_dead_entry(cache, entry, 1);
+    update_peaks(cache);
+    return D9TEXCACHE_OK;
+}
+
+int d9_texcache_evict_gpu(D9TexCache *cache, uint64_t key, size_t *freed) {    if (freed) *freed = 0;
     if (!cache) return D9TEXCACHE_INVALID;
     D9TexEntry *entry = d9_texcache_find(cache, key);
     if (!entry || !entry->has_gpu) return D9TEXCACHE_NOT_FOUND;

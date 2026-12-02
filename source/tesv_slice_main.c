@@ -209,6 +209,12 @@ static void mem_refresh(void *ctx) {
             mem_stats_set_tex_pins(tc.non_evictable, tc.pinned,
                                    tc.pinned_refusals);
         }
+        {
+            size_t released = 0;
+            unsigned releases = 0, reallocs = 0, nondiscard = 0;
+            d9_texture_store_stats(&released, &releases, &reallocs, &nondiscard);
+            mem_stats_set_tex_store(released, reallocs, nondiscard);
+        }
     }
     /* Host-heap D3D9 bridge cost that has no guest/VRAM counter of its own:
      * the fixed COM object table, its per-slot size, the D9Device allocation

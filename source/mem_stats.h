@@ -159,6 +159,11 @@ void mem_stats_set_tex_limits(size_t guest_limit, size_t gpu_limit);
  * cumulative count of allocations refused because every candidate was pinned. */
 void mem_stats_set_tex_pins(unsigned non_evictable, unsigned pinned,
                             unsigned pinned_refusals);
+/* MANAGED CPU-store policy counters: bytes freed after GPU publish, zeroed
+ * stores reallocated on a later lock, and how many of those locks were not
+ * D3DLOCK_DISCARD (the only ones whose pre-lock contents are lost). */
+void mem_stats_set_tex_store(uint64_t released_bytes, unsigned reallocs,
+                             unsigned realloc_nondiscard);
 
 /* Wrap one allocation in a space.  `space_begin` returns the current free
  * counter; `space_end` takes the observed delta, updates the high-water mark and

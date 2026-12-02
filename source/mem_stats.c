@@ -72,6 +72,8 @@ typedef struct {
     size_t tex_guest_limit, tex_gpu_limit;
     unsigned tex_trims, tex_trim_evictions, tex_evictions_gpu;
     unsigned tex_non_evictable, tex_pinned, tex_pinned_refusals;
+    uint64_t tex_store_released;
+    unsigned tex_store_reallocs, tex_store_realloc_nondiscard;
 
     int have_os_region;
     uint64_t os_size, os_used, os_free;
@@ -379,6 +381,14 @@ void mem_stats_set_tex_pins(unsigned non_evictable, unsigned pinned,
     g.tex_pinned_refusals = pinned_refusals;
 }
 
+void mem_stats_set_tex_store(uint64_t released_bytes, unsigned reallocs,
+                             unsigned realloc_nondiscard)
+{
+    g.tex_store_released = released_bytes;
+    g.tex_store_reallocs = reallocs;
+    g.tex_store_realloc_nondiscard = realloc_nondiscard;
+}
+
 uint64_t mem_stats_space_begin(int space)
 {
     if (space != MEM_STATS_LINEAR && space != MEM_STATS_VRAM) return 0;
@@ -634,6 +644,10 @@ size_t mem_stats_format(char *dst, size_t cap, const char *tag, const char *extr
            (unsigned long long)g.tex_gpu_limit, g.tex_trims,
            g.tex_trim_evictions, g.tex_evictions_gpu,
            g.tex_non_evictable, g.tex_pinned, g.tex_pinned_refusals);
+    APPEND(" tex_store_released=%llu tex_store_reallocs=%u "
+           "tex_store_realloc_nondiscard=%u",
+           (unsigned long long)g.tex_store_released,
+           g.tex_store_reallocs, g.tex_store_realloc_nondiscard);
     APPEND(" d3d9_obj_table=%llu d3d9_obj_slot=%llu d3d9_obj_live=%llu "
            "d3d9_device=%llu d3d9_surface=%llu",
            (unsigned long long)g.d3d9_obj_table,

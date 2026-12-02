@@ -308,6 +308,13 @@ int d9_texcache_trim(D9TexCache *cache, size_t guest_target,
 /* Remove one entry entirely (both copies). */
 int d9_texcache_remove(D9TexCache *cache, uint64_t key);
 
+/* Release only the CPU (guest) copy of one entry, leaving the GPU copy and the
+ * rehydrate token.  Used by the 3DS MANAGED-store policy: once the GPU image is
+ * published and no level view needs the CPU store, the store is dead weight.
+ * Pinned entries are refused.  On success the caller must treat the entry as
+ * GPU-authoritative (no CPU source to rehydrate from). */
+int d9_texcache_drop_guest(D9TexCache *cache, uint64_t key);
+
 /* Evict only the GPU copy of one entry, leaving the guest copy and rehydrate
  * token intact.  Pinned and no_evict entries are refused.  *freed receives the
  * released GPU bytes on success.  This is the primitive used by the core's

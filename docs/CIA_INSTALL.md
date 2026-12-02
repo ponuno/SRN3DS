@@ -468,6 +468,7 @@ file was read; `[cfg] … ignored` means a key is not in the allowlist below.
 |---|---|---|
 | `N3DS_TEX_GPU_LIMIT` | `6M` | texture-cache GPU bytes; plain bytes or `K`/`M`/`G` suffix |
 | `N3DS_TEX_GUEST_LIMIT` | `16M` | texture-cache guest bytes; same suffix format |
+| `N3DS_TEX_RELEASE_MANAGED_STORE` | on (device) | free a MANAGED CPU store after its GPU image is published; `0` restores retain-forever (A/B only) |
 | `N3DS_VRAM_LIMIT` | `6M` | global Citro3D VRAM budget; `0` is not valid and falls back to `6M` |
 | `N3DS_TARGET_VRAM_LIMIT` | `4352K` | render-target slice of the VRAM budget; `0` disables the target cap |
 | `N3DS_TEXT_WINDOW_MB` | `5` | pageable read-only image window in MiB; `0` = whole image resident |

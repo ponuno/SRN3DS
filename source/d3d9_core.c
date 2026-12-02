@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
+#include <limits.h>
 
 enum {MAX_BUFFERS=1024,MAX_TEXTURES=1024,MAX_CUBES=32,MAX_VOLUMES=32,
       MAX_TEX_ENTRIES=MAX_TEXTURES+MAX_CUBES+MAX_VOLUMES,
@@ -130,6 +131,33 @@ static size_t tex_limit_from_env(const char *name){
     if(v>SIZE_MAX/scale)return 0;
     return (size_t)(v*scale);
 }
+/* MANAGED CPU-store release policy.  On the 3DS there is no device loss, so a
+ * MANAGED texture's CPU "restoration" copy is only useful as the source for a
+ * cache-evicted GPU copy.  Once the image is published and no level view points
+ * into the store, the GPU copy is authoritative and the store is dead weight
+ * (up to N3DS_TEX_GUEST_LIMIT = 16 MiB in a cell).  Device default on; a host
+ * build or an A/B cfg run can set N3DS_TEX_RELEASE_MANAGED_STORE=0. */
+static int release_managed_store_from_env(void){
+    static int cached=-1;
+    if(cached>=0)return cached;
+    const char *s=getenv("N3DS_TEX_RELEASE_MANAGED_STORE");
+#ifdef __3DS__
+    cached=!(s&&*s&&s[0]=='0'&&!s[1]);
+#else
+    cached=!(s==NULL||!*s||(s[0]=='0'&&!s[1]));
+#endif
+    return cached;
+}
+/* Counters for host tests and the [tex-store] diagnosis. */
+static uint64_t g_store_released_bytes;
+static unsigned g_store_releases,g_store_reallocs,g_store_realloc_nondiscard;
+void d9_texture_store_stats(size_t *released_bytes,unsigned *releases,
+                            unsigned *reallocs,unsigned *nondiscard){
+    if(released_bytes)*released_bytes=(size_t)g_store_released_bytes;
+    if(releases)*releases=g_store_releases;
+    if(reallocs)*reallocs=g_store_reallocs;
+    if(nondiscard)*nondiscard=g_store_realloc_nondiscard;
+}
 typedef struct {D9Handle id;unsigned kind;uint8_t *data;size_t bytes;int locked;} Buffer;
 typedef struct {
     D9Handle id;size_t offset,stride;
@@ -187,6 +215,14 @@ typedef struct {
      * GPU copy is published at EndScene or by the next SetTexture outside a
      * frame. */
     int pending_upload;
+    /* MANAGED store policy (N3DS_TEX_RELEASE_MANAGED_STORE): after the GPU image
+     * is published and no level view holds the CPU store, the store is freed
+     * and the GPU copy becomes authoritative (its cache entry is no_evict).
+     * A later LockRect reallocates a zeroed store once; keep_store then keeps
+     * it so a dynamic texture cannot churn allocate/free every frame. */
+    int store_released;
+    int keep_store;
+    unsigned views; /* live level-surface views into pixels[] (COM-owned) */
 } Texture;
 typedef struct {
     D9Handle id;unsigned edge,levels,format,pool,usage;
@@ -284,6 +320,7 @@ struct D9Device {
 static int rehydrate_texture(D9Device *d,Texture *t);
 static int rehydrate_cube(D9Device *d,CubeTexture *c);
 static int rehydrate_volume(D9Device *d,VolumeTexture *v);
+static void release_managed_store(D9Device *d,Texture *t);
 static void scissor_surface(const D9Device *d,unsigned *w,unsigned *h);
 static int push_scissor(D9Device *d);
 static int cache_release_guest(void *ctx,void *guest,size_t bytes){
@@ -1083,6 +1120,39 @@ int d9_create_texture_sktx(D9Device *d,const void *sktx_data,size_t bytes,
 unsigned d9_texture_levels(D9Device *d,D9Handle h){Texture *t=d?texture(d,h):NULL;return t?t->levels:0;}
 int d9_texture_level_info(D9Device *d,D9Handle h,unsigned level,unsigned *w,unsigned *height,size_t *pitch,size_t *bytes){Texture *t=d?texture(d,h):NULL;
     if(!t||level>=t->levels)return D9_INVALID;Level *l=&t->level[level];if(w)*w=l->w;if(height)*height=l->h;if(pitch)*pitch=l->pitch;if(bytes)*bytes=l->bytes;return D9_OK;}
+/* The GPU image is authoritative once the CPU store has been released.  A later
+ * LockRect/GetSurfaceLevel needs a CPU buffer again: allocate a zeroed one and
+ * put it back in the cache with the normal rehydrate contract.  This is the
+ * documented semantic cost (D3D9 would preserve the prior contents); it is
+ * logged once per texture and counted. */
+static int ensure_texture_store(D9Device *d,Texture *t,unsigned lock_flags){
+    if(!d||!t)return D9_INVALID;
+    if(t->pixels)return D9_OK;
+    if(!t->store_released||t->pool!=D9_POOL_MANAGED||t->cpu_only||t->gpu_only||
+       !t->cpu_bytes)return D9_INVALID;
+    uint8_t *pixels=(uint8_t *)calloc(1,t->cpu_bytes);
+    if(!pixels){set_diagnosis(d,"MANAGED CPU store reallocation failed (host heap)");return D9_MEMORY;}
+    if(d9_texcache_add_guest(&d->tex_cache,t->id,pixels,t->cpu_bytes,1)!=D9TEXCACHE_OK){
+        free(pixels);
+        set_diagnosis(d,"MANAGED CPU store reallocation was refused by the texture-cache guest limit");
+        return D9_BACKEND;
+    }
+    t->pixels=pixels;
+    t->store_released=0;
+    t->keep_store=1; /* the engine locks this texture: never release it again */
+    (void)d9_texcache_set_no_evict(&d->tex_cache,t->id,0);
+    ++g_store_reallocs;
+    if(!(lock_flags&0x2000u))++g_store_realloc_nondiscard;
+    {   /* Bounded: one line per run, not per texture. */
+        static unsigned logged;
+        if(logged<4u){++logged;
+            fprintf(stderr,"[d3d9-tex] MANAGED CPU store reallocated on lock "
+                    "(h=%03x %ux%u flags=0x%lx): content before this lock is "
+                    "not restorable; the GPU image stays authoritative\n",
+                    (unsigned)t->id,t->w,t->h,(unsigned long)lock_flags);}
+    }
+    return D9_OK;
+}
 int d9_texture_level_view(D9Device *d,D9Handle h,unsigned level,void **pixels,
                           unsigned *w,unsigned *height,size_t *pitch,size_t *bytes){
     Texture *t=d?texture(d,h):NULL;
@@ -1090,6 +1160,9 @@ int d9_texture_level_view(D9Device *d,D9Handle h,unsigned level,void **pixels,
     if(t->lost){
         set_diagnosis(d,"DEFAULT-pool texture was lost on Reset; release and recreate it");
         return D9_INVALID;
+    }
+    if(!t->pixels&&t->store_released){
+        int er=ensure_texture_store(d,t,0);if(er)return er;
     }
     if(!t->native&&!t->cpu_only&&!t->gpu_only&&t->pool==D9_POOL_MANAGED){
         int rr=rehydrate_texture(d,t);if(rr)return rr;
@@ -1100,6 +1173,14 @@ int d9_texture_level_view(D9Device *d,D9Handle h,unsigned level,void **pixels,
     if(pixels)*pixels=t->pixels+l->offset;
     if(w)*w=l->w;if(height)*height=l->h;if(pitch)*pitch=l->pitch;if(bytes)*bytes=l->bytes;
     return D9_OK;
+}
+void d9_texture_view_retain(D9Device *d,D9Handle h){
+    Texture *t=d?texture(d,h):NULL;
+    if(t&&t->views<UINT_MAX)++t->views;
+}
+void d9_texture_view_release(D9Device *d,D9Handle h){
+    Texture *t=d?texture(d,h):NULL;
+    if(t&&t->views)--t->views;
 }
 static int upload_texture_level(D9Device *d,Texture *t,unsigned level){
     Level *l=&t->level[level];
@@ -1140,7 +1221,28 @@ static int publish_texture_store(D9Device *d,Texture *t){
     if(e&&e->has_gpu&&!e->gpu_ready&&
        d9_texcache_commit_upload(&d->tex_cache,t->id,t->native,t->gpu_bytes,0)!=D9TEXCACHE_OK)
         return D9_BACKEND;
-    t->pending_upload=0;return D9_OK;
+    t->pending_upload=0;release_managed_store(d,t);return D9_OK;
+}
+/* Release the CPU store after a successful publish if the policy allows. */
+static void release_managed_store(D9Device *d,Texture *t){
+    if(!d||!t)return;
+    if(!release_managed_store_from_env())return;
+    if(t->pool!=D9_POOL_MANAGED||t->cpu_only||t->gpu_only||t->rt_target)return;
+    if(t->locked||t->keep_store||t->store_released||t->views)return;
+    if(!t->pixels||!t->native)return;
+    if(t->gpu_levels==0||t->gpu_levels>t->levels)return;
+    for(unsigned i=0;i<t->gpu_levels;++i)
+        if(!t->level[i].uploaded)return; /* every published level has reached the GPU */
+    D9TexEntry *e=d9_texcache_find(&d->tex_cache,t->id);
+    if(!e||!e->has_guest||!e->has_gpu||!e->gpu_ready||e->pins)return;
+    size_t bytes=e->guest_bytes;
+    if(d9_texcache_drop_guest(&d->tex_cache,t->id)!=D9TEXCACHE_OK)return;
+    /* GPU-authoritative: an entry with no CPU source must not be evicted and
+     * silently lose its contents.  Explicit Release still removes it. */
+    (void)d9_texcache_set_no_evict(&d->tex_cache,t->id,1);
+    t->store_released=1;
+    g_store_released_bytes+=bytes;
+    ++g_store_releases;
 }
 /* Publish CPU levels written inside a frame.  Called at EndScene (frame closed,
  * GPU idle) and from SetTexture when the caller binds a texture that was
@@ -1180,6 +1282,11 @@ static void publish_created_textures(D9Device *d){
 }
 static int rehydrate_texture(D9Device *d,Texture *t){
     if(!d||!t)return D9_INVALID;
+    if(t->store_released&&!t->pixels){
+        set_diagnosis(d,"MANAGED texture CPU store was released after publish; "
+                        "the GPU copy is authoritative and cannot be rehydrated");
+        return D9_UNSUPPORTED;
+    }
     if(t->cpu_only||t->gpu_only||!t->pixels||t->pool!=D9_POOL_MANAGED){
         set_diagnosis(d,"2D texture rehydration requires a MANAGED CPU store");
         return D9_UNSUPPORTED;
@@ -1263,6 +1370,9 @@ int d9_texture_surface_unlocked(D9Device *d,D9Handle h,unsigned level){
     Texture *t=d?texture(d,h):NULL;
     if(!t||level>=t->levels||d->scene||d->teardown)return D9_INVALID;
     if(t->lost){set_diagnosis(d,"DEFAULT-pool texture was lost on Reset; release and recreate it");return D9_INVALID;}
+    if(!t->pixels&&t->store_released){
+        int er=ensure_texture_store(d,t,0);if(er)return er;
+    }
     if(!t->native&&!t->cpu_only&&!t->gpu_only&&t->pool==D9_POOL_MANAGED){
         int rr=rehydrate_texture(d,t);if(rr)return rr;
     }
@@ -1276,6 +1386,7 @@ int d9_texture_surface_unlocked(D9Device *d,D9Handle h,unsigned level){
     if(e&&e->has_gpu&&!e->gpu_ready&&
        d9_texcache_commit_upload(&d->tex_cache,t->id,t->native,t->gpu_bytes,0)!=D9TEXCACHE_OK)
         return D9_BACKEND;
+    release_managed_store(d,t);
     return D9_OK;
 }
 int d9_texture_copy_levels(D9Device *d,D9Handle dst,D9Handle src){
@@ -1327,17 +1438,21 @@ int d9_texture_resource_info(D9Device *d,D9Handle h,unsigned *pool,
     if(gpu_bytes)*gpu_bytes=e&&e->has_gpu?e->gpu_bytes:0;
     if(cpu_only)*cpu_only=t->cpu_only;if(gpu_only)*gpu_only=t->gpu_only;return D9_OK;
 }
-int d9_texture_lock_level_ex(D9Device *d,D9Handle h,unsigned level,void **ptr,size_t *pitch,int readonly){
+int d9_texture_lock_level_ex(D9Device *d,D9Handle h,unsigned level,void **ptr,size_t *pitch,int readonly,unsigned lock_flags){
     Texture *t=d?texture(d,h):NULL;
     /* LockRect is legal inside BeginScene; only the GPU publication is
      * deferred (finish_texture_unlock keeps the CPU store dirty). */
-    if(!t||d->teardown||t->locked||!t->pixels||!ptr||!pitch||level>=t->levels)return D9_INVALID;
+    if(!t||d->teardown||t->locked||!ptr||!pitch||level>=t->levels)return D9_INVALID;
+    if(!t->pixels){
+        int er=ensure_texture_store(d,t,lock_flags);if(er)return er;
+    }
+    if(!t->pixels)return D9_INVALID;
     if(d9_texcache_pin(&d->tex_cache,h)!=D9TEXCACHE_OK)return D9_INVALID;
     Level *l=&t->level[level];t->locked=level+1;t->cache_pinned=1;*ptr=t->pixels+l->offset;*pitch=l->pitch;
     (void)readonly;return D9_OK;
 }
 int d9_texture_lock_level(D9Device *d,D9Handle h,unsigned level,void **ptr,size_t *pitch){
-    return d9_texture_lock_level_ex(d,h,level,ptr,pitch,0);
+    return d9_texture_lock_level_ex(d,h,level,ptr,pitch,0,0);
 }
 static int finish_texture_unlock(D9Device *d,Texture *t,unsigned level,int readonly){
     if(!t||level>=t->levels||t->locked!=level+1||d->teardown)return D9_INVALID;
@@ -1378,7 +1493,8 @@ static int finish_texture_unlock(D9Device *d,Texture *t,unsigned level,int reado
     else
         rc=d9_texcache_abort_upload(&d->tex_cache,t->id);
     if(rc!=D9TEXCACHE_OK)return D9_BACKEND;
-    t->locked=0;t->cache_pinned=0;t->pending_upload=0;if(!readonly)l->uploaded=1;return D9_OK;
+    t->locked=0;t->cache_pinned=0;t->pending_upload=0;if(!readonly)l->uploaded=1;
+    release_managed_store(d,t);return D9_OK;
 }
 int d9_texture_unlock_level(D9Device *d,D9Handle h,unsigned level){Texture *t=d?texture(d,h):NULL;return finish_texture_unlock(d,t,level,0);}
 int d9_texture_lock(D9Device *d,D9Handle h,void **ptr,size_t *pitch){return d9_texture_lock_level(d,h,0,ptr,pitch);}
@@ -5810,6 +5926,9 @@ int d9_evict_managed_resources(D9Device *d){
     for(unsigned i=0;i<MAX_TEXTURES;++i){
         Texture *t=&d->textures[i];
         if(!t->id||t->pool!=D9_POOL_MANAGED)continue;
+        /* A released store is already GPU-authoritative; EvictManagedResources
+         * has nothing to evict for it and must not turn into a draw refusal. */
+        if(t->store_released&&!t->pixels)continue;
         D9TexEntry *e=d9_texcache_find(&d->tex_cache,t->id);
         if(t->gpu_only||!t->pixels||!e||!e->has_guest){
             set_diagnosis(d,"EvictManagedResources: a MANAGED texture has no guest-backed re-upload source");

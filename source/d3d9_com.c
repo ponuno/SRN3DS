@@ -439,7 +439,10 @@ static void destroy_obj(Obj *o){
         else if(o==g.back){g.back=NULL;g.rt=NULL;}
         else if(o->is_view){
             /* A level view owns no pixels and no target; it only holds a
-             * reference to its parent texture. */
+             * reference to its parent texture.  A CPU level view also blocks
+             * the MANAGED-store release while it can still write pixels[]. */
+            if(!o->handle&&o->view_texture)
+                d9_texture_view_release(g.device,o->view_texture);
             o->is_view=0;o->pixels=NULL;
             parent=o->view_parent;o->view_parent=NULL;
         }
@@ -668,7 +671,7 @@ uint32_t d9_com_host_upload_texture_level(uint32_t texture,unsigned level,
        (rows-1u)*src_pitch+row>src_bytes))return INVALID;
     if((rows-1u)>(SIZE_MAX-row)/pitch||(rows-1u)*pitch+row>bytes)return INVALID;
     void *dst=NULL;size_t unlocked_pitch=0;
-    int rc=d9_texture_lock_level_ex(g.device,o->handle,level,&dst,&unlocked_pitch,0);
+    int rc=d9_texture_lock_level_ex(g.device,o->handle,level,&dst,&unlocked_pitch,0,0);
     if(rc)return hr(rc);
     for(size_t y=0;y<rows;++y)
         memcpy((uint8_t *)dst+y*pitch,(const uint8_t *)src+y*src_pitch,row);
@@ -1916,7 +1919,7 @@ static int lock_texture(Obj *o,unsigned level,uint32_t rect,unsigned flags){
          row_bytes=(size_t)(r-x)*bpp;rows=b-y;}
     size_t span=(rows-1)*pitch+row_bytes;if(offset>bytes||span>bytes-offset||span>LOCK_STRIDE)return D9_INVALID;
     uint32_t address=lock_addr(o);if(guest_map(g.mem,address,(uint32_t)span))return D9_MEMORY;
-    void *host;size_t actual;int rc=d9_texture_lock_level_ex(g.device,o->handle,level,&host,&actual,!!(flags&0x10));
+    void *host;size_t actual;int rc=d9_texture_lock_level_ex(g.device,o->handle,level,&host,&actual,!!(flags&0x10),flags);
     if(rc){guest_unmap(g.mem,address);return rc;}
     uint8_t *src=(uint8_t *)host+offset,*dst=ptr(address,span);
     if(!(flags&0x2000))for(size_t i=0;i<rows;++i)memcpy(dst+i*pitch,src+i*pitch,row_bytes);
@@ -1975,7 +1978,7 @@ static void texture_get_surface_level(CPU *c){
     o->width=w;o->height=h;o->format=t->format;o->usage=t->usage;o->pool=t->pool;
     o->pitch=(unsigned)pitch;o->bytes=(unsigned)bytes;o->pixels=pixels;
     o->is_view=1;o->view_parent=t;o->view_texture=t->handle;o->view_level=level;
-    retain_site(t,0);M32(out)=o->guest;
+    retain_site(t,0);d9_texture_view_retain(g.device,t->handle);M32(out)=o->guest;
     trace_detail("Level surface=0x%08lx texture=0x%08lx level=%lu %lux%lu pitch=%lu",
         (unsigned long)o->guest,(unsigned long)t->guest,(unsigned long)level,
         (unsigned long)w,(unsigned long)h,(unsigned long)pitch);
@@ -4342,7 +4345,6 @@ static int shader_state(void){
     d9_set_pica_vs(g.device,NULL,NULL,NULL);
     {
     const ObjShaderState *vs=g.vs?g.vs->shader:NULL;
-    const ObjShaderState *ps=g.ps?g.ps->shader:NULL;
     if(vs&&vs->has_menu_vs)
         d9_set_menu_vs_helpers(g.device,(int)vs->menu.backend_uvgen,
                                (int)vs->menu.backend_color_swap);

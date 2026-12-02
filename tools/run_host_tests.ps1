@@ -418,6 +418,7 @@ Add-Test "texcache_limits_core" $liftCommon ($legacySources + @("source/d3d9_cor
 Add-Test "d3d9_scene_release" $liftCommon ($legacySources + @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "source/d3d9_adapter.c", "source/d3d9_null.c", "source/d3d9_shader.c", "source/d3d9_tev.c", "source/d3d9_com.c", "source/d3d9_menu_closure.c", "source/d3d9_menu_shader_runtime.c", "source/d3d9_shader_plan.c", "source/d3d9_menu_light.c", "source/d3d9_capture.c", "source/d3dx_texture_shims.c") + $picaSources + @("tests/d3d9_scene_release_smoke.c")) @()
 Add-Test "texture_container" $common @("source/d3d9_texture_data.c", "tests/texture_container_smoke.c") @()
 Add-Test "texture_runtime" $common @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "tests/texture_runtime_smoke.c") @()
+Add-Test "texture_store_release" $common @("source/d3d9_core.c", "source/d3d9_texcache.c", "source/d3d9_texture_data.c", "source/d3d9_bc.c", "source/d3d9_vertex.c", "tests/texture_store_release_smoke.c") @()
 Add-Test "bc_shader" $common ($d3dFull + @("tests/bc_shader_smoke.c")) @()
 Add-Test "tev_translate" $common ($tevSources + @("tests/tev_translate_smoke.c")) @()
 Add-Test "tev_accuracy" $common ($tevSources + @("tests/tev_accuracy_smoke.c")) @()
