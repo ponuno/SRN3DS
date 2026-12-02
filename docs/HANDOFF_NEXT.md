@@ -3465,3 +3465,21 @@ resolves.
 
 `afa931f` adds the bounded `[menu-vs] unsafe` token dump; dec02o is being built
 from it (96x48) for the post-cell full-visual work.
+
+### Riverwood run progress past release h=504 (measured)
+
+```
+[menu] t=4988.191ms enter 00649820 ...
+[menu] t=7500.831ms enter 0078a0a0 ...
+t_delta_649820_to_78a0a0_ms = 2512.64
+[sync] release h=504 count=1 thread=9 caller=00a59851
+[cellprobe] frame=71500 holder=541d4ce0 cell=00000000 ws=00000000
+            grid=551e41a0 singleton=0 view=0 inload=1
+[d3d9] Present: frame=71600 draws=143197 refused=0
+```
+
+The init delta is 2,512.64 ms on this run (the earlier menu-tree runs measured
+~4,230 ms) - the Riverwood tree/BSA/container mix is faster here.  The pool
+post fired, the player holder and a nonzero grid exist, 143k draws, but
+`cell=0`, `ws=0`, `inload=1`: the engine is still loading and the
+`sStartingCell` gate (`0x6982c0`) has not been traced yet.  No cell claim.
