@@ -24,19 +24,22 @@ Fix in `ir_decode.c`:
 
 * When the pool is empty, `n3ds_ir_ctl_acquire()` first **reclaims a stale
   control** (non-detached, arena pointer/gen matches neither the current nor a
-  live retired arena: its thread is gone) and otherwise falls back to a
-  `calloc` control.  Only a real malloc failure now sets `g_untracked`, so
-  evacuation no longer depends on the 64-frame pool.
+  live retired arena: its thread is gone) and otherwise allocates a **dynamic
+  control** from the same allocator as the evacuation copies (linear heap on
+  device, malloc on host).  Only a real allocation failure now sets
+  `g_untracked`, so evacuation depends on neither the 64-frame pool nor newlib.
 * New cumulative counters, reported by the mem tag:
   `irdec_evac_skip_untracked`, `_pool`, `_cap`, `_malloc`, `_mismatch`, plus
   `irdec_evac_events` (controls detached, even when their remaining range is
   empty - a worker blocked in a host call is a zero-byte event).  The next
   device run names the exact guard if any remains and proves evac engaged even
   when `evac_total` is 0.
-* Evacuated copies are allocated from the **linear heap** on device
-  (`linearAlloc`), not newlib, so a nearly full newlib cannot disable evac.
-* The per-control `heap` flag frees fallback controls at leave; stale controls
-  are reclaimed from the active list under the arena generation check.
+* Evacuation copies and dynamic controls are allocated from the **linear heap**
+  on device (`linearAlloc`), not newlib, so a nearly full newlib cannot disable
+  evac.
+* Dynamic controls are `memset` before use, freed when stale and reclaimed,
+  freed at leave, and freed by `ctl_reset`; stale static controls return to the
+  fixed pool under the arena generation check.
 
 Host reproduction, now through the **real** `exec_block` path rather than the
 manual ctl API: a guest `rep movsb` block runs with the yield hook set to fill
@@ -58,7 +61,8 @@ Expected on the next build: `irdec_evac_events>0`, `irdec_retired_bytes=0`,
 `irdec_evac_skip_*` zero.  `irdec_evac_total` may be 0 when every pinned block
 is blocked in a host dispatch (its range is published empty); the event counter
 is the engagement proof.  If a skip counter is nonzero, it names the remaining
-guard.  This needs a new build.  This needs a new build.
+guard.  Build `dist/Skyrim_N3DS_tesv_memevac6` contains this fix (cfg unchanged:
+TEX 16M/16M, release, swap 32/12, IR4).
 
 ## Continuation 2026-12-02 (latest): pinned-block evacuation for the IR arena
 
