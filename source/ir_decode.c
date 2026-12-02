@@ -961,7 +961,6 @@ typedef struct {
 } IrRetiredArena;
 static IrRetiredArena g_retired[IR_RETIRED_ARENAS];
 static unsigned g_retired_n;
-static unsigned g_cur_pins;      /* controls currently pointing at g_arena */
 static uint32_t g_arena_gen = 1;
 
 /* Per-executing-block controls.  The pool is fixed: an exec_block costs no
@@ -1096,7 +1095,6 @@ void n3ds_ir_ctl_enter(IrExecCtl *c, const uint32_t *p, const uint32_t *end) {
     if (g_arena && b >= g_arena && b < g_arena + g_cap) {
         c->arena = g_arena;
         c->gen = g_arena_gen;
-        ++g_cur_pins;
     } else {
         c->arena = NULL; /* container/AOT stream: not our arena */
         c->gen = 0;
@@ -1106,9 +1104,6 @@ void n3ds_ir_ctl_enter(IrExecCtl *c, const uint32_t *p, const uint32_t *end) {
 void n3ds_ir_ctl_leave(IrExecCtl *c) {
     n3ds_ir_live_adjust(-1);
     if (!c) { if (g_untracked) --g_untracked; return; }
-    if (!c->detached && c->arena == g_arena && c->gen == g_arena_gen &&
-        g_cur_pins)
-        --g_cur_pins;
     if (c->evac) {
         size_t bytes = (size_t)(c->end - c->p) * 4u;
         g_evac_live = bytes <= g_evac_live ? g_evac_live - bytes : 0;
@@ -1165,7 +1160,6 @@ static int evacuate_current(size_t cap) {
     if (!g_arena) return 0;
     /* An execution without a control cannot be relocated: retire instead. */
     if (g_untracked) { ++g_skip_untracked; return -1; }
-    if (!g_cur_pins) return 0;
     unsigned n = 0;
     size_t total = 0;
     for (IrExecCtl *c = g_ctl_active; c; c = c->next) {
@@ -1176,7 +1170,6 @@ static int evacuate_current(size_t cap) {
         total += bytes;
         ++n;
     }
-    if (n != g_cur_pins) { ++g_skip_mismatch; return -1; }
     if (!n) return 0;
     uint8_t **buf = (uint8_t **)calloc(n, sizeof *buf);
     if (!buf) { ++g_skip_malloc; return -1; }
@@ -1196,6 +1189,24 @@ static int evacuate_current(size_t cap) {
         }
         ++i;
     }
+    /* The guest scheduler is cooperative, so the active list cannot change
+     * between these passes; verify instead of trusting that.  (The old code
+     * mistakenly compared against g_cur_pins, which a control leaked by a
+     * killed thread could inflate forever, disabling evacuation.) */
+    unsigned n2 = 0;
+    size_t total2 = 0;
+    for (IrExecCtl *c = g_ctl_active; c; c = c->next) {
+        if (c->detached || c->arena != g_arena || c->gen != g_arena_gen)
+            continue;
+        total2 += (size_t)(c->end - c->p) * 4u;
+        ++n2;
+    }
+    if (n2 != n || total2 != total) {
+        for (unsigned k = 0; k < n; ++k) evac_free(buf[k]);
+        free(buf);
+        ++g_skip_mismatch;
+        return -1;
+    }
     i = 0;
     for (IrExecCtl *c = g_ctl_active; c; c = c->next) {
         if (c->detached || c->arena != g_arena || c->gen != g_arena_gen)
@@ -1211,7 +1222,6 @@ static int evacuate_current(size_t cap) {
         ++i;
     }
     free(buf);
-    g_cur_pins = 0;
     g_evac_live += total;
     g_evac_total += total;
     return 0;
@@ -1233,10 +1243,13 @@ static int arena_flush(void) {
      * of retiring it.  The cap (1 MiB) is far above the handful of remaining
      * words of a suspended block; a failure falls back to the old retire path. */
     int evac = evacuate_current(IR_EVAC_CAP_BYTES);
-    if (g_cur_pins == 0 && evac == 0) {
-        /* No block points into the arena any more: reuse it in place.  The
-         * generation bump makes any stale/leaked control from a killed thread
-         * unable to match the reused memory. */
+    if (evac == 0) {
+        /* Every control that pointed into the arena has been detached (its
+         * remaining words now live in its own buffer) or none did: reuse the
+         * arena in place.  The generation bump makes any stale/leaked control
+         * from a killed thread unable to match the reused memory.  g_untracked
+         * is the only execution evacuate_current cannot relocate, and it
+         * returns -1 for that. */
         if (g_used) memset(g_arena, 0, g_used);
         cache_slot_clear();
         ++g_arena_gen;
@@ -1264,7 +1277,6 @@ static int arena_flush(void) {
     g_arena = a;
     g_slots = s;
     g_used = 0;
-    g_cur_pins = 0;
     free(old_slots);
     ++g_arena_gen;
     if (!g_arena_gen) g_arena_gen = 1;
@@ -1286,7 +1298,6 @@ static void cache_slot_clear(void) {
 int n3ds_ir_cache_init(size_t bytes) {
     if (!bytes) bytes = N3DS_IR_DEFAULT_CACHE;
     ctl_reset(); /* quiescent by contract: startup/profile re-assert */
-    g_cur_pins = 0;
     g_arena_gen = 1;
     g_budget = bytes;
     size_t cap = 4096;
@@ -1308,7 +1319,6 @@ int n3ds_ir_cache_init(size_t bytes) {
     free(g_arena); free(g_slots);
     retired_free_all();
     g_arena = a; g_cap = cap; g_slots = s; g_nslots = nslots;
-    g_cur_pins = 0;
     cache_slot_clear();
     memset(&g_stats, 0, sizeof g_stats);
     return 0;

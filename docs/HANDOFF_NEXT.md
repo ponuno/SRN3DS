@@ -40,6 +40,14 @@ Fix in `ir_decode.c`:
 * Dynamic controls are `memset` before use, freed when stale and reclaimed,
   freed at leave, and freed by `ctl_reset`; stale static controls return to the
   fixed pool under the arena generation check.
+* The flush decision is now made from the **active control list**, not the
+  global `g_cur_pins` counter.  A control leaked by a killed thread could leave
+  that counter permanently above the number of matching controls, so every
+  flush saw a mismatch, retired the arena and never evacuated - the exact
+  dec02v shape.  `evac_mismatch` now only means the active list changed between
+  the planning and copy passes (the cooperative scheduler makes that
+  impossible; it is a guard, not a normal path).  `evac == 0` alone means the
+  arena can be reused.
 
 Host reproduction, now through the **real** `exec_block` path rather than the
 manual ctl API: a guest `rep movsb` block runs with the yield hook set to fill
