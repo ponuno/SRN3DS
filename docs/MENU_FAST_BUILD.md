@@ -2399,6 +2399,15 @@ exhausted 0, unbound 0; io=85.7 MiB. Fallback indicated by the persistent
 retired IR arena: `N3DS_IR_CACHE_MB=4` (~9.2 MB worst case). Full log:
 `build_azahar\20261202-101320-bsa_dec02u_riverwood_irarena_swap_14400\dec02u_irfault_stderr.log`.
 
+IR4 run (one variable): `N3DS_IR_CACHE_MB=4` (from 8) on the installed
+`dec02u`; TEX 16M/16M, release on, swap 1/32/12, map=1,
+`N3DS_MEM_EVERY=2000` unchanged. The retired IR arena persisted at
+`8,388,608` through the dec02u fault, so `irdec_bytes` was 18.35 MB instead of
+the 9.96 MB steady state. Run active: `bsa_dec02u_riverwood_ir4_14400`,
+14,400 s. Criterion: `irdec_bytes` ~8-9 MB and the cell passes the previous
+fault point (guest 57 MB / newlib 98.98 MB) without
+`IR: block does not fit the decode cache`.
+
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
 
