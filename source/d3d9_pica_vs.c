@@ -499,18 +499,26 @@ int d9_pica_vs_declare(const D9PicaVsProgram *program, const D9Decl *decl,
                          program->id, want, attr->reg);
             return -1;
         }
-        /* The decoded wide-fetch contract has one FLOAT2 field for each of
-         * TEXCOORD1..4.  The menu FLOAT1..4 compatibility applies to index 0
-         * only: accepting FLOAT3/FLOAT4/integer data here would silently
-         * truncate or reinterpret a wide source. */
+        /* The decoded wide-fetch contract expects two components for each of
+         * TEXCOORD1..4.  A FLOAT1 declaration is legal D3D9 input: the missing
+         * second component is the D3D default 0, and d9_decl_decode() already
+         * leaves out[1]=0.  FLOAT3/FLOAT4/integer data here would need a
+         * different truncation/normalisation contract, so it stays a named
+         * refusal. */
+        int wide_float1 =
+            attr->attr == D9_PICA_VS_ATTR_TEXCOORD && attr->usage_index > 0u &&
+            found->type == D9_DECL_FLOAT1 &&
+            attr->decl_type == D9_DECL_FLOAT2 && attr->components == 2u &&
+            attr->format == D9_PICA_VS_FMT_FLOAT;
         if (attr->attr == D9_PICA_VS_ATTR_TEXCOORD && attr->usage_index > 0u &&
+            !wide_float1 &&
             (found->type != D9_DECL_FLOAT2 ||
              attr->decl_type != D9_DECL_FLOAT2 ||
              attr->components != 2u ||
              attr->format != D9_PICA_VS_FMT_FLOAT)) {
             if (why && why_size)
                 snprintf(why, why_size,
-                         "plan %s: %s wide fetch source requires FLOAT2 with 2 FLOAT components "
+                         "plan %s: %s wide fetch source requires FLOAT1 or FLOAT2 with 2 FLOAT components "
                          "(declaration type %u, plan type %u, components %u, format %u)",
                          program->id, want, found->type, attr->decl_type,
                          attr->components, attr->format);
@@ -538,7 +546,7 @@ int d9_pica_vs_declare(const D9PicaVsProgram *program, const D9Decl *decl,
                              (attr->attr == D9_PICA_VS_ATTR_POSITION ||
                               attr->attr == D9_PICA_VS_ATTR_TEXCOORD) &&
                              decl_type_components(found->type) >= attr->components;
-            if (!color_alias && !color_float && !menu_float) {
+            if (!color_alias && !color_float && !menu_float && !wide_float1) {
                 if (why && why_size)
                     snprintf(why, why_size,
                              "plan %s: %s element type %u != required %u",
@@ -556,11 +564,12 @@ int d9_pica_vs_declare(const D9PicaVsProgram *program, const D9Decl *decl,
         }
         if (decl_type_components(found->type) < attr->components) {
             /* A FLOAT3 colour supplies rgb and leaves the D3D default alpha
-             * of 1; the decoded source is already a float4. */
+             * of 1; the decoded source is already a float4.  A FLOAT1 wide
+             * TEXCOORD supplies x and leaves the D3D default y=0. */
             int color_fill = program->bone_rows == 0 &&
                              attr->attr == D9_PICA_VS_ATTR_COLOR &&
                              decl_type_components(found->type) == 3u;
-            if (!color_fill) {
+            if (!color_fill && !wide_float1) {
                 if (why && why_size)
                     snprintf(why, why_size,
                              "plan %s: %s supplies %u component(s), shader loads %u",
@@ -772,7 +781,7 @@ int d9_pica_vs_gate(const D9PicaVsProgram *program, const D9Decl *decl,
                              program->id, semantic, l->reg, l->usage_index);
                 else if (l->attr == D9_PICA_VS_ATTR_TEXCOORD && l->usage_index > 0u)
                     snprintf(why, why_size,
-                             "PICA VS %s: declaration %s maps to v%u, but the wide fetch requires FLOAT2 with 2 FLOAT components "
+                             "PICA VS %s: declaration %s maps to v%u, but the wide fetch requires FLOAT1 or FLOAT2 with 2 FLOAT components "
                              "(declaration type %u, components %u, format %u)",
                              program->id, semantic, l->reg, l->decl_type,
                              l->components, l->format);
@@ -846,16 +855,19 @@ int d9_pica_vs_unsourced(const D9PicaVsDecl *decl) {
     if (!decl) return -1;
     /* POSITION0, COLOR0, NORMAL0, TANGENT0, BINORMAL0, BLENDWEIGHT0 and
      * BLENDINDICES0 have exactly one source each.  TEXCOORD0..4 each have
-     * their own FLOAT2 pair; higher indices and non-FLOAT2 wide sources are
-     * named here instead of being pasted from texcoord0. */
+     * their own two-component wide slot; FLOAT2 supplies both components and
+     * FLOAT1 supplies x with the D3D default y=0.  Higher indices and other
+     * wide source types are named here instead of being pasted from
+     * texcoord0. */
     for (unsigned i = 0; i < decl->count; ++i) {
         const D9PicaVsLoader *loader = &decl->loader[i];
         if (loader->attr == D9_PICA_VS_ATTR_TEXCOORD) {
             if (loader->usage_index > 4u) return (int)i;
             if (loader->usage_index > 0u &&
-                (loader->decl_type != D9_DECL_FLOAT2 ||
-                 loader->components != 2u ||
-                 loader->format != D9_PICA_VS_FMT_FLOAT)) return (int)i;
+                !((loader->decl_type == D9_DECL_FLOAT2 ||
+                   loader->decl_type == D9_DECL_FLOAT1) &&
+                  loader->components == 2u &&
+                  loader->format == D9_PICA_VS_FMT_FLOAT)) return (int)i;
         } else if (loader->usage_index) {
             return (int)i;
         }

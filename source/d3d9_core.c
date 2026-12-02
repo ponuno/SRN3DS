@@ -4158,9 +4158,13 @@ static int decode_wide_texcoords(D9Device *d,const DrawStream *s,uint64_t index,
                d->declaration.elements[e].usage_index==n){i=e;break;}
         if(i==UINT32_MAX)continue;
         const D9VertexElement *p=&d->declaration.elements[i];
-        if(p->type!=D9_DECL_FLOAT2){
+        /* FLOAT1 is a legal D3D9 source for a two-component shader input: the
+         * missing y is the D3D default 0, which d9_decl_decode() already
+         * leaves in out[1].  FLOAT3/FLOAT4/integer wide sources are not part
+         * of the packed contract and stay a named refusal. */
+        if(p->type!=D9_DECL_FLOAT2&&p->type!=D9_DECL_FLOAT1){
             if(why&&why_cap)snprintf(why,why_cap,
-                "PICA VS wide fetch: TEXCOORD%u declaration type %u requires FLOAT2",n,p->type);
+                "PICA VS wide fetch: TEXCOORD%u declaration type %u requires FLOAT1 or FLOAT2",n,p->type);
             return D9_UNSUPPORTED;
         }
         float value[4];

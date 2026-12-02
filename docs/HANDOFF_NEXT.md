@@ -3,6 +3,38 @@
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
+## Continuation 2026-12-02: wide TEXCOORD1 FLOAT1 is valid D3D9 input
+
+The remaining device refusal class is:
+
+```text
+[d3d9] DrawIndexedPrimitive: PICA VS wide fetch:
+       TEXCOORD1 declaration type 0 requires FLOAT2
+```
+
+Exact guard: `decode_wide_texcoords()` in `source/d3d9_core.c` rejected every
+wide TEXCOORD element whose declaration type was not `D9_DECL_FLOAT2`.  Type 0
+is `D3DDECLTYPE_FLOAT1` (`source/d3d9_vertex.h`).  `d9_pica_vs_declare()` and
+`d9_pica_vs_unsourced()` enforced the same FLOAT2-only rule earlier, but the
+device reaches the fetch guard because the declaration can change after the
+shader gate; the cached loader no longer matches the active declaration.
+
+A FLOAT1 vertex element feeding a two-component shader input is legal D3D9:
+the missing second component is the D3D default 0.  `d9_decl_decode()` already
+sets `out[1]=0` for FLOAT1.  The fix keeps the loader's declared type FLOAT1,
+packs two components, and fills the missing y with 0.  FLOAT3/FLOAT4/integer
+wide sources remain named refusals because their truncation/normalisation is
+not part of this measured contract.
+
+Measured before: the 512 MiB D3D / 512 MiB guest, 3e9-step cell replay reached
+frame 4700 and `004352d0` with `draws=10121 refused=79`; the wide-FLOAT1 class
+was the visible refusal (5 lines plus the quiet-cap line).  After the fix the
+host menu replay reaches frame 900 with `draws=3864 refused=0`; the cell replay
+with the new binary was not run concurrently with the active Azahar boot (see
+the disk-contention caveat below).  The host unit test
+`pica_vs_flat_draw` (123 checks) draws the real `lit.vs.bfb524a4` wide program
+with TEXCOORD1 FLOAT1 and asserts `u1=x`, `v1=0`, and a two-component loader.
+
 ## Continuation 2026-12-02: fast host cell harness - D3D9 budget isolation
 
 ### Measured: the host `0xceb2c0` null is the D3D9 resource budget

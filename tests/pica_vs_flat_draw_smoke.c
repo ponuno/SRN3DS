@@ -371,6 +371,71 @@ int main(void) {
         }
     }
 
+    /* --- wide TEXCOORD1 FLOAT1: missing y is the D3D default 0 ---------- */
+    {
+        const D9PicaVsProgram *wind = d9_pica_vs_lookup(LIT_BFB524A4_SHA);
+        CHECK(wind != NULL, "wind VS is present for the FLOAT1 wide test");
+        if (wind) {
+            /* Measured cell declaration: TEXCOORD1 is D3DDECLTYPE_FLOAT1
+             * (type 0) while the emitted plan loads two components. */
+            D9VertexElement e[7];
+            e[0] = entry(0, D9_DECL_FLOAT3, D9_USAGE_POSITION);
+            e[1] = (D9VertexElement){0, 12, D9_DECL_FLOAT2, 0, D9_USAGE_TEXCOORD, 0};
+            e[2] = (D9VertexElement){0, 20, D9_DECL_FLOAT1, 0, D9_USAGE_TEXCOORD, 1};
+            e[3] = (D9VertexElement){0, 24, D9_DECL_FLOAT2, 0, D9_USAGE_TEXCOORD, 2};
+            e[4] = (D9VertexElement){0, 32, D9_DECL_FLOAT2, 0, D9_USAGE_TEXCOORD, 3};
+            e[5] = (D9VertexElement){0, 40, D9_DECL_FLOAT2, 0, D9_USAGE_TEXCOORD, 4};
+            e[6] = (D9VertexElement){0, 48, D9_DECL_UBYTE4N, 0, D9_USAGE_COLOR, 0};
+            D9Decl decl;
+            char why[192] = "";
+            CHECK(d9_decl_init_why(&decl, e, 7, why, sizeof why) == 0, why);
+            set_contract(d, wind, &decl);
+            d9_clear_vs_constants_f(d);
+            float rows[14][4];
+            for (unsigned i = 0; i < 14; ++i)
+                for (unsigned j = 0; j < 4; ++j)
+                    rows[i][j] = 0.05f * (float)i + 0.01f * (float)j;
+            CHECK(d9_set_vs_constants_f(d, 0, rows, 14) == D9_OK,
+                  "wind identity rows are rewritten for the FLOAT1 draw");
+            struct {
+                float x, y, z;
+                float u0, v0;
+                float u1;
+                float u2, v2;
+                float u3, v3;
+                float u4, v4;
+                uint32_t color;
+            } tri[3] = {
+                {1, 2, 3, 0.1f, 0.2f, 1.5f, 0.5f, 0.6f,
+                 0.7f, 0.8f, 0.9f, 1.0f, 0xFF808080u},
+                {4, 5, 6, 0.2f, 0.3f, 2.5f, 0.6f, 0.7f,
+                 0.8f, 0.9f, 1.0f, 0.0f, 0xFF808080u},
+                {7, 8, 9, 0.3f, 0.4f, 3.5f, 0.7f, 0.8f,
+                 0.9f, 1.0f, 0.0f, 0.1f, 0xFF808080u},
+            };
+            CHECK(sizeof tri[0] == 52u, "FLOAT1 wide vertex stride is 52 bytes");
+            unsigned before = ctx.pica_calls;
+            CHECK(d9_draw_primitive_up(d, D9_TRIANGLELIST, 1, tri,
+                                       sizeof tri[0]) == D9_OK,
+                  d9_last_draw_diagnostic(d));
+            CHECK(ctx.pica_calls == before + 1u && ctx.legacy_draws == 0,
+                  "FLOAT1 TEXCOORD1 draw submits through draw_pica_vs");
+            CHECK(ctx.count == 3, "FLOAT1 wide draw decodes three vertices");
+            CHECK(ctx.draw.decl->count == 7u,
+                  "callback receives the seven-input wide declaration");
+            if (ctx.count == 3) {
+                CHECK(fabsf(ctx.vertex[0].u1 - 1.5f) < 1e-6f,
+                      "FLOAT1 TEXCOORD1 supplies x");
+                CHECK(fabsf(ctx.vertex[0].v1) < 1e-6f,
+                      "FLOAT1 TEXCOORD1 supplies the D3D default y=0");
+            }
+            CHECK(ctx.draw.decl->loader[2].usage_index == 1u &&
+                  ctx.draw.decl->loader[2].decl_type == D9_DECL_FLOAT1 &&
+                  ctx.draw.decl->loader[2].components == 2u,
+                  "TEXCOORD1 loader keeps FLOAT1 type but packs two components");
+        }
+    }
+
     d9_destroy_device(d);
 
     /* --- null backend records the non-skinned submission ----------------- */
