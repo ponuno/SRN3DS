@@ -3352,3 +3352,31 @@ absent; the COM plan gate lets stage 0 pass (stage 1 still needs a real
 binding).  dec02m measures whether the 2,762 refusals disappear and what the
 frame looks like.  The remaining `rcp source r5` shader is a separate,
 single-draw PICA TEV gap.
+
+### dec02m white sampler: negative, and it names the real texture-pressure wall
+
+dec02m (white stage-0 sampler) removed the `texture stage 0 is not bound`
+refusal but every draw was then refused with:
+
+```
+[d3d9] SetTexture: 2D texture rehydration inside BeginScene/EndScene is not implemented
+[d3d9] DrawIndexedPrimitive: menu indexed draw rejected by the backend
+Present: frame=21000 draws=21000 refused=20998 tries=41998
+[cellprobe] singleton=0 view=0 inload=1
+```
+
+The user's screenshot shows a black screen with those messages.  dec02l
+(`draws=54388 refused=2696`, visible triangles + glyph) remains the best
+measured menu frame.
+
+Root cause chain: the GPU-side texture cache budget (`N3DS_TEX_GPU_LIMIT=6M`)
+and the 32 MiB pool inside the 40 MiB linear heap leave only ~8 MiB for citro
+textures; textures are evicted, and rebinding a MANAGED texture inside a scene
+needs `rehydrate_texture()`, which refuses because the CPU->GPU upload requires
+the frame closed (`d->scene`).  dec02m's pool line `linear free 6617 KiB`
+(vs dec02i `2008 KiB`) shows how variable that free space is.
+
+Next profile test (not run): `96x48` (linear 48, pool 32 leaves ~16 MiB) with
+`N3DS_TEX_GPU_LIMIT=12M` (and possibly `N3DS_TEX_GUEST_LIMIT=16M`), to stop the
+evictions/rehydration.  A code alternative is a deferred rehydration queue that
+uploads at EndScene and binds a placeholder for the current draw.
