@@ -2127,11 +2127,31 @@ and changes only the cfg:
 - `N3DS_TEX_GPU_LIMIT=8M`, `N3DS_TEX_GUEST_LIMIT=8M`.
 - IR8, target 12, map=1, no sync.
 
-Run active: `bsa_dec02n_riverwood_noswap_14400`, 14,400 s. Monitor: the
-`0x4352d0` cell-load call from `0x74716e`, three distinct consecutive
-`[cellprobe] cell != 0` probes (not just the fault frame), `inload=0`,
-`release h=504`, the first `backing nomem`/fault, and garbage
-`slab_backed`/`meta` in `[guest] map`. No results yet.
+Run: `bsa_dec02n_riverwood_noswap_14400`, 14,400 s. `[cfg] N3DS_SWAP=0` was
+confirmed. The aggregate garbage **recurred with swap off**, before the cell:
+
+```text
+[guest] map used=41945928 limit=96468992 slab_backed=16496282189168640
+        meta=0 swap=0 out=0 in=0 live=0 resident=0 target=750985734764101632
+[guest] map used=75500360 limit=96468992 slab_backed=18185132049432576
+        meta=0 swap=0 out=0 in=0 live=0 resident=0 target=17179869184
+[guest] newlib arena=93687808 used=93463344 free=224464
+```
+
+The 48/56/64 MiB steps were sane (`slab_backed=40968192/49356800/57745408`,
+`meta=4135752`, `target=0`), so the corruption is intermittent at map-step
+boundaries. `swap=0` and the swap stats are clean; the garbage is in
+`slab_backed`/`meta`/`target`, not the swap. Newlib is already at
+`used=93463344` of `arena=93687808` (`free=224464`) at the 72 MiB map step, so
+the host-heap exhaustion is still ahead even without swap. No `backing
+nomem`/`Guest fault` occurred before the stop; `cell=0`, `inload=1`, last
+`Present frame=19600 draws=39197`, io=36.7 MiB. Stopped per the instruction to
+stop on recurring garbage. Log:
+`build_azahar\20261202-062110-bsa_dec02n_riverwood_noswap_14400\riverwood_noswap_mapgarbage_stderr.log`.
+
+Conclusion: the swap is **not** the source of the garbage map aggregates. The
+next variable must be the newlib/map accounting or the heap split, not the
+swap.
 
 ### What changed against earlier runs
 
@@ -2301,8 +2321,9 @@ junction points at `E:\azahar_sd\Skyrim_riverwood` (trim `Skyrim.esm`
 7,324,358 B, nine full BSAs, loose trim assets,
 `sStartingCell=RiverwoodSleepingGiantInn`, 7+2 archive list, `ir` junction,
 flags); `sdmc:/Skyrim_N3DS.cfg` is the repo 96x24 cfg
-plus `N3DS_IR_CACHE_MB=8`, `N3DS_TEX_GPU_LIMIT=12M`,
-`N3DS_TEX_GUEST_LIMIT=16M`,
+plus `N3DS_IR_CACHE_MB=8`, `N3DS_SWAP=0`,
+`N3DS_TEX_GPU_LIMIT=8M`,
+`N3DS_TEX_GUEST_LIMIT=8M`,
 `N3DS_GUEST_TARGET_MB=12`,
 `N3DS_SWAP_BUDGET_MB=32`, `TESV_DUMP_AFTER_MS=300000`, and
 `N3DS_GUEST_MAP=1` (no sync timeout); the installed title is `4e8145dd.app`
@@ -2324,8 +2345,9 @@ junction, `Documents` `SkyrimPrefs.ini` with `iSize W=400 H=240`). For the
 Riverwood path, `sdmc:/Skyrim` now points at
 `E:\azahar_sd\Skyrim_riverwood` (trim `Skyrim.esm` 7,324,358 B, nine full
 BSAs, loose trim assets, `sStartingCell=RiverwoodSleepingGiantInn`, 7+2
-archive list). Cfg is IR8, `N3DS_TEX_GPU_LIMIT=12M`,
-`N3DS_TEX_GUEST_LIMIT=16M`, target 12, swap 32, `N3DS_GUEST_MAP=1`, no sync. The `dec02e` exact-tree run reached
+archive list). Cfg is IR8, `N3DS_SWAP=0`, `N3DS_TEX_GPU_LIMIT=8M`,
+`N3DS_TEX_GUEST_LIMIT=8M`, target 12, swap 32 (inert), `N3DS_GUEST_MAP=1`,
+no sync. The `dec02e` exact-tree run reached
 `newlib arena=99864576`, `Present frame=8800 draws=0 refused=17598
 tries=17598`, `release h=504` thread 13, `00876f60` 0, then faulted at
 `64070040`. `dec02g` names the draw refusals: indexed
@@ -2361,7 +2383,10 @@ rejections being 11,328 backend + 5,664 `menu.generic.vs` not the fixed CPU
 transform. No capture file. The Riverwood cell run then reached the first
 measured `cell != 0` (`frame=99125 cell=552078f0`, ws=0, inload=1) and faulted
 at `4275c080` with `[guest] backing nomem ... used=39914603 limit=96468992
-slab_backed=129214606731111928 page=1073741824`; no run is active.
+slab_backed=129214606731111928 page=1073741824`. The no-swap rerun still showed
+garbage `[guest] map` aggregates (40/72 MiB steps) and newlib
+`used=93463344 free=224464`, so it was stopped before the cell; no run is
+active.
 `%APPDATA%\Azahar\sdmc\Skyrim_N3DS.cfg.ir4-trim` remains prepared for a later
 IR4 test. No menu/frame claim.
 
