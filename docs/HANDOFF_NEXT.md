@@ -30,6 +30,8 @@ Fix in `ir_decode.c`:
 * New cumulative skip counters, reported by the mem tag:
   `irdec_evac_skip_untracked`, `_pool`, `_cap`, `_malloc`, `_mismatch`, so the
   next device run names the exact guard if any remains.
+* Evacuated copies are allocated from the **linear heap** on device
+  (`linearAlloc`), not newlib, so a nearly full newlib cannot disable evac.
 * The per-control `heap` flag frees fallback controls at leave; stale controls
   are reclaimed from the active list under the arena generation check.
 
@@ -86,6 +88,10 @@ Every `exec_block()` now acquires an `IrExecCtl` from a fixed 64-entry pool
   at `g_arena` it mallocs one buffer, copies `[p,end)`, repoints `ctl->p/end`
   at the copy, marks the control detached, and then reuses the arena in place
   (memset + slot clear).  No retired arena.
+* The copy buffers come from the **linear heap** on the device (`linearAlloc`),
+  not newlib, so evacuation still works when the cell has driven newlib to its
+  wall; the host uses malloc.  A linear allocation failure falls back to
+  retirement and is counted as `_malloc`.
 * Bounds: total copy per flush is capped at **1 MiB** (`irdec_evac_cap`); if the
   cap is exceeded, an allocation fails, or a block has no control (pool
   exhausted / `g_untracked`), the old retire path is used.  Retired arenas are

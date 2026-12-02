@@ -15,6 +15,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __3DS__
+#include <3ds.h>
+#endif
 
 void rt_unimpl(CPU *c, uint32_t addr, const char *what) __attribute__((noreturn));
 
@@ -974,11 +977,29 @@ static uint64_t g_evac_live, g_evac_total;
 static uint64_t g_skip_untracked, g_skip_pool, g_skip_cap, g_skip_malloc,
                 g_skip_mismatch;
 #define IR_EVAC_CAP_BYTES (1u << 20)
+/* Evacuated copies are small and must not fail when the cell has driven newlib
+ * to its wall.  On the device they come from the linear heap (16 MiB free after
+ * the guest pool); the host uses malloc. */
+static void *evac_alloc(size_t n) {
+#ifdef __3DS__
+    return linearAlloc(n);
+#else
+    return malloc(n);
+#endif
+}
+static void evac_free(void *p) {
+    if (!p) return;
+#ifdef __3DS__
+    linearFree(p);
+#else
+    free(p);
+#endif
+}
 
 static void ctl_reset(void) {
     unsigned active = 0;
     for (IrExecCtl *c = g_ctl_active; c; c = c->next) {
-        if (c->evac) free(c->evac);
+        if (c->evac) evac_free(c->evac);
         ++active;
     }
     g_ctl_free = g_ctl_active = NULL;
@@ -1003,7 +1024,8 @@ static void ctl_unlink(IrExecCtl *c);
  * retired arena belongs to a thread that was killed (longjmp/ExitThread) before
  * exec_block could leave.  Its words are unreachable; reclaim the pool slot
  * instead of falling back to a heap control for every later block. */
-static int ctl_is_stale(const IrExecCtl *c) {    if (c->detached || !c->arena) return 0; /* detached = live evac copy;
+static int ctl_is_stale(const IrExecCtl *c) {
+    if (c->detached || !c->arena) return 0; /* detached = live evac copy;
                                                NULL = container/AOT stream */
     if (c->arena == g_arena) return c->gen != g_arena_gen;
     for (unsigned i = 0; i < g_retired_n; ++i)
@@ -1013,7 +1035,7 @@ static int ctl_is_stale(const IrExecCtl *c) {    if (c->detached || !c->arena) r
 static IrExecCtl *ctl_reclaim_stale(void) {
     for (IrExecCtl *c = g_ctl_active; c; c = c->next) {
         if (!ctl_is_stale(c)) continue;
-        if (c->evac) { free(c->evac); c->evac = NULL; }
+        if (c->evac) { evac_free(c->evac); c->evac = NULL; }
         ctl_unlink(c);
         return c;
     }
@@ -1081,7 +1103,7 @@ void n3ds_ir_ctl_leave(IrExecCtl *c) {
     if (c->evac) {
         size_t bytes = (size_t)(c->end - c->p) * 4u;
         g_evac_live = bytes <= g_evac_live ? g_evac_live - bytes : 0;
-        free(c->evac);
+        evac_free(c->evac);
         c->evac = NULL;
     }
     ctl_unlink(c);
@@ -1155,9 +1177,9 @@ static int evacuate_current(size_t cap) {
             continue;
         size_t bytes = (size_t)(c->end - c->p) * 4u;
         if (bytes) {
-            buf[i] = (uint8_t *)malloc(bytes);
+            buf[i] = (uint8_t *)evac_alloc(bytes);
             if (!buf[i]) {
-                for (unsigned k = 0; k < i; ++k) free(buf[k]);
+                for (unsigned k = 0; k < i; ++k) evac_free(buf[k]);
                 free(buf);
                 ++g_skip_malloc;
                 return -1;
