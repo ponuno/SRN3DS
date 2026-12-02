@@ -620,13 +620,20 @@ void guest_dump_slab_map(GuestMemory *m, FILE *f) {
     if (!m || !f) return;
     GuestSwapStats st;
     guest_swap_stats(m, &st);
-    fprintf(f, "[guest] map used=%zu limit=%zu slab_backed=%llu meta=%zu swap=%d "
-               "out=%llu in=%llu live=%llu resident=%llu target=%llu\n",
-            m->used, m->limit, (unsigned long long)m->slab_backed, m->slab_meta,
-            m->swap ? 1 : 0, (unsigned long long)st.pages_out,
-            (unsigned long long)st.pages_in, (unsigned long long)st.compressed_live,
-            (unsigned long long)st.resident_pages,
-            (unsigned long long)st.target_pages);
+    /* One value per call: a single long vararg line mixing size_t and
+     * uint64_t produced intermittently garbage aggregate fields on the 32-bit
+     * ARM target while the per-slab lines stayed sane.  Separate calls make a
+     * real corruption immediately visible instead of a formatting artifact. */
+    fprintf(f, "[guest] map used=%zu\n", m->used);
+    fprintf(f, "[guest] map limit=%zu\n", m->limit);
+    fprintf(f, "[guest] map slab_backed=%llu\n", (unsigned long long)m->slab_backed);
+    fprintf(f, "[guest] map meta=%zu\n", m->slab_meta);
+    fprintf(f, "[guest] map swap=%d\n", m->swap ? 1 : 0);
+    fprintf(f, "[guest] map swap_out=%llu\n", (unsigned long long)st.pages_out);
+    fprintf(f, "[guest] map swap_in=%llu\n", (unsigned long long)st.pages_in);
+    fprintf(f, "[guest] map swap_live=%llu\n", (unsigned long long)st.compressed_live);
+    fprintf(f, "[guest] map resident=%llu\n", (unsigned long long)st.resident_pages);
+    fprintf(f, "[guest] map target=%llu\n", (unsigned long long)st.target_pages);
 #ifdef __3DS__
     /* The device heap is shared: guest pages, IR caches, thread stacks and the
      * compressed store all come from newlib.  The 3DS OOM is a host heap

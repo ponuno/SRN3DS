@@ -952,6 +952,18 @@ int main(int argc, char **argv) {
                 (unsigned)(linearSpaceFree() >> 10));
         fflush(stderr);
     }
+    /* Device memory accounting: mem_stats_frame() runs from the citro Present
+     * path, but the device main never configured the probe, so a device run
+     * printed no per-subsystem breakdown.  N3DS_MEM_EVERY selects the frame
+     * interval (0 keeps it silent).  This is what separates "guest pages" from
+     * "runtime/textures/BSA/IR" in the host-heap wall. */
+    mem_stats_configure(TESV_HEAP_MIB, TESV_LINEAR_MIB, TESV_RESERVE_MIB);
+    {
+        const char *every = getenv("N3DS_MEM_EVERY");
+        unsigned long n = every && *every ? strtoul(every, NULL, 0) : 0;
+        if (n > 100000ul) n = 100000ul;
+        mem_stats_set_every((unsigned)n);
+    }
     /* Guest mappings come from the newlib application heap.  The guest budget is
      * heap - reserve: explicit, logged, and never larger than the heap. */
     size_t reserve_bytes = (size_t)TESV_RESERVE_MIB << 20;
