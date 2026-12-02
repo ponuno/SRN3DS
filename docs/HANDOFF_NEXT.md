@@ -27,9 +27,12 @@ Fix in `ir_decode.c`:
   live retired arena: its thread is gone) and otherwise falls back to a
   `calloc` control.  Only a real malloc failure now sets `g_untracked`, so
   evacuation no longer depends on the 64-frame pool.
-* New cumulative skip counters, reported by the mem tag:
-  `irdec_evac_skip_untracked`, `_pool`, `_cap`, `_malloc`, `_mismatch`, so the
-  next device run names the exact guard if any remains.
+* New cumulative counters, reported by the mem tag:
+  `irdec_evac_skip_untracked`, `_pool`, `_cap`, `_malloc`, `_mismatch`, plus
+  `irdec_evac_events` (controls detached, even when their remaining range is
+  empty - a worker blocked in a host call is a zero-byte event).  The next
+  device run names the exact guard if any remains and proves evac engaged even
+  when `evac_total` is 0.
 * Evacuated copies are allocated from the **linear heap** on device
   (`linearAlloc`), not newlib, so a nearly full newlib cannot disable evac.
 * The per-control `heap` flag frees fallback controls at leave; stale controls
@@ -43,16 +46,19 @@ from the copied words, and no arena retires.  The fixed pool is deliberately
 drained (64 controls entered) before the run:
 
 ```
-ir cache flush exec_block: PASS (evac_total=48 retired=0, string copy complete)
+ir cache flush exec_block: PASS (evac_total=100 events=1 retired=0, string copy complete)
 ir cache flush smoke: PASS (2 flushes, ..., retired=0 evac=48/1048576)
 ```
 
-The exec_block case also asserts all five skip counters are zero.
+The exec_block case also asserts all five skip counters are zero and
+`evac_events>0`.
 
-Expected on the next build: `irdec_evac_total>0` (tens of bytes per flush),
-`irdec_retired_bytes=0`, `irdec_bytes` 4,980,736 at IR4 / 9,961,472 at IR8,
-and all `irdec_evac_skip_*` zero.  If a skip counter is nonzero, it names the
-remaining guard.  This needs a new build.
+Expected on the next build: `irdec_evac_events>0`, `irdec_retired_bytes=0`,
+`irdec_bytes` 4,980,736 at IR4 / 9,961,472 at IR8, and all
+`irdec_evac_skip_*` zero.  `irdec_evac_total` may be 0 when every pinned block
+is blocked in a host dispatch (its range is published empty); the event counter
+is the engagement proof.  If a skip counter is nonzero, it names the remaining
+guard.  This needs a new build.  This needs a new build.
 
 ## Continuation 2026-12-02 (latest): pinned-block evacuation for the IR arena
 

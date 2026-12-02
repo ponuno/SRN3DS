@@ -105,6 +105,9 @@ static int test_exec_block_evacuation(void) {
     n3ds_lift_init_cpu(&ev_cpu, EV_STACK, 0);
     ev_hook_hits = 0;
     ev_hook_busy = 0;
+    /* Arm the yield poll so do_string fires it on its first rep chunk (the
+     * hook normally needs 4096 polls). */
+    n3ds_ir_yield_poll_count = N3DS_IR_YIELD_INTERVAL - 1;
     n3ds_ir_yield_hook = ev_flush_hook;
     n3ds_ir_run(&ev_cpu, EV_BASE, EV_BASE + sizeof code);
     n3ds_ir_yield_hook = NULL;
@@ -118,12 +121,15 @@ static int test_exec_block_evacuation(void) {
     IrCacheStats st;
     n3ds_ir_cache_stats(&st);
     if (!st.evac_total) return fail("exec_block did not evacuate a pinned block");
+    if (!st.evac_events) return fail("exec_block evacuation event not counted");
     if (st.retired_bytes) return fail("exec_block evac still retired an arena");
     if (st.evac_skip_untracked || st.evac_skip_pool || st.evac_skip_cap ||
         st.evac_skip_malloc || st.evac_skip_mismatch)
         return fail("exec_block evac hit a fallback guard");
-    printf("ir cache flush exec_block: PASS (evac_total=%llu retired=0, "
-           "string copy complete)\n", (unsigned long long)st.evac_total);
+    printf("ir cache flush exec_block: PASS (evac_total=%llu events=%llu "
+           "retired=0, string copy complete)\n",
+           (unsigned long long)st.evac_total,
+           (unsigned long long)st.evac_events);
     return 0;
 }
 

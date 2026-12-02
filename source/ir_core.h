@@ -194,6 +194,7 @@ typedef struct {
     uint64_t evac_bytes;
     uint64_t evac_total;
     uint64_t evac_cap;
+    uint64_t evac_events;         /* controls detached (even with 0 bytes) */
     /* Why evacuation fell back to retirement (cumulative counters). */
     uint64_t evac_skip_untracked; /* an execution had no control */
     uint64_t evac_skip_pool;      /* pool + heap allocation both failed */

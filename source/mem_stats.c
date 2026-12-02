@@ -56,7 +56,7 @@ typedef struct {
     uint64_t irc_index_bytes, irc_cache_bytes;
     uint64_t irdec_bytes, irdec_blocks;
     uint64_t irdec_arena, irdec_slots, irdec_retired, irdec_budget;
-    uint64_t irdec_evac, irdec_evac_total, irdec_evac_cap;
+    uint64_t irdec_evac, irdec_evac_total, irdec_evac_cap, irdec_evac_events;
     uint64_t irdec_skip_untracked, irdec_skip_pool, irdec_skip_cap,
              irdec_skip_malloc, irdec_skip_mismatch;
     uint64_t bsa_resident;
@@ -289,11 +289,12 @@ void mem_stats_set_irdecode_detail(uint64_t live_bytes, uint64_t blocks,
 }
 
 void mem_stats_set_irdecode_evac(uint64_t live_bytes, uint64_t total_bytes,
-                                 uint64_t cap_bytes)
+                                 uint64_t cap_bytes, uint64_t events)
 {
     g.irdec_evac = live_bytes;
     g.irdec_evac_total = total_bytes;
     g.irdec_evac_cap = cap_bytes;
+    g.irdec_evac_events = events;
 }
 
 void mem_stats_set_irdecode_evac_skips(uint64_t untracked, uint64_t pool,
@@ -670,10 +671,12 @@ size_t mem_stats_format(char *dst, size_t cap, const char *tag, const char *extr
            "tex_store_realloc_nondiscard=%u",
            (unsigned long long)g.tex_store_released,
            g.tex_store_reallocs, g.tex_store_realloc_nondiscard);
-    APPEND(" irdec_evac_bytes=%llu irdec_evac_total=%llu irdec_evac_cap=%llu",
+    APPEND(" irdec_evac_bytes=%llu irdec_evac_total=%llu irdec_evac_cap=%llu "
+           "irdec_evac_events=%llu",
            (unsigned long long)g.irdec_evac,
            (unsigned long long)g.irdec_evac_total,
-           (unsigned long long)g.irdec_evac_cap);
+           (unsigned long long)g.irdec_evac_cap,
+           (unsigned long long)g.irdec_evac_events);
     APPEND(" irdec_evac_skip_untracked=%llu irdec_evac_skip_pool=%llu "
            "irdec_evac_skip_cap=%llu irdec_evac_skip_malloc=%llu "
            "irdec_evac_skip_mismatch=%llu",

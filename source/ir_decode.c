@@ -973,7 +973,7 @@ static IrExecCtl g_ctl[IR_EXEC_CTL_MAX];
 static IrExecCtl *g_ctl_free, *g_ctl_active;
 static int g_ctl_ready;
 static unsigned g_untracked; /* live executions with no control */
-static uint64_t g_evac_live, g_evac_total;
+static uint64_t g_evac_live, g_evac_total, g_evac_events;
 static uint64_t g_skip_untracked, g_skip_pool, g_skip_cap, g_skip_malloc,
                 g_skip_mismatch;
 #define IR_EVAC_CAP_BYTES (1u << 20)
@@ -1012,6 +1012,8 @@ static void ctl_reset(void) {
     if (active) n3ds_ir_live_adjust(-(int)active);
     g_untracked = 0;
     g_evac_live = 0;
+    g_evac_total = 0;
+    g_evac_events = 0;
     g_skip_untracked = g_skip_pool = g_skip_cap = g_skip_malloc =
         g_skip_mismatch = 0;
     g_ctl_ready = 1;
@@ -1198,6 +1200,7 @@ static int evacuate_current(size_t cap) {
         c->end = (const uint32_t *)(buf[i] + bytes);
         c->arena = NULL;
         c->detached = 1;
+        ++g_evac_events;
         ++i;
     }
     free(buf);
@@ -1323,6 +1326,7 @@ void n3ds_ir_cache_stats(IrCacheStats *out) {
     out->evac_bytes = g_evac_live;
     out->evac_total = g_evac_total;
     out->evac_cap = IR_EVAC_CAP_BYTES;
+    out->evac_events = g_evac_events;
     out->evac_skip_untracked = g_skip_untracked;
     out->evac_skip_pool = g_skip_pool;
     out->evac_skip_cap = g_skip_cap;
