@@ -2523,8 +2523,31 @@ dec02v; **-4.35 MB**), `newlib_free=2616232`, `guest_used=37776491`,
 `irdec_evac_skip_untracked/pool/cap/malloc/mismatch=0`;
 `swap_compressed=20170025`, `swap_tab_bytes=524288`,
 `swap_blob_linear_bytes=8388579`, `tex_store_released=1485628`,
-`linear_fail_n=0`. The evac fix is working at this checkpoint; frames 76k/99k
-and the fault/end are pending.
+`linear_fail_n=0`. The evac fix is working at this checkpoint.
+
+At frames 70k/76k/92k/98k: `newlib_used` 56185944 / 55244416 / 58210000 /
+58458576; `irdec_bytes=4980736` at all four; `irdec_retired_bytes=0`;
+`irdec_evac_events` 26 / 35 / 35 / 35; all `irdec_evac_skip_*` 0;
+`swap_compressed` 20170025 / 25822495 / 27640026 / 27751230;
+`guest_used` 37776491 / 32812139 / 34532459 / 34716779.
+
+Fault at frame 99257: `Guest fault at 00000000: unmapped guest memory`
+(thread 11), after the cell pointer `552078f0` at frame 99104 and the
+cell-load call `004352d0 from=0043a3b9` at t=15569.126ms. `mem tag=fault`:
+`newlib_used=73263200`, `newlib_free=6080416`, `guest_used=47074411`,
+`irdec_bytes=4980736`, `irdec_retired_bytes=0`, `irdec_evac_events=59`,
+all `irdec_evac_skip_*` 0, `swap_compressed=29106253`,
+`swap_tab_bytes=524288`, `swap_blob_linear_bytes=8383543`,
+`tex_guest=8540368`, `tex_gpu=16614656`, `tex_store_released=9463948`,
+`rehydrate=305`, `CreateTexture=410`, `linear_fail_n=0`.
+
+The evac fix met its targets: `irdec_bytes=4,980,736`, `retired=0`,
+`evac_events=59`, skip counters 0, and newlib is **8.87 MB lower** at the
+fault than dec02v (73.26 vs 82.13 MB). The wall moved: there is no host OOM
+(6.08 MB free) and no `IR: block does not fit the decode cache`; the fault is
+`unmapped guest memory` at 0 (thread 11). No IR8 rerun is indicated. Full
+log:
+`build_azahar\20261202-140313-bsa_dec02w_riverwood_evacfix_14400\dec02w_evacfix_fault_stderr.log`.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
