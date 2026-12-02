@@ -2477,7 +2477,16 @@ Init `mem tag=init frame=0`: `newlib_used=13773064`, `newlib_free=685816`,
 `irdec_retired_bytes=0`, `irdec_evac_bytes=0`, `irdec_evac_total=0`,
 `irdec_evac_cap=1048576`, `swap_tab_bytes=0`, `swap_blob_linear_bytes=0`,
 `swap_blob_linear_cap=8388608`; TEX 16M/16M. The 8/16 MiB split map is sane.
-Frames 70k/76k/99k and the fault/end tag are pending.
+
+At `release h=504`/frame 70000: `newlib_used=60530912` (vs 64650256 in the
+IR4 dec02u run), `newlib_free=2813728`, `guest_used=38263915`,
+`irdec_bytes=9175040` (arena 4194304 + slot 786432 + retired 4194304),
+`irdec_retired_bytes=4194304`, `irdec_evac_bytes=0`, `irdec_evac_total=0`,
+`swap_compressed=19972424`, `swap_tab_bytes=524288`,
+`swap_blob_linear_bytes=8387388`, `tex_store_released=1485628`,
+`linear_fail_n=0`. The retired 4 MiB is still present at this frame and evac
+has not fired yet; frames 76k/99k and the fault/end will show whether it
+reaches 0.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
