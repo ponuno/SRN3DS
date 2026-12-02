@@ -3613,3 +3613,29 @@ source changes.  Run B only after A's cell path is proven (cell != 0 or the
 Current A state at ~06:09: `[cellprobe] frame=98000 ... cell=0 ws=0 grid=551e41a0 inload=1`,
 `Present draws=201210 refused=14345`, no new `0x4352d0` (only the init one at
 t=4974.210ms from 0x69db0a), no fault.  The world textures keep loading.
+
+### First real `cell != 0` (Riverwood, measured) and the OOM that followed
+
+```
+[cellprobe] frame=99125 holder=541d4ce0 cell=552078f0 ws=00000000
+            grid=551e41a0 singleton=00000000 view=00000000 inload=1
+[mem] VirtualAlloc commit: 5468 KiB promise at 4275c000 caller=00a4f876
+[guest] backing nomem: swap_block used=39914603 limit=96468992
+        ... page=1073741824 swap=10968 slab_valid=1
+Guest fault at 4275c080: guest memory backing failed: out of memory
+[guest] map ... slab_backed=<garbage> meta=1 ... (per-slab lines sane)
+[guest] newlib arena=100528128 used=99354696 free=1173432
+```
+
+The cell pointer is nonzero for the first time on the device (single probe at
+the fault frame; `ws=0`, `inload=1`, no cell name logged - not yet a claim).
+The fault is host-heap exhaustion: newlib used ~99.3 of 100.5 MiB with guest
+used only 39.9 MiB (~60 MiB runtime), and `guest_swap_block` could not
+calloc 4 KiB.  The aggregate `[guest] map` fields are garbage while the
+per-slab lines are sane, so the swap/accounting structs look corrupted; the
+swap store (32 MiB compressed budget) lives in the same newlib heap.
+
+Next experiment: same tree/CIA with `N3DS_SWAP=0`, `TEX_GUEST=8M`,
+`TEX_GPU=8M` - one variable (swap) - to see whether the cell probe persists
+and whether the OOM/garbage disappears.  `dec02p` (96x48, VS fog fix, commit
+2793602) is being packaged for the post-cell 3D-menu visual test.
