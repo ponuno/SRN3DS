@@ -299,6 +299,7 @@ int guest_swap_enable(GuestMemory *m, size_t budget, size_t resident_target) {
     w->st.enabled = 1;
     w->st.budget_bytes = budget;
     w->st.target_pages = w->target_pages;
+    (void)blob_linear_cap(); /* initialize the diagnostic/default cap */
     m->swap = w;
     return 0;
 }
