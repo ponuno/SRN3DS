@@ -3,6 +3,55 @@
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
+## Continuation 2026-12-02 15:20: cell fault is now a null deref, not memory
+
+`dec02w` (pinned-block IR evacuation, HEAD `38201f0`) met every evac target and
+moved the wall: `irdec_bytes=4,980,736`, `irdec_retired_bytes=0`,
+`irdec_evac_events=59`, every `irdec_evac_skip_*` 0.  Newlib at the fault was
+`73,263,200` used / `6,080,416` free (`dec02v`: 82.1 MB) — so the fault is
+**not** host-heap exhaustion.  The cell pointer and load call still fire:
+
+```
+[cellprobe] frame=99104 holder=541d4ce0 cell=552078f0 ws=0 grid=551f4088 inload=1
+[menu] enter 004352d0 from=0043a3b9 a0=1
+[guest] unmapped addr=00000000 bytes=4 last_call=00ce0110 irc_fn=00ce0110
+        irc_block=00ce027f ir_ip=00ce18af
+[guest] esp=1d20fdd0 stack=00000003 00000000 00000010 0000000c 00000750 00000120
+```
+
+Static disassembly of `TESV.exe` (image base 0x400000, capstone):
+`0xce0110` saves `edi=[esp+0x20]`, reads `[edi+8]`/`[edi+0xc]`/`[edi+0x14]`/
+`[edi+0x2c]`, runs a float loop (fld/fmul/fadd) over a strided array and calls
+`0xf52240`; later `0xce185f` does `mov ecx,[eax+8]; mov ecx,[ecx+edi*4]`,
+`0xce1862 test ecx,ecx`, and the faulting block starts at `0xce18af`
+(`lea edx,[esp+0x10]; push edx; call ecx` at `0xce18b4`).  A zero `ecx` (or a
+zero table entry feeding it) gives a fetch/read at 0.
+
+Host replay (`tesv_slice.exe`) reproduced the same class in **482.7 s** (8 min,
+vs ~78 min on device) at a *different* site, and the register dump explains it:
+
+```
+eip=00ceb2c0 eax=0 ... ret[1d20fe48]=00ce4710
+[buf] MEASUREMENT ONLY budget exceeded used=33554080 limit=33554432 bytes=2232
+[cvb] MEASUREMENT ONLY len=2232 usage=8 fvf=00000000 pool=1 rc=-2
+```
+
+`0xceb2dd` is `mov ecx,[eax]` with `eax=0`; the caller `0xce46f8..0xce470b`
+loads `eax=[ebp+0x10]`, `ebp=[ebp+8]`, then calls `0xceb2c0` (the
+`IDirect3DVertexBuffer9::Lock` bridge).  So the host fault is a failed
+`CreateVertexBuffer` under the 32 MiB D3D9 probe budget → null VB descriptor,
+the same class already documented below (`MAX_BUFFERS` fix / budget).  The
+device log has **no** `[buf]`/`rc=-2` lines, so the device null is not yet
+proven to be that budget path; it may be a different null field.
+
+Next measured step (host, ~8 min per run): replay on the device tree
+(`E:\azahar_sd\Skyrim_riverwood`, same TESV.exe + nine full BSAs + INIs) with
+`TESV_D3D9_BUDGET_MB=128` and a 512 MiB guest budget, `TESV_FAULT_REGS=1`,
+`N3DS_PC_RING=1`, `N3DS_PC_HIST=1`; register dump + block ring will name the
+null source.  If the device site still differs, the device needs the same
+diagnostics: add `TESV_FAULT_REGS`/`N3DS_PC_RING` to the cfg allowlist or the
+`TESV_DIAG_PROBES` bundle (one rebuild, one run).
+
 ## Continuation 2026-12-02: menu refusal root causes (host measured)
 
 Device baseline is the archived `dec02v` stderr (null-backend measurement run,
