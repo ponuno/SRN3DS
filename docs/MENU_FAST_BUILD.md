@@ -2563,7 +2563,19 @@ release, swap 1/32/12, map=1, `N3DS_MEM_EVERY=2000`) plus
 `bsa_dec02x_riverwood_faultdiag_14400`, 14,400 s. Init `mem tag=init`:
 `newlib_used=13773168`, `irdec_bytes=4980736` (arena 4194304 + slot 786432),
 `irdec_retired_bytes=0`, evac fields present (`events=0`, skips 0,
-`cap=1048576`); split map sane. The fault state is pending.
+`cap=1048576`); split map sane.
+
+Budget-128 run (one variable): `tesv_d3d9_budget.txt` 32 -> 128 on the same
+installed dec02x/cfg/tree. The 32 MiB run was stopped pre-Present (0 Present
+lines, 207 KB log); its device log had shown `budget trim: used
+33397052/33554432 ... still short ... no rehydratable candidates` 226 times.
+Host evidence: with a 512 MiB D3D9 budget the device-tree replay completed 3e9
+steps with no guest fault, frame 4700, `004352d0` fired, D3D9 peak
+45,477,764 / 536,870,912, 0 trims, 0 `[buf]` overruns. Run active:
+`bsa_dec02x_riverwood_budget128_14400`, 14,400 s. Report: whether the
+`budget trim ... still short` lines disappear; tex/newlib at 70k/99k; the
+gate/load call; cellprobe/ws/inload; first fault with regs/rings. If the boot
+is still pre-Present after ~10 min, rerun with only `TESV_FAULT_REGS=1`.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
