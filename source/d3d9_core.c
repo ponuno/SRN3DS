@@ -4370,8 +4370,13 @@ static int draw_menu_indexed_text(D9Device *d,
         }
         indices[i]=(uint16_t)(index-(int64_t)first);
     }
+    /* The plan may need the external TEV constant bank (measured: a
+     * MENU_LIGHT plan needs c2; a NULL bank made every compact indexed draw
+     * fail with "bank is absent/short").  Pass the device bank, like the
+     * expanded menu path does. */
     int rc=d->ops.draw_menu_indexed(d->ctx,vertices,vertex_count,indices,n,
-                                    clip,texture,NULL,state,NULL);
+                                    clip,texture,NULL,state,
+                                    (const float (*)[4])d->tev_constants);
     free(vertices);free(indices);
     if(rc){
         set_diagnosis(d,"menu indexed draw rejected by the backend");
