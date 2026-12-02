@@ -30,6 +30,15 @@ CORPUS = r"E:\host_sm3"
 PLANS = os.path.join(HERE, "plans.json")
 COVERAGE = os.path.join(HERE, "coverage.json")
 
+#: The four measured menu-3D fog rows enabled as declared approximations by
+#: tools/vs_contract_emit.py emit-runtime.  Their values are all emitted (a
+#: second colour is packed into a spare texcoord); only the D3D varying name
+#: moves.  Kept in sync with DECLARED_MENU_3D there.
+MENU_3D = {
+    "lit.vs.19a5aa4f", "lit.vs.20d17633",
+    "lit.vs.9ed41037", "lit.vs.d6017dc6",
+}
+
 
 class CommittedPlansTest(unittest.TestCase):
     @classmethod
@@ -100,11 +109,16 @@ class CommittedPlansTest(unittest.TestCase):
             self.assertEqual(plan_verify.derive_status(entry), "translated")
             self.assertTrue(entry["preconditions"])
         drawn = [e for e in self.vs if e["draw_enabled"] == 1]
-        self.assertEqual(len(drawn), 7)
+        self.assertEqual(len(drawn), 11)
         for entry in self.vs:
             if entry["draw_enabled"] == 1:
                 self.assertEqual(entry["runtime"], 1, entry["id"])
-                self.assertEqual(entry["quality"], "exact", entry["id"])
+                # The seven exact representatives plus the four measured
+                # menu-3D fog rows, which are declared approximations (their
+                # values are all emitted; a second colour is packed into a
+                # spare texcoord).  They are not parity and not a caps claim.
+                self.assertTrue(entry["quality"] == "exact" or
+                                entry["id"] in MENU_3D, entry["id"])
                 self.assertEqual(entry["codegen"], "emitted-verified",
                                  entry["id"])
             self.assertTrue(entry["preconditions"])
@@ -125,7 +139,7 @@ class CommittedPlansTest(unittest.TestCase):
         self.assertEqual(len(self.vs), 130)
         self.assertTrue(all(e["codegen"] == "emitted-verified"
                             for e in self.vs))
-        self.assertEqual(sum(1 for e in self.vs if e["draw_enabled"] == 1), 7)
+        self.assertEqual(sum(1 for e in self.vs if e["draw_enabled"] == 1), 11)
         self.assertTrue(all((e.get("runtime", 0) == 1)
                             == (e["draw_enabled"] == 1) for e in self.vs))
         exact = [e for e in self.vs if e["quality"] == "exact"]

@@ -767,11 +767,11 @@ static int walk_vs(const uint32_t *code, size_t words, D9MenuShaderMatch *out,
          * texcoord/colour write shape can be extended in vs_cpu_safe()
          * offline (measured refusal: "member is not the fixed CPU transform"). */
         static unsigned dumped;
-        if (dumped < 4u) {
+        if (dumped < 8u) {
             ++dumped;
             fprintf(stderr, "[menu-vs] unsafe #%u words=%zu uvgen=%d color_swap=%d\n",
                     dumped, words, uvgen, color_swap);
-            for (size_t k = 0; k < words && k < 192u; ++k)
+            for (size_t k = 0; k < words && k < 256u; ++k)
                 fprintf(stderr, "%s%08x", k ? " " : "[menu-vs]   ",
                         (unsigned)code[k]);
             fprintf(stderr, "\n");

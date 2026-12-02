@@ -125,9 +125,9 @@ int main(void) {
     }
 
     /* The catalogue is a separate tier: it adds no executable program. */
-    CHECK(d9_pica_vs_count() == 38,
+    CHECK(d9_pica_vs_count() == 42,
           "executable catalog is unchanged (3 skin + 5 menu + 16 ui + "
-          "6 contract + 6 blit + 2 wide)");
+          "10 contract + 6 blit + 2 wide)");
 
     printf("pica_vs_plan_catalog: %d checks, %d failures (%u plans: "
            "%u ui / %u lighting / %u skinning)\n",

@@ -4504,9 +4504,20 @@ static int draw_pica_vs_batch(D9Device *d,const DrawStream streams[D9_MAX_STREAM
         }
     }
     if(d->texture||d->pixel_shader){
-        set_diagnosis(d,"PICA VS draw has no fragment-stage contract yet; "
-                        "unbind the texture and pixel shader for the VS-only submit");
-        return D9_UNSUPPORTED;
+        /* A bound pixel plan is the fragment contract for this submit: the
+         * backend applies its TEV program and textures with the same PICA VS
+         * stream.  A texture without a pixel plan would need the fixed-function
+         * stage, which has no PICA VS carrier; keep that a named refusal. */
+        if(!d->pixel_shader){
+            set_diagnosis(d,"PICA VS draw has a bound texture but no pixel plan; "
+                            "the fixed-function stage has no PICA VS carrier");
+            return D9_UNSUPPORTED;
+        }
+        if(d->pixel_shader->stages==0u||d->pixel_shader->stages>D9TEV_MAX_STAGES){
+            set_diagnosis(d,"PICA VS draw pixel plan has no usable TEV stages "
+                            "(fragment-stage contract missing)");
+            return D9_UNSUPPORTED;
+        }
     }
     char why[192];
     if(d9_pica_vs_bank_ready(&d->pica_vs_bank,d->vs_constants_f_mask,
@@ -4564,6 +4575,18 @@ static int draw_pica_vs_batch(D9Device *d,const DrawStream streams[D9_MAX_STREAM
     draw.rows=(const float (*)[4])d->vs_constants_f;
     draw.row_mask=d->vs_constants_f_mask;
     draw.row_mask_words=D9_VS_CONST_F_REGS/32u;
+    D9DrawState draw_state=d->state;
+    draw_state.pixel_shader=d->pixel_shader;
+    draw_state.tev_constants=d->tev_constants;
+    if(d->pixel_shader){
+        Texture *t0=texture(d,d->texture);
+        Texture *t1=texture(d,d->texture1);
+        draw.tev=d->pixel_shader;
+        draw.state=&draw_state;
+        draw.tex0=t0?t0->native:NULL;
+        draw.tex1=t1?t1->native:NULL;
+        draw.tev_constants=d->tev_constants;
+    }
     if(d->ops.draw_pica_vs(d->ctx,d->skin_scratch,n,&draw)){
         set_diagnosis(d,skinned?"PICA VS skinned draw rejected by the backend":
                                 "PICA VS non-skinned draw rejected by the backend");

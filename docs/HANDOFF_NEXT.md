@@ -69,10 +69,10 @@ Same `E:\harness_menu_trim` tree, `TESV_D3D9_SHADER_SKIP_PROBE=0`,
 ```text
 hostvs8 (before fragment stage):
   Present: frame=2600 draws=2600 refused=8374 tries=10974
-hostvs9 (after):
-  Present: frame=2600 draws=4434 refused=6268 tries=10702
+hostvs10 (after, final):
+  Present: frame=2600 draws=4566 refused=6532 tries=11098
   [d3d9-null] draw_pica_vs: MEASUREMENT ONLY: verified PICA VS submission
-              recorded; the host null backend does not rasterise it  (1933 lines)
+              recorded; the host null backend does not rasterise it  (2291 lines)
   member is not the fixed CPU transform                                  (0 lines)
 ```
 

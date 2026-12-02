@@ -29,7 +29,7 @@ import world_runtime_audit  # noqa: E402
 
 EXPECTED_DRAW = {
     "terrain": 0,
-    "lighting": 7,
+    "lighting": 11,
     "skinning": 4,
     "sky_water": 0,
     "blit_post": 7,

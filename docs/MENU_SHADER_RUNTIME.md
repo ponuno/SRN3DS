@@ -181,6 +181,51 @@ the target remains the only owner and the only delete.
   consult. This runtime selector never touches a caps field.
 - An armed closure still invalidates on any shader outside the certified set.
 
+### 1.2 3D menu fog VS (`lit.vs.19a5aa4f` and its family)
+
+The 2D GFx path is not the only `menu.generic.vs` member the engine binds.
+The host menu tree names the first refused 3D member exactly:
+
+```text
+[menu-vs] draw refusal #1 sha=19a5aa4f57be45fd4aa72a66b181b177ccef31a6ff1babf5cdcf35b56408a508 words=180 ps=6fef9f9b2ee93fa5b47a587edc1b6cd7b0dd2b4e1a75f600dcbeb88d566ec423 psmenu=-
+```
+
+Decoded (`tools/vs3_disasm.py`), it is a fog/vertex-colour member:
+
+```text
+mad o1.xy, v1, c4.zwzw, c4      ; texcoord0 = v1 * c4.zw + c4.xy
+mov o2, v2                      ; color0 = vertex colour
+pow r1.x, r0.y, c4.z            ; fog factor (rsq/rcp/mad/min around it)
+mad o3.xyz, r0.y, r0.yzw, c5    ; color1 = lerp(FogNear, FogFar)
+mov o4.x, c6.w                  ; texcoord5 = fog amount
+```
+
+The emitted PICA VS already existed in `source/shader_packs/lighting/plans.json`
+but was not in the runtime catalog because `tools/vs_contract_emit.py` promoted
+only `quality: exact` rows and the contract table only carried position/
+texcoord0/color0.  The route now is:
+
+* `d9_pica_vs_contract_table.inc` carries `lit.vs.19a5aa4f` (and the three
+  sibling fog rows) as **declared approximations**: all values are emitted, a
+  second colour is packed into a spare texcoord, the D3D semantic moves.
+* `d9_pica_vs_declare()` accepts the measured `COLOR0 FLOAT4` menu declaration
+  (the plan slot is UBYTE4N) and packs float RGBA.
+* `D9PicaVsDraw` carries the already-validated TEV plan, draw state, textures
+  and TEV constants; the citro3d `draw_pica_vs` applies the TEV program around
+  the same VS submit.  The old `draw_pica_vs_batch()` "no fragment-stage
+  contract yet" refusal is gone for a bound pixel plan; a texture without a
+  plan remains a named refusal.
+* The gate logs `[d3d9] PICA VS <id>: declared approximation: ...` once.
+
+Host measurement on `E:\harness_menu_trim` (null backend, no pixel claim):
+`Present frame=2600 draws=2600 refused=8374` before the fragment stage and
+`draws=4566 refused=6532` after, with 2291
+`verified PICA VS submission recorded` lines and zero
+`member is not the fixed CPU transform`.  The 2D UI draw count is unchanged
+(`draws=700` at `frame=700` in both runs).  The Update.bsa wind/sincos members
+(`bfb524a4`, `cd34e497`) are still outside the scanned package set; see
+`docs/HANDOFF_NEXT.md` for that measured gap.
+
 ## 2. `D3DXCompileShader` is not the SM3 menu path
 
 `D3DXCompileShader` remains a named **`E_NOTIMPL`** shim

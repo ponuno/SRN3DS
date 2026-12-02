@@ -34,6 +34,7 @@
 #include <stdint.h>
 
 #include "d3d9_vertex.h"
+#include "d3d9_tev.h"
 
 #define D9_PICA_VS_SHA256 65u
 #define D9_PICA_VS_MAX_ATTRS 16u
@@ -234,6 +235,17 @@ typedef struct {
     const float (*rows)[4];
     const uint32_t *row_mask;
     unsigned row_mask_words;
+    /* Optional fragment stage for the same submit.  The VS stream owns the
+     * packed vertex attributes; `tev` is the pixel plan the COM layer already
+     * validated for this draw, and the textures/constants are borrowed for the
+     * call.  `state` is a `const D9DrawState *` (kept opaque because
+     * d3d9_core.h includes this header).  NULL/zero means the VS-only submit
+     * used by the skinning contracts, unchanged. */
+    const D9TevProgram *tev;
+    const void *state;
+    void *tex0;
+    void *tex1;
+    const float (*tev_constants)[4];
 } D9PicaVsDraw;
 
 /* True only when every D3D register the bank reads was written by
@@ -242,3 +254,10 @@ typedef struct {
  * whole 256-register D3D9 bank. */
 int d9_pica_vs_bank_ready(const D9PicaVsBank *bank, const uint32_t *mask,
                           unsigned words, char *why, size_t why_size);
+
+/* Declared approximation text for a runtime-enabled program whose emitted
+ * values are complete but whose D3D varying semantics moved (the menu-3D fog
+ * family packs a second colour into a spare texcoord).  Returns NULL for an
+ * exact program.  The gate logs the text once per program so the draw is
+ * never silently approximate. */
+const char *d9_pica_vs_approximation(const D9PicaVsProgram *program);

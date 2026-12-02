@@ -40142,8 +40142,8 @@
     }
    ],
    "dropped_output_regs": [],
-   "draw_enabled": 0,
-   "runtime": 0,
+   "draw_enabled": 1,
+   "runtime": 1,
    "uniform_registers": 8,
    "uniform_map": "identity",
    "codegen": "emitted-verified",
@@ -40265,7 +40265,7 @@
      }
     ]
    },
-   "note": "PICA VS emitted and numerically verified against the vs_3_0 IR (256 samples, max |dpos| 0.0e+00, picasso pass); draw disabled: only the six runtime-certified lighting representatives are in the PICA VS catalog",
+   "note": "PICA VS emitted and numerically verified; runtime-enabled as a DECLARED menu-3D approximation (texcoord5->texcoord1, color1->texcoord2 packed; paired menu PS reads only position/texcoord0/color0); 256 samples, max |dpos| 0.0e+00, picasso pass",
    "preconditions": [
     "exact_hash_descriptor_match",
     "pica_vs_catalog",
@@ -41723,8 +41723,8 @@
     }
    ],
    "dropped_output_regs": [],
-   "draw_enabled": 0,
-   "runtime": 0,
+   "draw_enabled": 1,
+   "runtime": 1,
    "uniform_registers": 9,
    "uniform_map": "identity",
    "codegen": "emitted-verified",
@@ -41841,7 +41841,7 @@
      }
     ]
    },
-   "note": "PICA VS emitted and numerically verified against the vs_3_0 IR (256 samples, max |dpos| 0.0e+00, picasso pass); draw disabled: only the six runtime-certified lighting representatives are in the PICA VS catalog",
+   "note": "PICA VS emitted and numerically verified; runtime-enabled as a DECLARED menu-3D approximation (exact 4-output contract (position, texcoord0/1, color0)); 256 samples, max |dpos| 0.0e+00, picasso pass",
    "preconditions": [
     "exact_hash_descriptor_match",
     "pica_vs_catalog",
@@ -64613,8 +64613,8 @@
     }
    ],
    "dropped_output_regs": [],
-   "draw_enabled": 0,
-   "runtime": 0,
+   "draw_enabled": 1,
+   "runtime": 1,
    "uniform_registers": 7,
    "uniform_map": "identity",
    "codegen": "emitted-verified",
@@ -64713,7 +64713,7 @@
      }
     ]
    },
-   "note": "PICA VS emitted and numerically verified against the vs_3_0 IR (256 samples, max |dpos| 0.0e+00, picasso pass); draw disabled: only the six runtime-certified lighting representatives are in the PICA VS catalog",
+   "note": "PICA VS emitted and numerically verified; runtime-enabled as a DECLARED menu-3D approximation (texcoord5->texcoord1, color1->color; paired menu PS reads only position/texcoord0/color0); 256 samples, max |dpos| 0.0e+00, picasso pass",
    "preconditions": [
     "exact_hash_descriptor_match",
     "pica_vs_catalog",
@@ -70663,8 +70663,8 @@
     }
    ],
    "dropped_output_regs": [],
-   "draw_enabled": 0,
-   "runtime": 0,
+   "draw_enabled": 1,
+   "runtime": 1,
    "uniform_registers": 7,
    "uniform_map": "identity",
    "codegen": "emitted-verified",
@@ -70777,7 +70777,7 @@
      }
     ]
    },
-   "note": "PICA VS emitted and numerically verified against the vs_3_0 IR (256 samples, max |dpos| 0.0e+00, picasso pass); draw disabled: only the six runtime-certified lighting representatives are in the PICA VS catalog",
+   "note": "PICA VS emitted and numerically verified; runtime-enabled as a DECLARED menu-3D approximation (texcoord5->texcoord1, color1->texcoord2 packed; paired menu PS reads only position/texcoord0/color0); 256 samples, max |dpos| 0.0e+00, picasso pass",
    "preconditions": [
     "exact_hash_descriptor_match",
     "pica_vs_catalog",

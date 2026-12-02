@@ -3294,6 +3294,9 @@ uint32_t d9_com_menu_set_ambient_emissive(const float rgba[4]){
     d9_menu_shader_note_preconditions(D9_MENU_SHADER_PRE_AMBIENT_EMISSIVE_VARYING);
     return OK;
 }
+/* Forward: defined with the shader-usage helpers below; used to name the
+ * refused member's exact bytecode hash. */
+static void shader_plan_sha256_hex(const uint32_t *code,size_t words,char out[65]);
 static int menu_vs_state(void){
     char why[D9_MENU_SHADER_REASON_MAX];
     if(!g.vs||!g.vs->has_menu_vs)return 0;
@@ -3309,6 +3312,28 @@ static int menu_vs_state(void){
         return D9_UNSUPPORTED;
     }
     if(!g.vs->menu_backend_ok){
+        /* Name the exact bytecode hash at the draw refusal: the creation-time
+         * dump is bounded, and several members share the same structural
+         * refusal text.  Bounded so a per-frame draw cannot flood the log. */
+        static unsigned logged;
+        if(logged<32u){
+            char sha[65],psha[65];
+            if(g.vs->code&&g.vs->words)
+                shader_plan_sha256_hex(g.vs->code,g.vs->words,sha);
+            else
+                snprintf(sha,sizeof sha,"(no code)");
+            if(g.ps&&g.ps->code&&g.ps->words)
+                shader_plan_sha256_hex(g.ps->code,g.ps->words,psha);
+            else
+                snprintf(psha,sizeof psha,"(none)");
+            ++logged;
+            fprintf(stderr,"[menu-vs] draw refusal #%u sha=%s words=%u ps=%s psmenu=%s psplan=%s cmask=0x%x\n",
+                    logged,sha,(unsigned)g.vs->words,psha,
+                    (g.ps&&g.ps->has_menu)?g.ps->menu.id:"-",
+                    (g.ps&&g.ps->plan&&g.ps->plan->id)?g.ps->plan->id:"-",
+                    (unsigned)g.constants_mask);
+            fflush(stderr);
+        }
         snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"%s: %s",
                  g.vs->menu.id,g.vs->menu_backend_why);
         return D9_UNSUPPORTED;
@@ -3681,6 +3706,20 @@ static uint32_t shader_new(unsigned kind,uint32_t address,uint32_t out){
              * pack's own reason instead of a generic menu message. */
             if(has_pvs_plan&&!menu.backend_cpu_safe)has_menu_vs=0;
             else has_menu_vs=(!has_pvs||menu.backend_cpu_safe)?1:0;
+        }
+    }
+    if(has_menu_vs&&!menu.backend_cpu_safe){
+        /* Diagnostic only: the member selected by the structural family is
+         * not the fixed CPU transform, so it will be refused at draw time.
+         * Naming the hash + catalog status makes a bounded census possible. */
+        static unsigned logged;
+        if(logged<16u){
+            char sha[65];shader_plan_sha256_hex(code,stream_words,sha);
+            ++logged;
+            fprintf(stderr,"[menu-vs] cpu-unsafe #%u sha=%s words=%lu pvs=%d plan=%d\n",
+                    logged,sha,(unsigned long)stream_words,
+                    (int)has_pvs,(int)has_pvs_plan);
+            fflush(stderr);
         }
     }
     /* Exact-hash pixel plan.  The SHA-256 is taken over the validated token

@@ -27,6 +27,10 @@
     "31d368cecad5b4d215c4c1fe1580d9ab0606e09af4ee3d2fa4ce8c4fcae9359f"
 #define LIT_0C1D7DF0_SHA \
     "0c1d7df008b311289b96b319070a30d8469d3d795aa0c6c6fe637be57234ec84"
+/* Measured menu-3D fog VS: declared approximation (color1 packed to
+ * texcoord2), enabled by tools/vs_contract_emit.py emit-runtime. */
+#define LIT_19A5AA4F_SHA \
+    "19a5aa4f57be45fd4aa72a66b181b177ccef31a6ff1babf5cdcf35b56408a508"
 
 static int checks, failures;
 #define CHECK(condition, text) do { ++checks; if (!(condition)) { \
@@ -41,6 +45,9 @@ typedef struct {
     size_t count;
     D9SkinVertex vertex[8];
     D9PicaVsDraw draw;
+    const D9TevProgram *tev_seen;
+    int fragment_state_ok;
+    int color_float4;
 } TestCtx;
 
 static int tex_create(void *ctx, unsigned w, unsigned h, unsigned levels, void **native) {
@@ -69,6 +76,11 @@ static int t_pica_vs(void *ctx, const D9SkinVertex *v, size_t n,
     if (n > 8 || !draw) { t->pica_reject = 1; return -1; }
     memcpy(t->vertex, v, n * sizeof *v);
     t->draw = *draw;
+    t->tev_seen = draw->tev;
+    if (draw->state && draw->tev) {
+        const D9DrawState *state = draw->state;
+        t->fragment_state_ok = state->pixel_shader == draw->tev;
+    }
     return 0;
 }
 
@@ -233,6 +245,70 @@ int main(void) {
                       "palette rows above the identity window stay unwritten");
             CHECK(((mask[180u >> 5] >> (180u & 31u)) & 1u) == 0u,
                   "WVP row c180 stays unwritten");
+        }
+    }
+
+    /* --- lit.vs.19a5aa4f: FLOAT4 COLOR0 + a bound TEV fragment stage ----- */
+    {
+        const D9PicaVsProgram *fog = d9_pica_vs_lookup(LIT_19A5AA4F_SHA);
+        CHECK(fog != NULL, "menu-3D fog VS is in the runtime catalog");
+        if (fog) {
+            CHECK(d9_pica_vs_approximation(fog) != NULL,
+                  "the menu-3D row names its declared approximation");
+            D9VertexElement e[3];
+            e[0] = entry(0, D9_DECL_FLOAT3, D9_USAGE_POSITION);
+            e[1] = entry(12, D9_DECL_FLOAT2, D9_USAGE_TEXCOORD);
+            /* The measured engine declaration carries COLOR0 as FLOAT4
+             * (D9_DECL_FLOAT4 = 3); the plan's colour slot is UBYTE4N. */
+            e[2] = entry(20, D9_DECL_FLOAT4, D9_USAGE_COLOR);
+            D9Decl decl;
+            char why[192] = "";
+            CHECK(d9_decl_init_why(&decl, e, 3, why, sizeof why) == 0, why);
+            set_contract(d, fog, &decl);
+            d9_clear_vs_constants_f(d);
+            float rows[8][4];
+            for (unsigned i = 0; i < 8; ++i)
+                for (unsigned j = 0; j < 4; ++j)
+                    rows[i][j] = 0.1f * (float)i + 0.01f * (float)j;
+            CHECK(d9_set_vs_constants_f(d, 0, rows, 8) == D9_OK,
+                  "fog identity rows c0..c7 are written");
+            D9TevProgram ps;
+            memset(&ps, 0, sizeof ps);
+            ps.version = 0xFFFF0300u;
+            ps.stage_limit = D9TEV_MAX_STAGES;
+            ps.instructions = 1;
+            ps.stages = 1;
+            ps.inputs = 1;
+            ps.input[0].usage = D9TEV_USAGE_COLOR;
+            ps.input[0].usage_index = 0;
+            ps.input[0].reg_index = 2;
+            ps.input[0].tev_source = D9TEV_SRC_PRIMARY;
+            ps.uses_vertex_color = 1;
+            ps.stage[0].func_rgb = ps.stage[0].func_a = D9TEV_FUNC_REPLACE;
+            ps.stage[0].src_rgb[0] = ps.stage[0].src_a[0] = D9TEV_SRC_PRIMARY;
+            ps.stage[0].const_reg = 0xFFu;
+            CHECK(d9_set_pixel_shader(d, &ps) == D9_OK, "fragment plan binds");
+            struct { float x, y, z, u, v, r, g, b, a; } tri[3] = {
+                {1.0f, 2.0f, 3.0f, 0.0f, 0.0f, 0.25f, 0.5f, 0.75f, 0.5f},
+                {4.0f, 5.0f, 6.0f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f},
+                {7.0f, 8.0f, 9.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f},
+            };
+            CHECK(d9_draw_primitive_up(d, D9_TRIANGLELIST, 1, tri,
+                                       sizeof tri[0]) == D9_OK,
+                  d9_last_draw_diagnostic(d));
+            CHECK(ctx.pica_calls == 3 && ctx.legacy_draws == 0,
+                  "fog VS + TEV submits through draw_pica_vs");
+            CHECK(ctx.tev_seen == &ps, "callback receives the pixel plan");
+            CHECK(ctx.fragment_state_ok,
+                  "callback receives the fragment draw state");
+            if (ctx.count == 3) {
+                CHECK(fabsf(ctx.vertex[0].r - 0.25f) < 1e-6f &&
+                      fabsf(ctx.vertex[0].b - 0.75f) < 1e-6f &&
+                      fabsf(ctx.vertex[0].a - 0.5f) < 1e-6f,
+                      "FLOAT4 COLOR0 decodes as RGBA");
+            }
+            CHECK(d9_set_pixel_shader(d, NULL) == D9_OK,
+                  "fragment plan clears");
         }
     }
 

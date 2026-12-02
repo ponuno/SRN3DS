@@ -1275,7 +1275,46 @@ static int draw_pica_vs(void *ctx,const D9SkinVertex *vertices,size_t count,
         prepare_draw(c);
         return -1;
     }
+    if(draw->tev&&draw->state){
+        /* Measured menu-3D draw: one PICA VS stream with the plan's TEV
+         * fragment stage.  The COM layer validated the pixel plan, textures
+         * and constants; here they are simply bound around the same submit.
+         * Unbound stage 0 uses the 1x1 white default, like draw_menu_ex. */
+        const D9DrawState *fs=draw->state;
+        NativeTex *n0=draw->tex0,*n1=draw->tex1;
+        if(fs->pixel_shader->textures>0&&!n0&&c->white)n0=c->white;
+        apply_state(c,fs,1);
+        if(apply_shader_alpha_test(fs)){
+            d9_pica_citro3d_restore_tev();
+            prepare_draw(c);
+            return -1;
+        }
+        if(n0)configure_native_texture(n0,fs);
+        if(n1)configure_native_texture(n1,fs);
+        if(n0)C3D_TexBind(0,&n0->tex);
+        if(n1)C3D_TexBind(1,&n1->tex);
+        d9_pica_citro3d_restore_tev();
+        char tev_why[192]="";
+        if(d9_pica_citro3d_apply_tev_ex(fs->pixel_shader,
+                                        n0?&n0->tex:NULL,
+                                        n1?&n1->tex:NULL,
+                                        draw->tev_constants,D9_TEV_CONSTANT_ROWS,
+                                        tev_why,sizeof tev_why)){
+            static unsigned tev_logged;
+            if(tev_logged<8u){++tev_logged;
+                fprintf(stderr,"[d3d9-citro] PICA VS draw refused: TEV apply "
+                               "plan=%p stages=%u textures=%u tex0=%p tex1=%p why=%s\n",
+                        (void*)fs->pixel_shader,
+                        (unsigned)fs->pixel_shader->stages,
+                        (unsigned)fs->pixel_shader->textures,
+                        (void*)n0,(void*)n1,tev_why);}
+            d9_pica_citro3d_restore_tev();
+            prepare_draw(c);
+            return -1;
+        }
+    }
     C3D_DrawElements(GPU_TRIANGLES,(int)count,C3D_UNSIGNED_SHORT,indices);
+    if(draw->tev)d9_pica_citro3d_restore_tev();
     c->cursor_skin+=bytes;
     c->cursor_index+=count;
     prepare_draw(c);

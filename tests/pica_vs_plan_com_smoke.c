@@ -276,7 +276,7 @@ int main(void) {
     CHECK(call(&h, h.device, 17, present, 4) == 0, "Present");
 
     /* A catalogue row never makes the drawable program catalog grow. */
-    CHECK(d9_pica_vs_count() == 38, "executable catalog unchanged");
+    CHECK(d9_pica_vs_count() == 42, "executable catalog unchanged");
     CHECK(d9_pica_vs_test_set_plans(NULL, 0) == 0, "seam restored at exit");
     CHECK(d9_pica_vs_plan_count() == generated, "generated catalogue restored");
 

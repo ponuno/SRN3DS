@@ -1,5 +1,5 @@
 {
- "draws": 23,
+ "draws": 27,
  "entries": [
   {
    "complete": true,
@@ -12,6 +12,30 @@
    "refusal": null,
    "sha256": "0c1d7df008b311289b96b319070a30d8469d3d795aa0c6c6fe637be57234ec84",
    "shbin_sha256": "ff811bf83e750a2095789860d76259edc7b5bd40ba5233b0ee5ae480fb04613f"
+  },
+  {
+   "complete": true,
+   "core_draw": "plain fetch (non-skinned)",
+   "kind": "pica_vs",
+   "pack": "lighting",
+   "passes": 1,
+   "plan": "lit.vs.19a5aa4f",
+   "program": "pica_vs:lit.vs.19a5aa4f",
+   "refusal": null,
+   "sha256": "19a5aa4f57be45fd4aa72a66b181b177ccef31a6ff1babf5cdcf35b56408a508",
+   "shbin_sha256": "3f5f49a2756ad73efb986a265fcec7277f64e99225019f3bbd48dfde3369be24"
+  },
+  {
+   "complete": true,
+   "core_draw": "plain fetch (non-skinned)",
+   "kind": "pica_vs",
+   "pack": "lighting",
+   "passes": 1,
+   "plan": "lit.vs.20d17633",
+   "program": "pica_vs:lit.vs.20d17633",
+   "refusal": null,
+   "sha256": "20d176337807f05e90d97e9f81f00107668acc5dd6604ab4d5f4ed964ba8dcc1",
+   "shbin_sha256": "4703f0b1c1debb1f0c675507806dc7aebfb504690704ba071a3e89eed8386cf3"
   },
   {
    "complete": true,
@@ -43,6 +67,18 @@
    "kind": "pica_vs",
    "pack": "lighting",
    "passes": 1,
+   "plan": "lit.vs.9ed41037",
+   "program": "pica_vs:lit.vs.9ed41037",
+   "refusal": null,
+   "sha256": "9ed410379c8a9b647f4ac91a1de70ca12f3eaa53d75c4ea13b707e88487a1922",
+   "shbin_sha256": "7fed6f041a6cc9616a2cc1d6b8968b82dc5a3053382cc41bc9f8d7816373de0d"
+  },
+  {
+   "complete": true,
+   "core_draw": "plain fetch (non-skinned)",
+   "kind": "pica_vs",
+   "pack": "lighting",
+   "passes": 1,
    "plan": "lit.vs.b3a9babe",
    "program": "pica_vs:lit.vs.b3a9babe",
    "refusal": null,
@@ -60,6 +96,18 @@
    "refusal": null,
    "sha256": "d156a5a0199ac5e643c2d76a171c865e80be4dcca0161e78b6c3c5132713891f",
    "shbin_sha256": "387388ef27e669c33d7ca6b9450054f98687ab8331274190fc6986e0121b0a78"
+  },
+  {
+   "complete": true,
+   "core_draw": "plain fetch (non-skinned)",
+   "kind": "pica_vs",
+   "pack": "lighting",
+   "passes": 1,
+   "plan": "lit.vs.d6017dc6",
+   "program": "pica_vs:lit.vs.d6017dc6",
+   "refusal": null,
+   "sha256": "d6017dc6be542df913fc35610481b51a9e311c1c616149b1aa7185efd6ea53d3",
+   "shbin_sha256": "b33ec8bda700ce48ce22dbd5792fa2822a3b5e67d9fb2e634f629bcb04108065"
   },
   {
    "complete": true,
@@ -288,5 +336,5 @@
  "note": "Synthetic draw resolution: one row per committed draw plan. N3DS_SHADER_DRAW_TRACE=1 prints the same fields at runtime; the C smoke proves the formatter.",
  "ok": true,
  "schema": "shader-draw-trace/1",
- "world_draws": 18
+ "world_draws": 22
 }

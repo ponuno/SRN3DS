@@ -511,6 +511,14 @@ int d9_pica_vs_declare(const D9PicaVsProgram *program, const D9Decl *decl,
             int color_alias = attr->attr == D9_PICA_VS_ATTR_COLOR &&
                               attr->decl_type == D9_DECL_UBYTE4N &&
                               found->type == D9_DECL_COLOR;
+            /* A menu declaration may carry COLOR0 as FLOAT3/FLOAT4 (measured:
+             * the 3D menu fog shader declares FLOAT3 with the same plan).
+             * The packed fetch reads the decoded float4 (missing alpha is the
+             * D3D default 1), so the loader switches to FLOAT format below. */
+            int color_float = program->bone_rows == 0 &&
+                              attr->attr == D9_PICA_VS_ATTR_COLOR &&
+                              (found->type == D9_DECL_FLOAT3 ||
+                               found->type == D9_DECL_FLOAT4);
             /* The GFx menu declarations are not the skin contract: position
              * and texcoord may be declared FLOAT1..4 as long as they carry
              * the components the emitted program reads.  Integers other than
@@ -519,7 +527,7 @@ int d9_pica_vs_declare(const D9PicaVsProgram *program, const D9Decl *decl,
                              (attr->attr == D9_PICA_VS_ATTR_POSITION ||
                               attr->attr == D9_PICA_VS_ATTR_TEXCOORD) &&
                              decl_type_components(found->type) >= attr->components;
-            if (!color_alias && !menu_float) {
+            if (!color_alias && !color_float && !menu_float) {
                 if (why && why_size)
                     snprintf(why, why_size,
                              "plan %s: %s element type %u != required %u",
@@ -536,12 +544,19 @@ int d9_pica_vs_declare(const D9PicaVsProgram *program, const D9Decl *decl,
             return -1;
         }
         if (decl_type_components(found->type) < attr->components) {
-            if (why && why_size)
-                snprintf(why, why_size,
-                         "plan %s: %s supplies %u component(s), shader loads %u",
-                         program->id, want,
-                         decl_type_components(found->type), attr->components);
-            return -1;
+            /* A FLOAT3 colour supplies rgb and leaves the D3D default alpha
+             * of 1; the decoded source is already a float4. */
+            int color_fill = program->bone_rows == 0 &&
+                             attr->attr == D9_PICA_VS_ATTR_COLOR &&
+                             decl_type_components(found->type) == 3u;
+            if (!color_fill) {
+                if (why && why_size)
+                    snprintf(why, why_size,
+                             "plan %s: %s supplies %u component(s), shader loads %u",
+                             program->id, want,
+                             decl_type_components(found->type), attr->components);
+                return -1;
+            }
         }
         D9PicaVsLoader *loader = &out->loader[out->count++];
         loader->attr = attr->attr;
@@ -549,6 +564,9 @@ int d9_pica_vs_declare(const D9PicaVsProgram *program, const D9Decl *decl,
         loader->offset = found->offset;
         loader->components = attr->components;
         loader->format = attr->format;
+        if (program->bone_rows == 0 && attr->attr == D9_PICA_VS_ATTR_COLOR &&
+            (found->type == D9_DECL_FLOAT3 || found->type == D9_DECL_FLOAT4))
+            loader->format = D9_PICA_VS_FMT_FLOAT;
         loader->reg = attr->reg;
         loader->usage_index = attr->usage_index;
         loader->decl_type = found->type;
@@ -653,6 +671,31 @@ int d9_pica_vs_bank_ready(const D9PicaVsBank *bank, const uint32_t *mask,
     return 0;
 }
 
+/* Declared menu-3D approximations: every emitted value is present, but a D3D
+ * varying semantic moved (a second colour is packed into a spare texcoord,
+ * or texcoord5 uses the texcoord1 slot).  Enabling these rows is a measured
+ * decision, not parity: the menu draw that needed them pairs them with a PS
+ * that reads only position/texcoord0/color0 (see docs/HANDOFF_NEXT.md). */
+static const struct {
+    const char *id;
+    const char *why;
+} d9_pica_vs_approx_rows[] = {
+    {"lit.vs.19a5aa4f", "texcoord5->texcoord1, color1->texcoord2 packed"},
+    {"lit.vs.9ed41037", "texcoord5->texcoord1, color1->color"},
+    {"lit.vs.d6017dc6", "texcoord5->texcoord1, color1->texcoord2 packed"},
+    {"lit.vs.20d17633", "exact 4-output contract"},
+};
+
+const char *d9_pica_vs_approximation(const D9PicaVsProgram *program) {
+    if (!program || !program->id) return NULL;
+    for (unsigned i = 0;
+         i < sizeof d9_pica_vs_approx_rows / sizeof d9_pica_vs_approx_rows[0];
+         ++i)
+        if (!strcmp(program->id, d9_pica_vs_approx_rows[i].id))
+            return d9_pica_vs_approx_rows[i].why;
+    return NULL;
+}
+
 int d9_pica_vs_gate(const D9PicaVsProgram *program, const D9Decl *decl,
                     int backend_available, const uint32_t *mask, unsigned words,
                     D9PicaVsDecl *out_decl, D9PicaVsBank *out_bank,
@@ -730,6 +773,23 @@ int d9_pica_vs_gate(const D9PicaVsProgram *program, const D9Decl *decl,
                      "PICA VS %s: backend has no draw_pica_vs callback; "
                      "the vertex stream cannot be submitted", program->id);
         return -1;
+    }
+    {
+        const char *approx = d9_pica_vs_approximation(program);
+        if (approx) {
+            static const char *logged[8];
+            static unsigned logged_count;
+            unsigned i;
+            for (i = 0; i < logged_count; ++i)
+                if (logged[i] == program->id) break;
+            if (i == logged_count && logged_count < 8u) {
+                logged[logged_count++] = program->id;
+                fprintf(stderr,
+                        "[d3d9] PICA VS %s: declared approximation: %s "
+                        "(the paired pixel plan must read the moved varying)\n",
+                        program->id, approx);
+            }
+        }
     }
     return 0;
 }

@@ -59,8 +59,8 @@ static void skin_decl(D9Decl *decl, unsigned index_type) {
 }
 
 int main(void) {
-    CHECK(d9_pica_vs_count() == 38,
-          "three skin + five GFx menu + sixteen BSA UI + six contract + "
+    CHECK(d9_pica_vs_count() == 42,
+          "three skin + five GFx menu + sixteen BSA UI + ten contract + "
           "six blit + two wide programs");
 
     for (unsigned i = 0; i < d9_pica_vs_count(); ++i) {

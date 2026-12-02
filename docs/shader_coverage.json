@@ -68,8 +68,8 @@
    "owner": "sm3-agent-lighting",
    "chunks": 7459,
    "unique_hashes": 4991,
-   "translated": 4962,
-   "draw_enabled": 7,
+   "translated": 4958,
+   "draw_enabled": 11,
    "refused": 22,
    "contract_only": 0,
    "refused_classes": {
@@ -95,8 +95,8 @@
   }
  },
  "total": {
-  "translated": 6542,
-  "draw-enabled": 95,
+  "translated": 6538,
+  "draw-enabled": 99,
   "refused": 22,
   "chunks": 10475,
   "unique_hashes": 6659
