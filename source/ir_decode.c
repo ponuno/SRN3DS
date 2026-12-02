@@ -998,8 +998,10 @@ static void evac_free(void *p) {
 
 static void ctl_reset(void) {
     unsigned active = 0;
-    for (IrExecCtl *c = g_ctl_active; c; c = c->next) {
+    for (IrExecCtl *c = g_ctl_active, *n; c; c = n) {
+        n = c->next;
         if (c->evac) evac_free(c->evac);
+        if (c->heap) evac_free(c);
         ++active;
     }
     g_ctl_free = g_ctl_active = NULL;
@@ -1035,10 +1037,12 @@ static int ctl_is_stale(const IrExecCtl *c) {
     return 1;
 }
 static IrExecCtl *ctl_reclaim_stale(void) {
-    for (IrExecCtl *c = g_ctl_active; c; c = c->next) {
+    for (IrExecCtl *c = g_ctl_active, *n; c; c = n) {
+        n = c->next;
         if (!ctl_is_stale(c)) continue;
         if (c->evac) { evac_free(c->evac); c->evac = NULL; }
         ctl_unlink(c);
+        if (c->heap) { evac_free(c); continue; }
         return c;
     }
     return NULL;
@@ -1059,10 +1063,13 @@ IrExecCtl *n3ds_ir_ctl_acquire(void) {
         return c;
     }
     /* Deep guest recursion or many blocked workers can exhaust the fixed pool.
-     * A heap control keeps those executions evacuated too; only a real malloc
-     * failure marks the run untracked and disables evacuation. */
-    c = (IrExecCtl *)calloc(1, sizeof *c);
+     * A dynamic control keeps those executions evacuated too; only a real
+     * allocation failure marks the run untracked and disables evacuation.  On
+     * device it comes from the linear heap so a full newlib does not disable
+     * evacuation. */
+    c = (IrExecCtl *)evac_alloc(sizeof *c);
     if (!c) { ++g_skip_pool; return NULL; }
+    memset(c, 0, sizeof *c);
     c->heap = 1;
     return c;
 }
@@ -1110,7 +1117,7 @@ void n3ds_ir_ctl_leave(IrExecCtl *c) {
     }
     ctl_unlink(c);
     if (c->heap) {
-        free(c);
+        evac_free(c);
         return;
     }
     c->next = g_ctl_free;
