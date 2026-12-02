@@ -2307,8 +2307,24 @@ The new check at the 8/16 MiB steps:
 
 `sp8=4` is the diagnostic's **frame pointer** mod 8, not the guest-context SP;
 all invariant flags are 1 and the aggregates are sane (`slab_backed=2375680`
-at 8 MiB, `9850880` at 16 MiB; `meta=3784491/3850091`). The 40 MiB+ steps and
-the cell/fault are pending.
+at 8 MiB, `9850880` at 16 MiB; `meta=3784491/3850091`).
+
+`release h=504 count=1 thread=9 caller=00a59851` at t=9755ms. The first
+periodic `mem tag=frame frame=70000` is **sane** (no garbage aggregates):
+
+```text
+guest_used=38018155 guest_peak=39648363 newlib_used=79399280
+newlib_free=3040912 newlib_arena=82440192 irc_bytes=1706888
+irdec_bytes=19922944 bsa_resident=1769236 bsa_archives=9
+tex_guest=1576840 tex_gpu=7452928 tex_store_released=1485628
+tex_store_reallocs=7 tex_store_realloc_nondiscard=7
+d3d9_obj_live=1385 linear_fail_n=0 swap=1 swap_compressed=20017704
+swap_ratio_pct=219
+```
+
+`cellprobe frame=70500` is still `cell=0 ws=0 inload=1`; `Present
+frame=70500 draws=140997 refused=0`; io=43.1 MiB. The 40 MiB+ map step and the
+gate/cell are pending.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
