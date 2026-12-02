@@ -93,6 +93,68 @@ profile budget.  The 3e9-step run reaches the cell gate
 (`RiverwoodSleepingGiantIn`), fires `004352d0`, and presents 4,700 frames in
 ~212 s with no fault.  The later long run was stopped at 70.9 s / frame 1000
 when the device budget run started; that stop is not a host result.
+## Continuation 2026-12-02 17:40: budget-128 cell hits newlib again; pool-backed swap pages
+
+With the D3D9 budget at 128, the cell gets past the old D3D null but faults at
+frame 99177 on host backing, then on `addr=4` at `eip=00f537f0`:
+
+```
+newlib_used=98,512,952  newlib_free=2,019,272  arena=100,532,224
+guest_used=58,322,027   guest_peak=58,350,699
+irdec=4,980,736 (arena 4,194,304 + slots 786,432), retired=0, evac_events=61
+swap_compressed=33,553,124  swap_blob_linear=8,388,527/8,388,608
+swap_tab=524,288  swap_tab_linear=0
+tex_guest=16,144,696  tex_gpu=15,724,800
+irc=1,711,992  bsa=1,769,236  d3d9_obj_table=1,802,240  d3d9_device=1,453,128
+```
+
+Exact guest split from the fault `[guest] map` dump:
+`58,322,027 = backed 48,394,240 + slab meta 4,807,787 + regions 5,120,000`.
+
+Exact newlib items that can be attributed from the tag:
+
+| item | bytes |
+|---|---:|
+| swap blobs in newlib (`33,553,124 - 8,388,527`) | 25,164,597 |
+| swap table (`tab_linear=0`) | 524,288 |
+| IR decode arena + slots | 4,980,736 |
+| IRC container (index + cache) | 1,711,992 |
+| BSA resident (index + page cache) | 1,769,236 |
+| texture guest store | 16,144,696 |
+| D3D9 object table | 1,802,240 |
+| D3D9 device | 1,453,128 |
+| guest slab metadata | 4,807,787 |
+| guest regions (thread stacks/TEB/TLS) | 5,120,000 |
+| **sum** | **63,478,700** |
+
+`98,512,952 - 63,478,700 = 35,034,252` remains for guest slab pages still
+backed by newlib, host thread stacks (256 KiB each), allocator overhead and
+unlisted allocations.  The tag does not print page-pool occupancy, so it
+cannot split that residual exactly; with the 22 regions mostly thread stacks
+and ~5 MiB of host stacks, roughly 30 MB is newlib guest pages and the 32 MiB
+pool holds ~18 MB (about 13-14 MiB free).  That estimate is why the chosen
+lever is the pool, not linear headroom.
+
+Options considered:
+
+| lever | expected newlib saving | risk |
+|---|---:|---|
+| swap blobs linear 8 -> 16/24 MiB (`N3DS_SWAP_LINEAR_MB`) | <= ~5.8 MiB: only ~7.9 MiB linear is free and blob placement keeps a 2 MiB reserve | uses the same linear headroom as texture upload staging; a large `linearAlloc` upload can fail |
+| shrink guest pool 32 -> 24 MiB | ~0: frees 8 MiB linear for blobs but moves 8 MiB of guest pages back to newlib | strictly worse fragmentation; reject |
+| TEX_GUEST 16 -> 12 MiB | ~4 MiB | already in the running device test; not duplicated |
+| **route anonymous swap blocks through the already-reserved guest page pool** | **up to ~13 MiB at this point** (pool free bound; every new/restored page keeps 4 KiB out of newlib) | pool is shared with file pages/bridges, but evictable anon pages return to it; fallback is unchanged calloc |
+
+Implemented: `guest_swap_block()` now calls `guest_page_block()`, which takes a
+4 KiB block from the pool installed by `guest_set_page_pool()` and falls back
+to `calloc`; `guest_swap_recycle`, `guest_swap_disable` and
+`guest_slab_release` return such blocks through `guest_page_block_free` /
+`page_block_free` instead of `free()`.  No cfg key changes; the 32 MiB pool is
+already reserved, so this spends pool free pages rather than linear free bytes.
+
+Host `guest_swap_smoke`: 2048/2048 anonymous pages come from the pool across an
+evict/restore cycle, i.e. **8,388,608 B kept out of newlib**; byte-exact
+restore, budget refusal and ASan all pass.
+
 ## Continuation 2026-12-02 15:20: cell fault is now a null deref, not memory
 
 `dec02w` (pinned-block IR evacuation, HEAD `38201f0`) met every evac target and

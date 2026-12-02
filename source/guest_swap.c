@@ -320,7 +320,7 @@ void guest_swap_disable(GuestMemory *m) {
         free(w->tab);
     }
     if (w->pool) {
-        for (uint32_t i = 0; i < w->pool_n; ++i) free(w->pool[i]);
+        for (uint32_t i = 0; i < w->pool_n; ++i) guest_page_block_free(w->pool[i]);
         free(w->pool);
     }
     free(w->lz4);
@@ -367,7 +367,10 @@ static int pool_contains(const struct GuestSwap *w, const uint8_t *p) {
 uint8_t *guest_swap_block(GuestMemory *m) {
     struct GuestSwap *w = m && m->swap ? (struct GuestSwap *)m->swap : NULL;
     if (w && w->pool_n) return w->pool[--w->pool_n];
-    return (uint8_t *)calloc(1, SWAP_PAGE);
+    /* Prefer the guest page pool (linear heap on device).  Anonymous pages are
+     * the bulk of guest backing; drawing their blocks from already-reserved
+     * pool memory keeps that payload out of newlib, which is the wall. */
+    return guest_page_block();
 }
 
 void guest_swap_recycle(GuestMemory *m, uint8_t *block) {
@@ -380,7 +383,7 @@ void guest_swap_recycle(GuestMemory *m, uint8_t *block) {
         return;
     }
     if (w && w->pool_n < w->pool_cap) { w->pool[w->pool_n++] = block; return; }
-    free(block);
+    guest_page_block_free(block);
 }
 
 /* ---- compressed store ----------------------------------------------------- */

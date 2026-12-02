@@ -784,6 +784,17 @@ static void page_block_free(void *ptr, size_t bytes) {
     if (guest_pool_owns(ptr)) { guest_pool_free(ptr, bytes); return; }
     free(ptr);
 }
+uint8_t *guest_page_block(void) {
+    uint8_t *p = guest_pool_alloc(GUEST_PAGE_SIZE);
+    if (p) {
+        memset(p, 0, GUEST_PAGE_SIZE);
+        return p;
+    }
+    return (uint8_t *)calloc(1, GUEST_PAGE_SIZE);
+}
+void guest_page_block_free(uint8_t *block) {
+    page_block_free(block, GUEST_PAGE_SIZE);
+}
 static int page_back(GuestMemory *m, GuestSlab *s, uint32_t p) {
     if (!s || !slab_ptr_valid(m, s)) {
         back_nomem_log(m, "invalid-slab", s, p);
@@ -1165,7 +1176,7 @@ int guest_slab_release(GuestMemory *m, uint32_t base) {
             for (unsigned k=0; k<r->count; ++k) {
                 uint32_t bytes = r->allocs[k].bytes;
                 uint32_t covered = r->allocs[k].count;
-                free(r->allocs[k].ptr);
+                page_block_free(r->allocs[k].ptr, bytes);
                 m->slab_backed = bytes <= m->slab_backed ? m->slab_backed - bytes : 0;
                 m->used = bytes <= m->used ? m->used - bytes : 0;
                 (void)covered;

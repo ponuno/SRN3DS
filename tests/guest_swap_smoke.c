@@ -227,6 +227,49 @@ int main(void) {
         guest_destroy(&c);
     }
 
+    /* ---- anonymous swap pages use the guest page pool ------------------- */
+    /* The 32 MiB device pool is installed from linear memory.  Anonymous
+     * (swap-enabled) pages used to bypass it with calloc, which is why newlib
+     * backed tens of MiB of guest pages while the pool sat mostly free.  This
+     * proves the blocks now come from the pool and survive an evict/restore. */
+    {
+        const size_t pool_pages = 2048u;              /* 8 MiB */
+        const size_t pool_bytes = pool_pages * PSIZE;
+        uint8_t *pool = (uint8_t *)malloc(pool_bytes);
+        CHECK(pool != NULL);
+        guest_set_page_pool(pool, pool_bytes);
+
+        GuestMemory pm;
+        CHECK(slab_setup(&pm, pool_pages, 64u << 20) == 0);
+        CHECK(guest_swap_enable(&pm, 8u << 20, 1024u * PSIZE) == 0);
+        for (unsigned p = 0; p < pool_pages; ++p) {
+            fill_pattern(page, p, 11);
+            CHECK(guest_write(&pm, BASE + p * PSIZE, page, PSIZE) == 0);
+        }
+        guest_swap_safe_point(&pm);
+        guest_swap_stats(&pm, &st);
+        CHECK(st.pages_out >= 512);
+        for (unsigned p = 0; p < pool_pages; ++p) {
+            fill_pattern(page, p, 11);
+            CHECK(guest_read(&pm, BASE + p * PSIZE, back, PSIZE) == 0);
+            CHECK(memcmp(page, back, PSIZE) == 0);
+        }
+        unsigned in_pool = 0;
+        for (unsigned p = 0; p < pool_pages; ++p) {
+            uint8_t *q = (uint8_t *)guest_ptr(&pm, BASE + p * PSIZE, 1);
+            CHECK(q != NULL);
+            if (q >= pool && q < pool + pool_bytes) ++in_pool;
+        }
+        CHECK(in_pool == pool_pages);
+        printf("guest_swap_smoke: %u/%u anon pages from pool (%llu B off newlib)\n",
+               in_pool, (unsigned)pool_pages,
+               (unsigned long long)((uint64_t)in_pool * PSIZE));
+        guest_swap_disable(&pm);
+        guest_destroy(&pm);
+        guest_set_page_pool(NULL, 0);
+        free(pool);
+    }
+
     printf("guest_swap_smoke: PASS\n");
     return 0;
 }

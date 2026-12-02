@@ -152,6 +152,12 @@ const char *guest_fault_text(const GuestMemory *m);
  * 178 MiB region has free space.  Pages and bridges are served from this pool
  * first when it is installed. */
 void guest_set_page_pool(void *base, size_t bytes);
+/* A single 4 KiB backing block: prefers the linear page pool (installed by
+ * guest_set_page_pool), falls back to calloc.  guest_page_block_free returns it
+ * to the same pool.  Anonymous swap pages use these so the reserved pool backs
+ * resident guest pages instead of only file pages/bridges. */
+uint8_t *guest_page_block(void);
+void guest_page_block_free(uint8_t *block);
 /* Diagnostic: per-slab resident/backed pages and allocation shape at an OOM. */
 void guest_dump_slab_map(struct GuestMemory *m, FILE *f);
 typedef struct {
