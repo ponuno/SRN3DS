@@ -2173,6 +2173,12 @@ active: `bsa_dec02q_riverwood_memstats_14400`, 14,400 s. No results yet.
 so the installed cell-run artifact already contains the menu follow-up.  No
 duplicate CIA was packaged; `dec02p` remains the separate 3D-fog-only artifact.
 
+Host repack note: repackaging the recorded ELF `78b8baea…` produced
+`E:\cia_menu\Skyrim_N3DS_tesv_96x48_dec02q.cia` (1,811,392 B, SHA-256
+`c6a61352433e445f3d33b3f76b3e58f8413e2f9a3685c789c775a10195a6c6a4`).  Makerom
+output is not byte-deterministic, so that differs from the installed CIA
+`6e204ea6…`; the installed app `27690de3.app` is unchanged.
+
 ### What changed against earlier runs
 
 | run | renderer gate | StartMenu | Present/draw | first fault/exit |
