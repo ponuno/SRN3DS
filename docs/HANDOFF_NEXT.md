@@ -188,6 +188,87 @@ N3DS_MEM_EVERY=2000
 
 Not installed and not run.  No cell or memory claim.
 
+## Continuation 2026-12-02 19:05: garbage VB vtable at 0xceb2c0 - lock window over the heap
+
+The TEX_GUEST=12M/budget-128 run passed the backing OOM (newlib free 9.17 MB)
+and faulted locking a vertex buffer:
+
+```
+regs eax=00000000 ... ecx=ab68e20b ... eip=00ceb2c0
+unmapped addr=ab68e237  (ecx+0x2c)
+caller: 0xce46f8..0xce470b, return 0xce4710
+```
+
+Static trace: `0xce46f8` loads `arg1 = [descriptor+8]`, then calls the
+`0xceb2c0` bridge, which does `eax=[esp+8]`, `ecx=[eax]` (vtable),
+`eax=[ecx+0x2c]` (Lock).  `create_vb` writes `*out=0` before every failure and
+returns `out = 0x50002000 + index*16`, whose first word is
+`0x50000000 + kind*0x200`.  A failed create therefore produces a null lock
+(the host 32/128 behaviour: `*out=0`, rc=-2), not a garbage vtable.  A garbage
+vtable means the descriptor or the COM stub was overwritten, not that
+`CreateVertexBuffer` left `*out` uninitialized.
+
+Found in the shim: `lock_addr(o) = 0x31000000 + object_index * 4 MiB`.
+Object indices 60..123 therefore map their guest lock window inside the
+`0x40000000` heap slab; index 76 is `0x44000000-0x443fffff`, and the fault
+run's first backing-OOM page was `0x4438d780` inside exactly that window.
+`guest_map()` checks regions but not slabs, so a large texture lock there
+replaced live heap pages for the duration of the lock; descriptor writes were
+then lost or read back as texture/vertex bytes.  With 1609 live objects and
+the budget-128/TEX12 run, those window indices are reachable.  This is more
+consistent with the garbage vtable than swap corruption: the COM object table
+(`0x50000000`) and lock windows are `guest_map` regions, not swapped slabs,
+and the pool lever has no path that frees or aliases region memory.
+
+Fix: 60 lock slots below the heap (`0x31000000..0x3EFFFFFF`), allocated from a
+free list.  `lock_buffer`, `lock_texture`, cube/volume/surface locks and
+`unlock` all use `lock_map`/`lock_unmap`; `destroy_obj` releases a leaked
+window; exhaustion returns `D3DERR_OUTOFMEMORY` instead of corrupting memory.
+
+Host evidence: `gfxmesh_com` creates 80 VBs and locks each; every returned
+address is below `0x40000000` and is readable/writable.  Under the old
+formula object 76 would return `0x44000000` and fail the test.  `color_com`
+and `d3d9_scene_release` pass; `device_reset` fails at line 257 on this HEAD
+with or without the change (pre-existing refcount failure, stashed A/B).
+
+### dec02z: free-list lock windows (packaged, not installed)
+
+`dec02z` is built from HEAD `aa4b093` (includes `eefb93e`, the pool-backed swap
+lever and this lock fix) with the dec02x pipeline (`live_arm_check2\gen`,
+96x48, `TESV_ARM_STEPS=2000000000`):
+
+* CIA `E:\cia_menu\Skyrim_N3DS_tesv_96x48_dec02z.cia`, 1,820,608 B,
+  SHA-256 `38908a08949dead79731c8387cdf38344beaabd4e5b8d55746b65a3c169f163d`
+* ELF `dist\Skyrim_N3DS_tesv_dec02z\Skyrim_N3DS_tesv_dec02z.elf`,
+  14,837,680 B, SHA-256
+  `6dd589c99e09fe98afd66e01498513bb35cfb182a886bb13c58c6b43aa0f70d9`
+* 3DSX 4,273,764 B, SHA-256
+  `ac236702dd189b678f029822c0a02ac16e9a762760b5633df4e37a85f8c8726e`;
+  build source hash `6ad4155846e7e407b85f6c51a1b0ad5cd8d50a51af6bc31dbe1cc21e424ac4ac`.
+* ELF contains `irdec_evac_events`, `swap_blob_linear_bytes`,
+  `guest_page_block`.  No new cfg key.
+
+Cfg for the next cell run (budget file stays 128; keep the TEX setting of the
+run being continued):
+
+```
+# sdmc:/Skyrim/tesv_d3d9_budget.txt: 128
+N3DS_SWAP=1
+N3DS_SWAP_BUDGET_MB=32
+N3DS_GUEST_TARGET_MB=12
+N3DS_SWAP_LINEAR_MB=8
+N3DS_TEX_GUEST_LIMIT=12M   # 16M if the TEX12M run is abandoned
+N3DS_TEX_GPU_LIMIT=16M
+N3DS_TEX_RELEASE_MANAGED_STORE=1
+N3DS_IR_CACHE_MB=4
+N3DS_MEM_EVERY=2000
+```
+
+If `0xceb2c0` persists on dec02z, keep `TESV_FAULT_REGS=1`, `N3DS_PC_RING=1`,
+`N3DS_PC_HIST=1` and add one targeted diagnostic: on the first VB/IB lock,
+print the COM guest address, its `[guest]` vtable word, the owning slab/region
+and the lock window.  Do not change budget/TEX/swap in the same run.
+
 ## Continuation 2026-12-02 15:20: cell fault is now a null deref, not memory
 
 `dec02w` (pinned-block IR evacuation, HEAD `38201f0`) met every evac target and
