@@ -3404,3 +3404,24 @@ is false and the shapes drawn with it are refused (382 named lines).  The next
 renderer step is either to certify that VS member on the CPU texgen path (and
 source c4/c5, which the engine does not upload via SetVertexShaderConstantF)
 or to fall back to the vertex TEXCOORD0 for those shapes.
+
+### Where the last menu.generic.vs refusal lives
+
+`vs_cpu_safe()` in `source/d3d9_menu_shader_runtime.c` certifies the menu VS
+member.  It expects the four position writes (dp4 with c0..c3, one component
+each) and for texcoords exactly one of:
+
+* `mov oT0.xy, vTEXCOORD` (passthrough), or
+* two dp4 writes to `oT0` with c4/c5 (GFx texgen, rows 0x3).
+
+The refused member (`menu.generic.vs`, `backend_cpu_safe=0`, 382 named lines)
+does not match that shape; `menu_vs_state()` then refuses the draw with
+"member is not the fixed CPU transform".  The c4/c5 note ("never uploaded,
+D3D9 default zeros give texcoord0=(0,0)") is only a logged observation on the
+texgen path (`constants_mask=0xf`) and is not itself the refusal.
+
+Next renderer step: extend `vs_cpu_safe()` to the member's actual texcoord
+write shape (likely dp4 into a temp followed by a mov, or c4/c5 rows written
+separately), or bind the vertex TEXCOORD0 as the fallback UV.  Until then the
+shapes drawn with that VS member are refused and the frame stays black behind
+the working text/plan draws.
