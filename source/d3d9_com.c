@@ -2584,10 +2584,16 @@ static uint32_t present_common(CPU *c){
      * frame, so N3DS_MEM_EVERY produces the periodic breakdown curve even
      * before any 3D scene runs. */
     mem_stats_frame();
-    if(g.frame_no<=3u||(g.frame_no%100u)==0u)
+    if(g.frame_no<=3u||(g.frame_no%100u)==0u){
         fprintf(stderr,"[d3d9] Present: frame=%u draws=%u refused=%u tries=%u rc=0x%lx\n",
                 g.frame_no,g.draw_calls,g.draw_refusals,g.draw_attempts,
                 (unsigned long)hr(rc));
+        if(getenv("TESV_D3D9_BUDGET_TRACE")){
+            size_t used=d9_memory_used(g.device);
+            size_t avail=d9_available_texture_mem(g.device);
+            fprintf(stderr,"[d3d9] budget used=%zu limit=%zu\n",used,used+avail);
+        }
+    }
     present_menu_state(g.frame_no);
     present_cell_probe(g.frame_no);
 #if D9_CAPTURE_HOOK

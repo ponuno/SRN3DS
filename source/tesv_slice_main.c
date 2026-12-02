@@ -1106,7 +1106,10 @@ int main(int argc, char **argv) {
     size_t budget = argc > 4 ? (size_t)strtoull(argv[4], NULL, 0)
                              : mem_stats_guest_budget(TESV_HEAP_MIB, TESV_RESERVE_MIB);
     if (budget < (28u << 20)) budget = 28u << 20;
-    if (budget > (256u << 20)) budget = 256u << 20;
+    /* Host experiments may raise the guest backing budget to 1 GiB to separate
+     * a host-only allocation wall from the device's 96 MiB OS heap area.  The
+     * device path does not use argv; it takes the measured profile budget. */
+    if (budget > (1024u << 20)) budget = 1024u << 20;
     fprintf(stderr, "[mem] profile %ux%u MiB guest_budget=%llu MiB\n",
             TESV_HEAP_MIB, TESV_LINEAR_MIB, (unsigned long long)(budget >> 20));
     if ((argc > 5 && !strcmp(argv[5], "memprobe")) || getenv("TESV_MEMPROBE")) {

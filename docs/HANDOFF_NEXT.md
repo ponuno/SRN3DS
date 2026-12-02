@@ -3,6 +3,64 @@
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
+## Continuation 2026-12-02: fast host cell harness - D3D9 budget isolation
+
+### Measured: the host `0xceb2c0` null is the D3D9 resource budget
+
+The host null dereference at `0xceb2c0` (device tree, guest 512 MiB) is caused
+by the null-backend D3D9 resource budget, not the engine's guest heap.
+
+* `TESV_D3D9_BUDGET_MB=32`: reaches the budget wall, a vertex/index buffer
+  creation returns `-2`, and the engine dereferences the null descriptor.
+* `TESV_D3D9_BUDGET_MB=128`: still faults at `0xceb2c0`.  The last wall is
+  `used=134,217,228 / 134,217,728`; 154 `budget trim` calls, 177
+  `tex_trims`, 87 `tex_trim_evictions`, 348 `CreateTexture` log lines.  The
+  sampled `used` is monotonic from 128,862,940 to 134,217,676 with **zero**
+  decreases; the trim candidate set is empty, so eviction cannot recover it.
+* `TESV_D3D9_BUDGET_MB=512` + guest 512 MiB: **no fault** at 3e9 steps.
+  211.6 s wall, frame 4700, `004352d0` fired at virtual t=202.833 ms.
+  D3D9 budget peak was only **45,477,764 / 536,870,912** bytes, with **0**
+  budget trims and **0** `[buf]` overruns.  The 50 traced samples rise from
+  37,452,756 to 45,477,764 and never decrease.  Guest used was ~96.9 MB at
+  frame 4500; newlib fields are host-zero.  This is evidence that the
+  `0xceb2c0` fault was a host-only D3D budget artifact.  The device-site
+  `0x00ce0110` fault is not proven to have the same cause.
+
+The device has the same one-line knob: `sdmc:/Skyrim/tesv_d3d9_budget.txt`
+currently contains `32` and is read at startup into `TESV_D3D9_BUDGET_MB`.
+Changing it to `128`/`512` is a device experiment, not a host claim.
+
+### Disk-contention caveat
+
+Do **not** run a host cell replay and an Azahar device boot at the same time on
+this host.  Both read the same multi-GB BSAs on `E:`, and the concurrent host
+scan made the device boot pathologically slow (no Present for ~10 min).  Run
+them sequentially, or accept that the device timing is invalid.
+
+### Fast device-tree replay command
+
+The reusable runner is `tools/run_cell_probe_budget.ps1`.  It keeps the
+devlike probe set, exposes the guest budget and D3D9 budget, and can print
+`d3d9_memory_used` at each Present with `TESV_D3D9_BUDGET_TRACE=1`:
+
+```powershell
+tools\run_cell_probe_budget.ps1 `
+  -RunDir E:\Skyrim_N3DS_build\host_budget_trace2\run_tesv_slice_18400 `
+  -TesvExe E:\azahar_sd\Skyrim_riverwood\TESV.exe `
+  -TesvRoot E:\azahar_sd\Skyrim_riverwood `
+  -Budget 536870912 -Steps 3000000000 `
+  -D3d9BudgetMB 512 `
+  -IrcPath E:\azahar_sd\Skyrim_riverwood\ir\tesv.irc `
+  -MaxSec 1800 -SetEnv TESV_D3D9_BUDGET_TRACE=1 `
+  -Log C:\path\to\cell_run
+```
+
+The `tesv_slice.exe` argv guest budget is now capped at 1 GiB for host
+experiments (previously 256 MiB); the device path still uses the measured
+profile budget.  The 3e9-step run reaches the cell gate
+(`RiverwoodSleepingGiantIn`), fires `004352d0`, and presents 4,700 frames in
+~212 s with no fault.  The later long run was stopped at 70.9 s / frame 1000
+when the device budget run started; that stop is not a host result.
 ## Continuation 2026-12-02 15:20: cell fault is now a null deref, not memory
 
 `dec02w` (pinned-block IR evacuation, HEAD `38201f0`) met every evac target and
