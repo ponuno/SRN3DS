@@ -3819,3 +3819,30 @@ Next experiment: same tree/CIA with `N3DS_SWAP=0`, `TEX_GUEST=8M`,
 `TEX_GPU=8M` - one variable (swap) - to see whether the cell probe persists
 and whether the OOM/garbage disappears.  `dec02p` (96x48, VS fog fix, commit
 2793602) is being packaged for the post-cell 3D-menu visual test.
+
+### Runtime memory: the COM object table was 10.94 MiB of the gap (e8954bb)
+
+The ~59 MiB `newlib_used - guest_used` gap is now attributed (ILP32 layout of
+the real TUs).  The largest single item was not in any mem-tag field: the COM
+object table, 8192 lifetime slots x 1620 B `Obj` = 13,271,040 B.  Every slot
+carried shader-only state (`D9TevProgram tev`, `D9MenuShaderMatch menu`,
+`menu_backend_why[224]`) and a 16-entry private-data array.
+
+`Obj` is now 220 B (896 B side object only for VS/PS; private data on first
+`SetPrivateData`): 8192 slots cost 1,802,240 B, saving **11,468,800 B =
+10.94 MiB**, minus ~896 B per shader object.  `_Static_assert(sizeof(Obj)<=256)`
+on 32-bit; ARM ELF shows `calloc(8192,220)`.
+
+Also measured (ILP32): `D9Device` 1,440,840 B; IR decode 9,961,472; IRC index
+1,477,176 (matches the device `irc_bytes`); slab metadata 3,850,091 at init;
+BSA index ~1.4 MiB + 288 KiB page cache; BSA range cache cap 8 MiB; D3DX
+surface shadows <=8 MiB; stream off on device.
+
+New `mem tag=` fields: `d3d9_obj_table`, `d3d9_obj_slot`, `d3d9_obj_live`,
+`d3d9_device`, `d3d9_surface`.
+
+Prediction (structure sizes, not a device result): init `newlib_used`
+30.22 MB -> ~19.3 MB on the next device build.  Texture policy (raise
+TEX_GPU_LIMIT / drop MANAGED CPU stores after publish) waits for the
+cell-fault `mem tag=` with `tex_guest/tex_gpu/swap_compressed/bsa_range_cache/
+d3d9_surface`.
