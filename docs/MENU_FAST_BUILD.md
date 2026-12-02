@@ -282,6 +282,7 @@ unresolved-import list), not a menu frame. The harness result is not used here.
 | dec02o (HEAD afa931f, 96x48 menu-VS dump) | 1,807,296 B, SHA-256 `6f4e75947bc36c8b78fe4a99d97fb1cec9f23d04c5639f91d66f413cfa97ff7f` | not installed | ELF 14,713,876 B, SHA-256 `2bc1d925f42d2f5a9b18fd2af4686115ab2fb4a737a9fddc69a98ae37dabe9f1`; built 05:11:59; source `15dd16ad…`; defines `96x48`; ELF contains `[menu-vs] unsafe`; kept packaged while the Riverwood run is active |
 | dec02q (HEAD 5f1bef9, 96x48 mem stats) | 1,811,392 B, SHA-256 `6e204ea64279a5e54dc48a5507b98ee6aaec9f94443230241eab5813fef9c8f5` | `27690de3.app`, 1,764,352 B, SHA-256 `d0a0d228c5e3b60359f7a976fcf5da529262d28ac6829fece83e672d06151602` | ELF 14,730,404 B, SHA-256 `78b8baea9d67de890e0161b66074d13f599abcc6de2e77774ba96bbdd2b5655f`; built 06:46:43; source `68e1f527…`; defines `96x48`; ELF has `N3DS_MEM_EVERY` + `[guest] map slab_backed=` |
 | dec02s (HEAD 18a454e, 96x48 220 B COM slots) | 1,813,440 B, SHA-256 `841f26e94c5cbd52bf27ef9e43e21d8127c7262ba4d6ab266b1cbec79422b5e6` | `2e2c482c.app`, 1,783,808 B, SHA-256 `3c33e7ad1a01078ba15d41bda4f45b32b95631c9919339fd69063c44e3e4eeed` | ELF 14,744,064 B, SHA-256 `60900cc4bdbcd060f1abf60c33908e814368444173c2a917d945e02343e7a2d8`; built 07:21:38; source `02b75dbd…`; defines `96x48`; ELF has `d3d9_obj_table=` + split map |
+| dec02t (HEAD 16657c6, 96x48 SP fix + tex release) | 1,814,976 B, SHA-256 `ef9e2b2dc37f2585b6a45e1a7845f8e17aaf97d2c6987201b906980cb294016e` | `77ea4374.app`, 1,785,344 B, SHA-256 `469d6c5bded730da975df3c3256c3e4bfab3ef8f1818a30dca5a31fe48c5bd65` | ELF 14,754,892 B, SHA-256 `798c216364707e53faa6ce868e915945fbd92e6851e0e7ebd766a9999fbd22ca`; built 08:56:34; source `ec6a6121…`; defines `96x48`; ELF has `[guest] map check sp8=` + `N3DS_TEX_RELEASE_MANAGED_STORE` |
 | dec02r (HEAD `c1c1dfb`, 96x48 cd34/48dd carriers) | 1,812,928 B, SHA-256 `266a2437004e739e10c68c04beff82270ef17c9407884282643b6653fdf361f5` | not installed | ELF 14,730,896 B, SHA-256 `5bc788984a978f09beea2a6f0ff7ec5be8e94e8f53393bf6d3d9dd9928643e43`; built 07:10:45; source `14372068…`; defines `96x48`; Update.bsa `cd34e497` color1 carrier + `48dd9028` paired-PS row; follow-up 3D-fog visual artifact |
 | dec02p (HEAD `2793602`, 96x48 PICA-VS 3D fog) | 1,809,856 B, SHA-256 `617658b8cb149ba29bfe506ba3694f5240020ddcabab4ed2f6cde2dd3880b633` | not installed | ELF 14,727,340 B, SHA-256 `df476c586c5355fc8c6ed0643c6af0675f6a447e509547d8b9241599f6257eee`; built 06:22:07; source `6906110c…`; defines `96x48`; `lit.vs.19a5aa4f`/`9ed41037`/`d6017dc6`/`20d17633` runtime-enabled with a TEV fragment submit; packaged for the post-cell 3D-fog menu visual test |
 | dec02g (HEAD 5c001da, 96x8 diagnostics) | 1,805,248 B, SHA-256 `ba64eeef57ff4fab5decb0b0c5806a435af03955f9b665f70f9a9b6683895310` | `7bfd1975.app`, 1,775,616 B, SHA-256 `e1eca9a2aa1396f62aeaae1ceacf7fcfbf68ec670e1d530e3df9926236c4a4a3` | ELF 14,696,396 B, SHA-256 `e3ad162cec67111103c35bf0e04ccf02db93394619519c27cf03eb6d48620547`; built 01:38:59; source `fbc535d4…` |
@@ -2278,6 +2279,36 @@ dec02m rehydration storm. Run active: `bsa_dec02s_riverwood_tex8g16_14400`,
 `d3d9_obj_table=1802240`, `d3d9_obj_slot=220`; split map at 16 MiB:
 `used=16781163`, `slab_backed=9850880`, `meta=3850091`, `swap=1`,
 `resident=897`, `target=3072`. The cell/fault result is pending.
+
+### dec02t: AAPCS SP fix + managed-store release
+
+`16657c6` includes `3ef25f8` (`HCTX_ARM_FRAME` 104 -> 100 plus the static
+assert; the 4-mod-8 context SP misread newlib 64-bit `va_arg`) and the managed
+CPU-store release (`N3DS_TEX_RELEASE_MANAGED_STORE`, device default on: the
+MANAGED store is released after the GPU publish and one store is reallocated
+on `LockRect`). `dec02t` is built (96x48): CIA `ef9e2b2d…` (1,814,976 B), ELF
+`798c2163…` (14,754,892 B), installed app `77ea4374.app` (1,785,344 B, SHA
+`469d6c5b…`). Cfg: `N3DS_TEX_GPU_LIMIT=16M`, `N3DS_TEX_GUEST_LIMIT=16M`,
+`N3DS_TEX_RELEASE_MANAGED_STORE=1`, IR8, swap 1/32/12, map=1,
+`N3DS_MEM_EVERY=2000`. Same Riverwood tree/INI. Run active:
+`bsa_dec02t_riverwood_sp8_texrelease_14400`, 14,400 s.
+
+Init `mem tag=`: `newlib_used=18753768`, `newlib_free=1476376`,
+`tex_guest_limit=16777216`, `tex_gpu_limit=16777216`, `tex_store_released=0`,
+`tex_store_reallocs=0`, `tex_store_realloc_nondiscard=0`,
+`d3d9_obj_table=1802240`.
+
+The new check at the 8/16 MiB steps:
+
+```text
+[guest] map check sp8=4 count_ok=1 used_le_limit=1 meta_le_used=1
+              slab_backed_le_used=1 swap_live_le_budget=1
+```
+
+`sp8=4` is the diagnostic's **frame pointer** mod 8, not the guest-context SP;
+all invariant flags are 1 and the aggregates are sane (`slab_backed=2375680`
+at 8 MiB, `9850880` at 16 MiB; `meta=3784491/3850091`). The 40 MiB+ steps and
+the cell/fault are pending.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
