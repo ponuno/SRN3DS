@@ -196,6 +196,8 @@ static void mem_refresh(void *ctx) {
             .fail_no_memory = sw.fail_no_memory,
             .fail_budget = sw.fail_budget,
             .fail_incompressible = sw.fail_incompressible,
+            .tab_bytes = sw.tab_bytes,
+            .tab_linear = sw.tab_linear,
         };
         mem_stats_set_swap(&ms);
     }

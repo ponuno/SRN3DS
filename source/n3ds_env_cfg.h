@@ -11,7 +11,7 @@
  * (TESV_INI_TRACE=1) was dropped silently with only "ignored 1 line" to show
  * for it.  The allowlist is 43 keys long, so the budget must cover all of them;
  * the static assertion in n3ds_env_cfg.c keeps the two in step. */
-#define N3DS_ENV_CFG_MAX_ENTRIES 48
+#define N3DS_ENV_CFG_MAX_ENTRIES 56
 
 typedef struct {
     char key[N3DS_ENV_CFG_KEY_CAP];

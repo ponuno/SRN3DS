@@ -3,6 +3,122 @@
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
+## Continuation 2026-12-02 (later, after dec02t): IR arena bound + swap table to linear
+
+First periodic device tag (dec02t frame=70000, pre-cell, sp8 fix working):
+
+```
+guest_used=38018155 guest_peak=39648363
+newlib_used=79399280 newlib_free=3040912 newlib_arena=82440192
+irc_bytes=1706888 irdec_bytes=19922944 irdec_blocks=89293
+tex_guest=1576840 tex_gpu=7452928 tex_store_released=1485628
+bsa_resident=1769236 bsa_index=1467448
+swap_compressed=20017704 swap_ratio_pct=219
+d3d9_obj_table=1802240 d3d9_device=1453128
+```
+
+### IR cache: the budget is per arena, but a global-liveness flush kept two
+
+`irdec_bytes=19,922,944` is exactly
+`arena(8,388,608) + slots(1,572,864) + retired(9,961,472)`: one executing
+arena plus one retired *arena + slot table*.  `arena_flush()` used
+`n3ds_ir_blocks_live()==0` as its quiescence test.  That counter is global: one
+guest thread suspended inside a block from an older arena made every later
+flush retire the current arena too, and `retired_free_all()` could only run
+when *all* guest threads were quiescent.  With a long-lived suspended block
+there is effectively always one retired pair.
+
+Fix in `source/ir_core.{c,h}` + `source/ir_decode.c`:
+
+* `n3ds_ir_block_enter/leave(const void *stream)` now passes the decoded
+  `IrExecBlock.stream`; `ir_decode.c` installs a pin hook that increments the
+  owning arena's count (current or retired).  AOT/container streams outside
+  every IR arena are ignored.
+* `arena_flush()` reuses the current arena in place when `g_cur_pins==0`, even
+  if other threads are live in a retired arena.  No allocation, no retirement.
+* `retired_free_unpinned()` releases each retired arena as soon as its own last
+  block leaves (called at flush and at every fetch), instead of waiting for
+  global quiescence.
+* The retired **slot table** is freed at retirement; a suspended block executes
+  decoded words and never consults slots.  Retired cost is therefore the arena
+  only (8 MiB, not 9.96 MiB).
+
+Expected steady device value: `irdec_bytes ~= 9,961,472` (arena+slots) instead
+of 19,922,944; worst case with a block suspended in the flushed arena is
+18,350,080, and that extra arena is released when its block returns.  Expected
+saving **~9.96 MiB**, and a flush no longer needs a transient second arena
+under newlib pressure (the old `IR: block does not fit the decode cache`
+failure mode at 4/8 MiB).
+
+Host regression (`tests/ir_cache_flush_smoke.c`): with a block pinned in the
+first arena, the second flush must reuse the current arena
+(`retired_bytes == arena_bytes`, exactly one retired arena), the pinned words
+are unchanged, and after the pin is released the retired arena is gone
+(`retired_bytes == 0`).  PASS: `2 flushes, live block preserved,
+live=77824 arena=65536 slots=12288 retired=0`.
+
+### Swap hash table moved to the linear heap (~4 MiB of newlib)
+
+The compressed blobs were 20,017,704 B live, but the swap also holds a
+`SwapEntry` table (16 B/entry) sized for 156k live pages: cap 262,144 =
+**4,194,304 B of newlib** that `swap_compressed` does not report.  On the
+device the table is now allocated with `linearAlloc` (memset, since linear is
+not zeroed), keeping **8 MiB of linear free** for textures/arenas; any failure
+or a smaller free margin falls back to `calloc`.  The table is freed with
+`linearFree` on grow/disable.  New opt-out `N3DS_SWAP_TABLE_LINEAR=0` (default
+on for the device) and new mem-tag fields `swap_tab_bytes`, `swap_tab_linear`.
+
+Expected saving: **~4.19 MiB** of newlib at the measured 262,144-entry table.
+
+### Blobs: why the table moved and the 20 MB did not (next step)
+
+The 20.0 MB blob store is live compressed data (219% ratio; ~128 B per page),
+not overhead, and it is already the cheap store.  A full move to linear does
+not fit: `48 MiB linear - 32 MiB guest page pool = 16 MiB`, minus the 4 MiB
+table leaves 12 MiB; the live blobs are 20 MB.  Two viable next steps, both
+device-profile decisions:
+
+1. A bounded linear blob arena (e.g. 8 MB) with 32/64/128/.../4096-byte classes
+   and malloc fallback for the rest: frees ~8 MB of newlib, uses 8 MB of the
+   12 MB linear headroom.  Needs a small class allocator + host test.
+2. Raise linear free by shrinking the 32 MiB page pool (`N3DS_GUEST_POOL_MB`,
+   currently hard-coded in `tesv_slice_main.c`) and move more/all blobs; the
+   pages that no longer fit the pool would live in newlib unless the swap
+   compresses them, so this needs a measured A/B.
+3. A cheaper stopgap: `swap_fail_incompressible=2,934,176` means ~2.9 MB of
+   guest data stayed resident; LZ4 HC would not move the 20 MB materially.
+
+Do not lower `N3DS_SWAP_BUDGET_MB` as a "saving": the budget is not what is
+resident, and pages refused by the budget stay resident at 4 KiB each instead
+of ~128 B.
+
+### Other items
+
+`d3d9_device=1,453,128 B` (was 1,440,840; the Texture struct grew by the store
+policy fields): candidate for lazy per-device suballocations, ~0.2-0.4 MiB.
+`bsa_resident=1,769,236` (9 archives) is small; leave it.  `irc_bytes=1,706,888`
+is the container index+cache; small.  `swap_target=3072` but
+`swap_resident=4910` pages: the safe-point eviction only runs between blocks
+and the target is 12 MiB; not a host-heap item by itself, but the resident
+pages are guest memory.
+
+Recommended cfg for the next run:
+
+```cfg
+N3DS_TEX_GPU_LIMIT=16M
+N3DS_TEX_GUEST_LIMIT=16M
+N3DS_TEX_RELEASE_MANAGED_STORE=1
+N3DS_SWAP_TABLE_LINEAR=1
+N3DS_IR_CACHE_MB=8
+N3DS_SWAP=1
+N3DS_SWAP_BUDGET_MB=32
+N3DS_GUEST_TARGET_MB=12
+```
+
+Watch `irdec_bytes` (expect ~9.96 MB, retired 0 or one arena),
+`swap_tab_bytes`/`swap_tab_linear`, `linear_fail_n`, and `newlib_free` at the
+next pre-cell snapshot.  No device result is claimed for the change yet.
+
 ## Continuation 2026-12-02 (later): host-context SP bug, and the MANAGED store release
 
 ### Root cause of the corrupt 64-bit aggregate fields: a 4-mod-8 host-context SP
@@ -56,13 +172,15 @@ and those are the sane fields.  `guest_dump_slab_map()` now also prints a
 plus `slab_backed_words=hi:lo`, so the next log can distinguish bad data from a
 bad 64-bit print without relying on `%llu`.
 
-`GuestSwapStats` (ILP32) is 128 B: `pages_out` 0, `pages_in` 8, `pages_dropped`
-16, `bytes_out` 24, `bytes_in` 32, `compressed_total` 40, `compressed_live` 48,
-`fail_no_memory` 56, `fail_budget` 64, `fail_incompressible` 72, `fail_unsafe`
-80, `fail_reissued` 88, `resident_pages` 96, `target_pages` 104,
-`budget_bytes` 112, `enabled` 120.  Its source is the `st` member at offset 4208
-inside the calloc'd `struct GuestSwap` (after `tmp[4144]`), so a `tmp` overflow
-would hit `st` first; `LZ4_compress_fast_extState` is passed
+`GuestSwapStats` (ILP32, now with the table fields) is 136 B: `pages_out` 0,
+`pages_in` 8, `pages_dropped` 16, `bytes_out` 24, `bytes_in` 32,
+`compressed_total` 40, `compressed_live` 48, `fail_no_memory` 56,
+`fail_budget` 64, `fail_incompressible` 72, `fail_unsafe` 80,
+`fail_reissued` 88, `resident_pages` 96, `target_pages` 104,
+`budget_bytes` 112, `tab_bytes` 120, `tab_linear` 128, `enabled` 132.  Its
+source is the `st` member at offset 4216 inside the calloc'd
+`struct GuestSwap` (after `tmp[4144]` and the table-allocator flag), so a `tmp`
+overflow would hit `st` first; `LZ4_compress_fast_extState` is passed
 `sizeof w->tmp` and `LZ4_decompress_safe` is passed `SWAP_PAGE`, and the only
 heap writes are `memcpy(blob, w->tmp, len)` with `len < SWAP_PAGE`.
 

@@ -72,6 +72,8 @@ typedef struct {
     uint64_t target_pages;
     uint64_t budget_bytes;
     uint64_t fail_no_memory, fail_budget, fail_incompressible;
+    uint64_t tab_bytes;          /* swap hash table (host bookkeeping) */
+    int tab_linear;              /* table is in the linear heap */
 } MemStatsSwap;
 
 /* ---- profile arithmetic --------------------------------------------------- */

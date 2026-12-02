@@ -39,6 +39,8 @@ typedef struct {
     uint64_t resident_pages;   /* anonymous pages resident right now         */
     uint64_t target_pages;     /* configured resident ceiling                */
     uint64_t budget_bytes;     /* configured compressed-pool ceiling         */
+    uint64_t tab_bytes;        /* resident swap hash table (host bookkeeping) */
+    int tab_linear;            /* table lives in the linear heap            */
     int enabled;
 } GuestSwapStats;
 

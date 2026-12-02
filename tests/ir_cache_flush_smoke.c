@@ -69,7 +69,7 @@ int main(void) {
 
     /* A guest thread is now executing this block (possibly suspended inside a
      * shim). Decode enough other blocks to wrap the whole arena at least once. */
-    n3ds_ir_block_enter();
+    n3ds_ir_block_enter(first.stream);
     IrCacheStats st;
     for (unsigned i = 1; i < BLOCKS; ++i) {
         IrExecBlock b;
@@ -80,19 +80,30 @@ int main(void) {
     }
     n3ds_ir_cache_stats(&st);
     if (!st.flushes) {
-        n3ds_ir_block_leave();
+        n3ds_ir_block_leave(first.stream);
         return fail("no flush happened; test did not exercise the case");
     }
+    /* Per-arena liveness: the suspended block is in the first (now retired)
+     * arena, so the second flush must reuse the current arena in place instead
+     * of retiring another one.  The old global-liveness check retired it too,
+     * which is what kept a second full arena resident for the whole run. */
+    if (st.retired_bytes != st.arena_bytes) {
+        n3ds_ir_block_leave(first.stream);
+        return fail("a second arena was retired while the live block was in the first");
+    }
     if (memcmp(snap, first.stream, first.stream_words * sizeof snap[0])) {
-        n3ds_ir_block_leave();
+        n3ds_ir_block_leave(first.stream);
         return fail("live block was overwritten by the flush");
     }
 
     /* Quiescent: the retired arena may now be released and decoding continues. */
-    n3ds_ir_block_leave();
+    n3ds_ir_block_leave(first.stream);
     IrExecBlock again;
     if (n3ds_ir_fetch_block(&c, BASE, BASE + sizeof img, &again))
         return fail("fetch after leave");
+    n3ds_ir_cache_stats(&st);
+    if (st.retired_bytes != 0)
+        return fail("retired arena was not released after its last block left");
 
     /* Resident accounting: live_bytes is what newlib holds, and it must be
      * exactly arena + slots + retired (the old counter accumulated decoded

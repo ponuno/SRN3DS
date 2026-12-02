@@ -47,6 +47,10 @@ static const char *const supported_keys[] = {
     "N3DS_SWAP",
     "N3DS_SWAP_BUDGET_MB",
     "N3DS_GUEST_TARGET_MB",
+    /* Move the compressed-swap hash table to the linear heap (device default
+     * on; `0` keeps it in newlib for an A/B).  Falls back to newlib if fewer
+     * than 8 MiB of linear would remain for textures/arenas. */
+    "N3DS_SWAP_TABLE_LINEAR",
     /* Per-8-MiB guest slab map dump (guest.c): shows which region grows before
      * an OOM.  Diagnostic only; off unless set. */
     "N3DS_GUEST_MAP",
@@ -279,7 +283,7 @@ int n3ds_env_cfg_apply_defaults(FILE *log) {
 #ifdef __3DS__
 int n3ds_env_cfg_load(const char *path, FILE *log) {
     if (!path || !*path) return -1;
-    /* 48 * (64 + 512) bytes is far too much for the device stack; the reader is
+    /* 56 * (64 + 512) bytes is far too much for the device stack; the reader is
      * single-shot at boot, so the table lives in .bss instead. */
     static N3dsEnvCfg cfg;
     size_t ignored = 0;

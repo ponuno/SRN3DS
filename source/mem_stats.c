@@ -682,7 +682,7 @@ size_t mem_stats_format(char *dst, size_t cap, const char *tag, const char *extr
     APPEND(" swap=%d swap_out=%llu swap_in=%llu swap_resident=%llu "
            "swap_target=%llu swap_compressed=%llu swap_ratio_pct=%llu "
            "swap_fail_nomem=%llu swap_fail_budget=%llu "
-           "swap_fail_incompressible=%llu",
+           "swap_fail_incompressible=%llu swap_tab_bytes=%llu swap_tab_linear=%d",
            g.swap.enabled, (unsigned long long)g.swap.pages_out,
            (unsigned long long)g.swap.pages_in,
            (unsigned long long)g.swap.resident_pages,
@@ -692,7 +692,8 @@ size_t mem_stats_format(char *dst, size_t cap, const char *tag, const char *extr
                ? (g.swap.bytes_out * 100ull) / g.swap.compressed_total : 0),
            (unsigned long long)g.swap.fail_no_memory,
            (unsigned long long)g.swap.fail_budget,
-           (unsigned long long)g.swap.fail_incompressible);
+           (unsigned long long)g.swap.fail_incompressible, (unsigned long long)g.swap.tab_bytes,
+            g.swap.tab_linear);
     if (extra && *extra) APPEND(" %s", extra);
     APPEND("\n");
 #undef APPEND

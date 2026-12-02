@@ -952,8 +952,14 @@ static struct {
     uint8_t *arena;
     IrSlot *slots;
     unsigned nslots;
+    unsigned pins; /* blocks currently executing from this arena */
 } g_retired[IR_RETIRED_ARENAS];
 static unsigned g_retired_n;
+/* Executing blocks whose stream points into the *current* arena.  This is the
+ * only reason a flush must retire: global n3ds_ir_blocks_live() also counts a
+ * block suspended in an older, already-retired arena, and retiring the current
+ * arena in that case is what kept a second 8 MiB arena resident forever. */
+static unsigned g_cur_pins;
 
 static void retired_free_all(void) {
     for (unsigned i = 0; i < g_retired_n; ++i) {
@@ -961,6 +967,43 @@ static void retired_free_all(void) {
         free(g_retired[i].slots);
     }
     g_retired_n = 0;
+}
+
+/* Free only arenas with no executing block.  A retired arena can be released
+ * as soon as the suspended block inside it returns, even while other guest
+ * threads stay live in other arenas. */
+static void retired_free_unpinned(void) {
+    unsigned w = 0;
+    for (unsigned i = 0; i < g_retired_n; ++i) {
+        if (g_retired[i].pins == 0) {
+            free(g_retired[i].arena);
+            free(g_retired[i].slots);
+            continue;
+        }
+        if (w != i) g_retired[w] = g_retired[i];
+        ++w;
+    }
+    g_retired_n = w;
+}
+
+/* ir_core.c calls this for every block enter/leave with the decoded stream
+ * pointer.  Blocks from the AOT/container tier point outside every IR arena
+ * and are ignored. */
+static void ir_pin_hook(const void *stream, int enter) {
+    if (!stream) return;
+    const uint8_t *p = (const uint8_t *)stream;
+    if (g_arena && p >= g_arena && p < g_arena + g_cap) {
+        if (enter) ++g_cur_pins;
+        else if (g_cur_pins) --g_cur_pins;
+        return;
+    }
+    for (unsigned i = 0; i < g_retired_n; ++i) {
+        if (p >= g_retired[i].arena && p < g_retired[i].arena + g_cap) {
+            if (enter) ++g_retired[i].pins;
+            else if (g_retired[i].pins) --g_retired[i].pins;
+            return;
+        }
+    }
 }
 
 static void cache_slot_clear(void);
@@ -973,10 +1016,14 @@ static void cache_slot_clear(void);
  * cap/64*12 bytes through newlib, which is exactly the kind of large
  * alloc/free pair that fragments a nearly full heap. */
 static int arena_flush(void) {
-    if (n3ds_ir_blocks_live() == 0) {
-        retired_free_all();
-        /* Only the bytes actually written need clearing; the slot table and the
-         * block mirror are cleared with it. */
+    /* A retired arena with no executing block is dead weight regardless of what
+     * other guest threads are doing. */
+    retired_free_unpinned();
+    if (g_cur_pins == 0) {
+        /* No block is executing from the current arena (any live block is in a
+         * retired arena, which stays untouched).  Reuse it in place: no new
+         * allocation, no retirement, and no transient second arena under
+         * memory pressure. */
         if (g_used) memset(g_arena, 0, g_used);
         cache_slot_clear();
         return 0;
@@ -984,10 +1031,15 @@ static int arena_flush(void) {
     uint8_t *a = (uint8_t *)calloc(1, g_cap);
     IrSlot *s = (IrSlot *)calloc(g_nslots, sizeof *s);
     if (!a || !s) { free(a); free(s); return -1; }
+    IrSlot *old_slots = g_slots;
     if (g_retired_n < IR_RETIRED_ARENAS) {
         g_retired[g_retired_n].arena = g_arena;
-        g_retired[g_retired_n].slots = g_slots;
-        g_retired[g_retired_n].nslots = g_nslots;
+        /* A suspended block executes decoded words; it never consults the
+         * retired slot table.  Keeping only the arena halves the retired cost
+         * (8 MiB instead of 9.96 MiB at the 8 MiB budget). */
+        g_retired[g_retired_n].slots = NULL;
+        g_retired[g_retired_n].nslots = 0;
+        g_retired[g_retired_n].pins = g_cur_pins;
         ++g_retired_n;
     } else {
         /* Bound the host memory rather than silently corrupt a live block. */
@@ -998,6 +1050,8 @@ static int arena_flush(void) {
     g_arena = a;
     g_slots = s;
     g_used = 0;
+    g_cur_pins = 0;
+    free(old_slots);
     memset(g_bcache, 0, sizeof g_bcache);
     return 0;
 }
@@ -1015,6 +1069,7 @@ static void cache_slot_clear(void) {
 
 int n3ds_ir_cache_init(size_t bytes) {
     if (!bytes) bytes = N3DS_IR_DEFAULT_CACHE;
+    n3ds_ir_block_pin_hook = ir_pin_hook;
     g_budget = bytes;
     size_t cap = 4096;
     while (cap < bytes && cap < (SIZE_MAX / 2)) cap <<= 1;
@@ -1035,6 +1090,7 @@ int n3ds_ir_cache_init(size_t bytes) {
     free(g_arena); free(g_slots);
     retired_free_all();
     g_arena = a; g_cap = cap; g_slots = s; g_nslots = nslots;
+    g_cur_pins = 0;
     cache_slot_clear();
     memset(&g_stats, 0, sizeof g_stats);
     return 0;
@@ -1185,7 +1241,7 @@ static const IrBlockHeader *cache_decode(CPU *c, uint32_t start, uint32_t func_e
 }
 
 int n3ds_ir_fetch_block(CPU *c, uint32_t start, uint32_t func_end, IrExecBlock *out) {
-    if (n3ds_ir_blocks_live() == 0 && g_retired_n) retired_free_all();
+    if (g_retired_n) retired_free_unpinned();
     if (!g_arena) {
         if (n3ds_ir_cache_init(0)) {
             static unsigned init_logged;

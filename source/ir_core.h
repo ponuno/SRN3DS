@@ -211,10 +211,14 @@ void n3ds_ir_run(CPU *c, uint32_t addr, uint32_t func_end);
 
 /* Live decoded-block executions, including ones suspended on another guest
  * thread's host stack. The decode arena may not be reused while this is
- * non-zero: a suspended block's instruction pointer still points into it. */
+ * non-zero: a suspended block's instruction pointer still points into it.
+ * The stream pointer lets the decoder track liveness per arena, so a flush can
+ * reuse the current arena when the live blocks are only in a retired one. */
 int n3ds_ir_blocks_live(void);
-void n3ds_ir_block_enter(void);
-void n3ds_ir_block_leave(void);
+/* Installed by ir_decode.c: (decoded stream pointer, 1=enter 0=leave). */
+extern void (*n3ds_ir_block_pin_hook)(const void *stream, int enter);
+void n3ds_ir_block_enter(const void *stream);
+void n3ds_ir_block_leave(const void *stream);
 
 /* Cooperative time slicing between guest IR blocks.  Both executors (slice IR
  * and the all-functions container) run long guest loops that make no import

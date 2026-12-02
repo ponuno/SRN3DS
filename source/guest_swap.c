@@ -4,6 +4,9 @@
 
 #include <stdlib.h>
 #include <string.h>
+#ifdef __3DS__
+#include <3ds.h>
+#endif
 
 #define SWAP_PAGE GUEST_PAGE_SIZE
 /* LZ4's worst case for one page; used as the per-page compression scratch. */
@@ -29,6 +32,7 @@ struct GuestSwap {
     uint32_t resident_pages;
     SwapEntry *tab;
     uint32_t cap, used, tombs;
+    int tab_linear;         /* tab was allocated from the linear heap */
     uint8_t **pool;         /* recycled 4 KiB blocks                    */
     uint32_t pool_n, pool_cap;
     uint32_t cursor_slab, cursor_page;
@@ -57,12 +61,42 @@ static uint32_t key_hash(uint32_t key) {
     return key;
 }
 
+static int swap_tab_linear_from_env(void) {
+#ifndef __3DS__
+    return 0;
+#else
+    static int cached = -1;
+    if (cached < 0) {
+        const char *s = getenv("N3DS_SWAP_TABLE_LINEAR");
+        cached = !(s && *s && s[0] == '0' && !s[1]);
+    }
+    return cached;
+#endif
+}
+
 static int tab_grow(struct GuestSwap *w, uint32_t cap) {
     SwapEntry *old = w->tab;
     uint32_t oldcap = w->cap;
-    SwapEntry *tab = (SwapEntry *)calloc(cap, sizeof *tab);
+    int old_linear = w->tab_linear;
+    /* The hash table is host bookkeeping, not guest data and not a blob.  On
+     * the device it can be 4 MiB at 156k swapped pages; move it to the linear
+     * heap (there is ~16 MiB free after the 32 MiB guest page pool) while
+     * keeping 8 MiB for textures/arenas.  Any failure falls back to newlib. */
+    int linear = 0;
+    SwapEntry *tab = NULL;
+#ifdef __3DS__
+    if (swap_tab_linear_from_env()) {
+        size_t bytes = (size_t)cap * sizeof *tab;
+        if (linearSpaceFree() >= bytes + (8u << 20)) {
+            tab = (SwapEntry *)linearAlloc(bytes);
+            if (tab) { memset(tab, 0, bytes); linear = 1; }
+        }
+    }
+#endif
+    if (!tab) tab = (SwapEntry *)calloc(cap, sizeof *tab);
     if (!tab) return -1;
     w->tab = tab;
+    w->tab_linear = linear;
     w->cap = cap;
     w->used = w->tombs = 0;
     for (uint32_t i = 0; i < oldcap; ++i) {
@@ -72,7 +106,13 @@ static int tab_grow(struct GuestSwap *w, uint32_t cap) {
         w->tab[h] = old[i];
         ++w->used;
     }
-    free(old);
+    if (old) {
+#ifdef __3DS__
+        if (old_linear) linearFree(old);
+        else
+#endif
+        free(old);
+    }
     return 0;
 }
 
@@ -187,6 +227,10 @@ void guest_swap_disable(GuestMemory *m) {
     if (w->tab) {
         for (uint32_t i = 0; i < w->cap; ++i)
             if (w->tab[i].state == 1) free(w->tab[i].data);
+#ifdef __3DS__
+        if (w->tab_linear) linearFree(w->tab);
+        else
+#endif
         free(w->tab);
     }
     if (w->pool) {
@@ -404,6 +448,8 @@ void guest_swap_stats(const GuestMemory *m, GuestSwapStats *out) {
     *out = w->st;
     out->compressed_live = w->stored;
     out->resident_pages = w->resident_pages;
+    out->tab_bytes = (uint64_t)w->cap * sizeof(SwapEntry);
+    out->tab_linear = w->tab_linear;
 }
 
 void guest_swap_report(FILE *f, const GuestMemory *m) {
