@@ -73,13 +73,13 @@ watchdog.  The fault path now calls `guest_pc_hist_dump_and_reset(stderr,
 (`live_arm_check2\gen`), `-MemProfile 96x48`, `TESV_ARM_STEPS=2000000000`:
 
 * CIA `E:\cia_menu\Skyrim_N3DS_tesv_96x48_dec02x.cia`, 1,819,072 B,
-  SHA-256 `1ab63ceba848d0d20422e745ffa4dc2215bb67227dc1d3c4ed7bccc87d421c68`
+  SHA-256 `12c2515632cddd6ac3190ff5092e5db6865199e1e5b1fa302cd1f3b17fb3a528`
 * ELF `dist\Skyrim_N3DS_tesv_dec02x\Skyrim_N3DS_tesv_dec02x.elf`,
   14,824,228 B, SHA-256
-  `db9e6276992671ad245cfd52c8ea2c2e283faaced1c7c01f967c05d8f4a7fd45`
+  `3eea0f7ccde07583aab3343681ecaa0afd092cb493c9aa2e482f52fbe16938f5`
 * 3DSX 4,272,776 B, SHA-256
   `092178d7bfceea346ee230bff59af35b6caee91e0493b8d1f1ce3d684cf4fd82`;
-  build source hash `01fca47526bc1ac59e957c4a566665bb4ed9190988edb1633e646bd78aa460f9`.
+  build source hash `8ab2fb44a58bd8ee0f8819ab812c948f9417ebd06667bd5ef3e16b37471260f1`.
 * ELF contains `TESV_FAULT_REGS`, `N3DS_PC_RING`, `N3DS_PC_HIST`,
   `N3DS_IP_WATCH` and `irdec_evac_events`.
 
