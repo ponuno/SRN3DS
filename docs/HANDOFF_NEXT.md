@@ -69,7 +69,7 @@ Expected on the next build: `irdec_evac_events>0`, `irdec_retired_bytes=0`,
 `irdec_evac_skip_*` zero.  `irdec_evac_total` may be 0 when every pinned block
 is blocked in a host dispatch (its range is published empty); the event counter
 is the engagement proof.  If a skip counter is nonzero, it names the remaining
-guard.  Build `dist/Skyrim_N3DS_tesv_memevac6` contains this fix (cfg unchanged:
+guard.  Build `dist/Skyrim_N3DS_tesv_memevac7` contains this fix (cfg unchanged:
 TEX 16M/16M, release, swap 32/12, IR4).
 
 ## Continuation 2026-12-02 (latest): pinned-block evacuation for the IR arena

@@ -219,7 +219,7 @@ typedef struct IrExecCtl {
     uint8_t *arena;               /* arena p belongs to (NULL once detached) */
     uint32_t gen;                 /* arena generation */
     int detached;
-    int heap;                     /* allocated from malloc (pool exhausted) */
+    int heap;                     /* dynamic alloc (pool exhausted) */
 } IrExecCtl;
 IrExecCtl *n3ds_ir_ctl_acquire(void);
 /* Register an executing block over [p,end).  ctl may be NULL (pool exhausted);
