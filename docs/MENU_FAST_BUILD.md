@@ -2273,9 +2273,11 @@ tree/INI). Caps: `N3DS_TEX_GUEST_LIMIT=8M` (was 16M) and
 8 MiB and give the GPU side 16 MiB; the 96x48 linear heap has ~16 MiB free
 after the 32 MiB pool, so this should remove GPU evictions without the
 dec02m rehydration storm. Run active: `bsa_dec02s_riverwood_tex8g16_14400`,
-14,400 s. Report: init `mem tag=`, `release h=504`, gate, cell-load call,
-cell probes, first fault with newlib used/free and map `used`, rehydration
-counts, `CreateTexture`. No result yet.
+14,400 s. Init tag measured: `tex_guest_limit=8388608`,
+`tex_gpu_limit=16777216`, `newlib_used=18753704`, `guest_used=5261611`,
+`d3d9_obj_table=1802240`, `d3d9_obj_slot=220`; split map at 16 MiB:
+`used=16781163`, `slab_backed=9850880`, `meta=3850091`, `swap=1`,
+`resident=897`, `target=3072`. The cell/fault result is pending.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
