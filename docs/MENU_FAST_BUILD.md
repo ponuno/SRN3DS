@@ -2579,9 +2579,13 @@ is still pre-Present after ~10 min, rerun with only `TESV_FAULT_REGS=1`.
 
 Boot with budget 128: `[d3d9] Present: frame=1` appears (the 32 MiB run had
 0 Present), and `budget trim ... still short` is **0** (vs 226 at 32 MiB).
-At host ~79 min the run is at `Present frame=1400 draws=2797`,
-`cellprobe frame=1000 cell=0 inload=1`, io=34.4 MiB. The pre-Present stall is
-gone; no diagnostic-drop rerun is indicated. The cell/fault is pending.
+At host ~79 min the run was at frame 1400; the full-diag run later reached
+frame 3800 (41 Present lines), about 7x slower than dec02w, so it was stopped.
+The cfg now keeps only `TESV_FAULT_REGS=1` (PC_RING/PC_HIST/IP_WATCH
+removed); run `bsa_dec02x_riverwood_budget128_regs_14400`, budget 128, 4 h.
+The first-5-min rate check is pending; if it is still ~200 frames/min, the
+slowness is not the ring/hist and the budget-128 cell attempt needs a shorter
+path. The cell/fault is pending.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
