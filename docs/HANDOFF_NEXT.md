@@ -3321,3 +3321,24 @@ Remaining refusals are named:
 
 `[d3d9-capture] first-draw capture enabled` is logged but no capture file was
 written; `pica-lab/captures` still holds only the old fill test.
+
+### dec02l: constant bank fix collapses the refusals to one class
+
+```
+[d3d9] Present: frame=24900 draws=55988 refused=3096 tries=59084
+[cellprobe] frame=24500 ... singleton=41e9c850 view=424a0c10 inload=0
+menu draw refused=0  menu indexed draw rejected=0  indexed refusal=0
+texture stage 0 is not bound=3154
+```
+
+The user's screenshot at this stage shows the 3DS top screen with two large
+triangles in the upper-left, a single "D" glyph near the centre, and the
+Azahar console log on the bottom screen repeating the one remaining refusal.
+So the device is rendering real menu-phase geometry and text; the remaining
+`pixel plan ui.ps.6fef9f9b: pass 0 texture stage 0 is not bound` (3,154) is the
+last named refusal class.  The plan samples stage 0 while the engine binds no
+texture; the next candidate is a default white sampler (as D3D9 does for an
+unbound stage) or the menu scene's render target that the plan expects.
+
+No capture file was written even though `[d3d9-capture] first-draw capture
+enabled` is logged.
