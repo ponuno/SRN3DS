@@ -2418,8 +2418,45 @@ At `release h=504` (frame 70000): `newlib_used=64650256`,
 retired 8388608), `irdec_retired_bytes=8388608`, `swap_compressed=20065230`,
 `swap_tab_bytes=524288`, `swap_blob_linear_bytes=8388215`,
 `tex_store_released=1485628`. The retired 8 MiB persists with IR4, so
-`irdec_bytes` is 13.37 MB, not the 8-9 MB target. The fault/end tag is
-pending.
+`irdec_bytes` is 13.37 MB, not the 8-9 MB target.
+
+At frame 98864 the cell pointer `552078f0` appeared and the cell-load call
+`004352d0 from=0043a3b9` fired (t=16190.948ms), then the run faulted:
+
+```text
+[cellprobe] frame=98864 holder=541d4ce0 cell=552078f0 ws=00000000
+            grid=551f4308 singleton=00000000 view=00000000 inload=1 latch=0
+[menu] t=16190.948ms enter 004352d0 from=0043a3b9 ... a0=00000001
+Guest fault at 00000000: unmapped guest memory
+[thread] id=11 ... terminated without returning
+[guest] backing nomem: swap_block used=57961579 limit=96468992
+        slab_backed=48119808 base=40000000 page=17398 swap=1 slab_valid=1
+Guest fault at 443f6000: guest memory backing failed: out of memory
+[thread] id=13 ... terminated without returning
+```
+
+The last `mem tag=fault frame=98864` (sane):
+
+```text
+newlib_used=98897944  newlib_free=1630184  newlib_arena=100528128
+guest_used=57961579  irdec_bytes=17563648
+irdec_retired_bytes=12582912  irdec_arena_bytes=4194304  irdec_slot_bytes=786432
+swap_compressed=33547234  swap_tab_bytes=524288
+swap_blob_linear_bytes=8387288  linear_fail_n=0
+tex_guest=7853216  tex_gpu=16320000  tex_store_released=7238964
+tex_store_reallocs=73  tex_evictions_gpu=78  tex_pinned=7
+CreateTexture=207  rehydrate=0  io=97.6 MiB
+```
+
+IR4 did **not** keep `irdec_bytes` at 8-9 MB: the retired arena grew from 8 to
+**12 MiB** (`irdec_bytes=16.75 MiB`), and newlib still hit 98.90 MB used /
+1.63 MB free — essentially the same wall as IR8 (98.98 MB). The guest reached
+57.96 MB (vs 57.05 MB), so it did not pass the previous fault point. The first
+fault is `unmapped guest memory` at 0 (thread 11), followed by the backing
+OOM (thread 13); the `backing nomem` line is sane. The IR container line is
+`cache 2097152 B / 256 records`. Next levers: swap budget 32 -> 24 or the
+container-record malloc placement. Full log:
+`build_azahar\20261202-112933-bsa_dec02u_riverwood_ir4_14400\dec02u_ir4_fault_stderr.log`.
 
 `dec02r` (HEAD `c1c1dfb`, 96x48) is the follow-up artifact for the next
 post-cell visual check, packaged and **not installed**:
