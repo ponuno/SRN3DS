@@ -3342,3 +3342,13 @@ unbound stage) or the menu scene's render target that the plan expects.
 
 No capture file was written even though `[d3d9-capture] first-draw capture
 enabled` is logged.
+
+### Next visual step: unbound stage-0 sampler (5cfe775)
+
+The last refusal class is a plan that samples stage 0 while the engine binds no
+texture.  `5cfe775` creates a 1x1 A8 white `NativeTex` in the citro backend and
+substitutes it for stage 0 when the plan samples and the device texture is
+absent; the COM plan gate lets stage 0 pass (stage 1 still needs a real
+binding).  dec02m measures whether the 2,762 refusals disappear and what the
+frame looks like.  The remaining `rcp source r5` shader is a separate,
+single-draw PICA TEV gap.
