@@ -4915,3 +4915,104 @@ which will also stop the Azahar run in progress.
 * `dec02u` CIA `f857b3c3...`, app `30ca73d0.app` / `c9e81966...`
 * `dec02t` CIA `ef9e2b2d...`; `dec02s` `841f26e9...`; `dec02r` `266a2437...`
 * Remote `main` at the commit that carries this section.
+
+## Continuation 2026-12-03 (late morning): host cell harness state + dec03b CIA
+
+### Host cell replay: the 0xa0 wall moved past the load gate (measured)
+
+Invocation notes that cost a restart each when wrong (`tools/run_cell_probe_budget.ps1`):
+
+* `-TesvExe` must point at the **original guest PE** (`harness_skyrim/TESV.exe`).
+  Passing the host build `tesv_slice.exe` dies in 0.7 s with
+  `load: TESV.exe: invalid PE32 image` (the runner maps arg 1 as the guest PE,
+  `tesv_slice_main.c` `n3ds_boot_add_file(&b, "TESV.exe", exe, 0)`).
+* `[cellprobe]` needs `-SetEnv TESV_CELL_PROBE=1` (the host d3d9 null backend
+  reads the env; the runner does not set it itself).
+* The engine reads the INI from `-TesvRoot`'s `Documents/My Games/Skyrim`
+  (`[ini] file ... -> C:\SkyrimN3DS_build\harness_skyrim/Documents/...`).
+  The run dir's own `Documents/` copy is not what host runs read.
+
+Fixed-harness state (`harness_skyrim`, MESG trim as `Skyrim.esm`, 7+2 archive
+list now including `Skyrim - Update.bsa` — the previous list missed it while
+`Update.esm` was active):
+
+* hybrid gen (81 AOT + 27,099 IR), Budget 512 MiB, D3d9BudgetMB 512:
+  the old ~4,400 wall is **gone**. Two clean runs passed it (frame 14,000 /
+  16,500, killed at the time budget, no fault); one full run
+  (`cell_hybrid5.err.log`) hit the 0xa0 fault at **frame=15580**,
+  `guest_used=141.0 MB` of the 512 MiB budget — so the deref is
+  **timing-dependent** (a race around the actor-3D init), not a fixed wall.
+  The cell-load gate `004352d0` fires in the faulting run
+  (`[menu] t=698.871ms enter 004352d0 from=0043a3b9 a0=1`, twice more from
+  `0074716e`/`00641b68`) and the fault lands **after** it — same first-cause
+  (`[TESNPC+0xC4]` NULL deref at 0x42f138).
+* In the runs that survive the wall: `holder=541d4920`, `grid=54d87e68`
+  appear from ~frame 6000, `cell=0`, `inload=1`, `prog=0`, `latch=0` — the
+  engine allocated the world grid but the load thread has not advanced
+  (`prog=0` through frame 16,500). On the device the first `cell != 0`
+  arrived only at frame ~99k (dec02u), so a host verdict needs a multi-hour
+  run, not 25 minutes.
+
+Static side: the TESNPC ctor `f_563390` stores 12 MI vtables (0x10A5964
+family) but never touches `+0xC4`; the field is filled later (member ctor or
+the actor-3D load path). Container-entry writer `f_569C60` region writes
+`[x+0xC4]=edi` and tests bits 26/27 of `[edi+0xA0]` — the object stored at
+`+0xC4` carries a flags dword at its `+0xA0` (bit 1 = "3D loaded"-style flag).
+
+### Device track: dec03b CIA built and installed (Azahar)
+
+* `tools/build.ps1 -Mode tesv -TesvGen C:\SkyrimN3DS_build\analysis\gen_dec03_hybrid
+  -MemProfile 96x48 -Isolated dec03b -Jobs 2` **plus `$env:TESV_ARM_STEPS="0"`
+  (unlimited)** — the default 2e6 block budget is fatal for the menu path.
+  Verified with the CIA_INSTALL.md trick: pattern 0x001e8480 absent from
+  `build_dec03b/tesv_slice_main.o`.
+* CIA `C:\SkyrimN3DS_build\cia\dec03b\Skyrim_N3DS_tesv_dec03b.cia`
+  (1,499,584 B, title 000400000F0D5900, exheader 178MB/804MHz/L2).
+* Installed in-place into the Azahar SD title dir
+  (`sdmc/Nintendo 3DS/.../title/00040000/0f0d5900/content/`): replaced
+  `00000000.tmd` + wrote `479255b4.app` (dec03b content id from the TMD
+  record; NCCH at cia offset 0x3900, 1,469,952 B, sha256 `1f044011...`,
+  matching the TMD content-record hash). Backups of the dev30 install kept
+  next to it (`*.bak_dev30`). Azahar boots it headlessly:
+  `LoadSectionExeFS: Attempting to load logo from the ExeFS`, no system-mode
+  error.
+* `sdmc:/Skyrim/tesv_cell_probe.flag` + `tesv_d3d9_budget.txt` (512) created;
+  `sdmc:/Skyrim_N3DS.cfg` moved to the dec02n/u 96x48 cfg (TEX_GPU=12M,
+  TEX_GUEST=16M, RELEASE_MANAGED_STORE=1, SWAP_TABLE_LINEAR=1, SWAP=1/32M,
+  SWAP_LINEAR=8, GUEST_TARGET=12, IR8).
+* Azahar device run started 2026-12-03 10:53 (`run_azahar_engine.ps1 -Name
+  dec03b_cell -TimeoutSec 5400`). Boot: `LoadSectionExeFS: Attempting to load
+  logo from the ExeFS`, no system-mode error. `[beat]` heartbeats show the
+  boot loop decoding IRC records (hundreds of thousands) with frames=0 —
+  same early-boot shape as the dec02 runs.
+
+NOTE: the 2026-12-03 morning session wrote the MESG trim into the junction
+target, i.e. the real Steam `Data/Skyrim.esm` is now the 7,324,228 B trim; the
+original 249,371,467 B master is kept next to it as `Skyrim.esm.full`. Restore
+with `cp Skyrim.esm.full Skyrim.esm` if Steam is to be used for play.
+
+### Azahar dec03b run: boot stall, then fault 0x30 (measured)
+
+The 10:53 Azahar run of `479255b4.app` (hybrid gen on device, first one)
+exited early (11:04, ~11 min in, `exited_early=True`, `startmenu=0`,
+`present_lines=0`):
+
+```
+[beat] wd t=1516s blocks=143576149 ... ip=00c8fc90 last_call=00c8fc90
+       tiers=5240051/11834832/1052893 irc=0/0/0 inside=-   (host ms frozen)
+[guest] unmapped addr=00000030 bytes=4 last_call=00c8fc90
+        irc_fn=00fb5f30 irc_block=00fb5f4c ir_ip=00c8fc90
+Guest fault at 00000030: unmapped guest memory
+mem tag=fault frame=0 ... guest_used=30.6 MB guest_peak=34.7 MB
+        guest_limit=96.5 MB guest_regions=2
+```
+
+Two device-only facts: the boot loop froze on one address (`ip=00c8fc90`,
+watchdog beats with a frozen `host=` value and a garbage `stall=`), and
+`irc=0/0/0` — the device IR cache held **zero records** even though
+`sdmc:/Skyrim/ir/tesv.irc` is present and byte-identical to the host
+container (md5 `bd12c39a...`). The host beats of the same build show
+`irc=300697/12268/10220`, so this is a device-side IRC load or cache miss
+shape, not a missing file. Next device experiment: rerun with the 27k-AOT
+gen (`speed_dec03` line, no IR dependency) or add `N3DS_IRC_ENABLE=1`
+explicitly to the cfg; compare `irc_bytes` in the first `mem tag=`.
