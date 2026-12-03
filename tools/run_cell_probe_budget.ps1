@@ -105,16 +105,21 @@ $hit = $null
 # poll was O(n^2) on hour-long runs; only the new bytes are scanned now.
 $errPos = 0L
 $outPos = 0L
-function Read-LogTail([string]$Path, [ref]$Pos) {
+function Read-LogTail([string]$Path, [string]$Which) {
+    # Updates $script:errPos / $script:outPos directly; a [ref] parameter
+    # silently lost its Value here under PowerShell 5.1 and every poll
+    # errored (PropertyAssignmentException) without advancing the scan.
     $new = ''
     if (-not (Test-Path -LiteralPath $Path)) { return $new }
     $fs = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
     try {
-        if ($fs.Length -gt $Pos.Value) {
-            $fs.Position = $Pos.Value
+        $pos = if ($Which -eq 'err') { $script:errPos } else { $script:outPos }
+        if ($fs.Length -gt $pos) {
+            $fs.Position = $pos
             $reader = New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8, $false, 4096, $true)
             $new = $reader.ReadToEnd()
-            $Pos.Value = $fs.Length
+            $pos = $fs.Length
+            if ($Which -eq 'err') { $script:errPos = $pos } else { $script:outPos = $pos }
             $reader.Dispose()
         }
     } finally { $fs.Dispose() }
@@ -128,8 +133,8 @@ while (-not $p.HasExited) {
     }
     Start-Sleep -Milliseconds 400
     if ($StopAfter -and -not $hit) {
-        $newErr = Read-LogTail $err ([ref]$errPos)
-        $newOut = Read-LogTail $out ([ref]$outPos)
+        $newErr = Read-LogTail $err 'err'
+        $newOut = Read-LogTail $out 'out'
         if (($newErr -match $StopAfter) -or ($newOut -match $StopAfter)) {
             $hit = Get-Date
             Write-Host "[run] marker '$StopAfter' seen at $([int]$sw.Elapsed.TotalSeconds)s"
