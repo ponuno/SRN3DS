@@ -5073,3 +5073,24 @@ expected heap. Candidates: the 32 MiB guest page pool carving the OS heap
 area, the IRC/index mappings, or the 96x48 define not reaching the device
 allocator init. Check `[mem] guest page pool`/arena init lines in the next
 run's stderr before the boot loop starts.
+
+### Low-cache control run (dec03c_lowmem): the arena ceiling is structural
+
+cfg experiment (no rebuild): IR_CACHE_MB 8->4, SWAP_LINEAR_MB 8->4,
+GUEST_TARGET 12->8, TEX_GUEST 16M->8M. Result: same death, same chain
+(`0xc7f105/0xc7f387/0xc74bd8`, `f_C8FC90(NULL)`, thread 1), earlier:
+`newlib_used=44.36 MB`, **`newlib_arena=44,445,696`** (free 85.6 KiB,
+largest 82 KiB), `guest_used=27.1 MB`, swap `incompressible=861 unsafe=2986`
+(ratio degraded to 2.51 with less swap-linear room).
+
+Conclusion: reducing caches does NOT extend the newlib arena - the boot
+consumes ~44-49 MB and the arena stops growing at ~49 MB regardless, then
+an allocation-path walk hits a NULL descriptor. The ceiling is structural,
+not a cache-size problem. Next lever (code, not cfg): the arena/sbrk growth
+versus the in-region VA reservations - the boot's `VirtualAlloc reserve
+262144 KiB at 0x40000000` overlays the 178 MiB region the newlib heap also
+lives in, so lazy-backed guest pages sit ahead of the arena break. dec02u's
+`arena=100.5 MB` shows 100 MB arenas are possible on this profile; find what
+changed since (git log around the va-reserve/page-pool introduction) and
+either move the guest VA map out of the app region or bound the reserve
+below the arena break path.
