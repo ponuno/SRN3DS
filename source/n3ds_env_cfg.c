@@ -90,6 +90,14 @@ static const char *const supported_keys[] = {
      * probes from the device cfg while the individual switch names stay
      * outside this allowlist. */
     "TESV_DIAG_PROBES",
+    /* Measurement-only shader-source fill (tesv_cecdc0_source.c): the boot
+     * shader path (SHADERSFX/s002) faults on device with an empty registry
+     * entry when the uninitialised base local stays NULL; the host runner
+     * always sets this. Same gate style as TESV_DIAG_PROBES. */
+    "TESV_CECDC0_SOURCE_FILL",
+    /* Depth pair diagnostic: the host runner sets it; the renderer's depth
+     * pair creation differs without it. */
+    "TESV_D3D9_DEPTH_PAIR_PROBE",
     /* Audio backend selection: the ndsp path crashed once during init on the
      * device, and a rendering diagnostic does not need sound. */
     "N3DS_AUDIO",
