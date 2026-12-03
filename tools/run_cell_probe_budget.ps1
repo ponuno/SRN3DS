@@ -105,7 +105,7 @@ $hit = $null
 # poll was O(n^2) on hour-long runs; only the new bytes are scanned now.
 $errPos = 0L
 $outPos = 0L
-function Read-LogTail([string]$Path, [long][ref]$Pos) {
+function Read-LogTail([string]$Path, [ref]$Pos) {
     $new = ''
     if (-not (Test-Path -LiteralPath $Path)) { return $new }
     $fs = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
