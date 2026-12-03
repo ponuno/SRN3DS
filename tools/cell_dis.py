@@ -31,6 +31,11 @@ _md.detail = True
 with open(IMAGE, "rb") as _f:
     IMG = _f.read()
 MAGIC, LO, SIZE, _ENTRY = struct.unpack("<IIII", IMG[:16])
+# The payload's data starts at VA LO (the lowest mapped function), not at the
+# hardcoded BASE: reading with BASE while LO != BASE shifts every byte by
+# LO-BASE (measured +0x270 on the 2026-12-03 image and silently decoded the
+# wrong functions). Always read through the header's LO.
+BASE = LO
 
 _FUNCS_MAP = None
 
