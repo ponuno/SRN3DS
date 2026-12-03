@@ -5094,3 +5094,31 @@ lives in, so lazy-backed guest pages sit ahead of the arena break. dec02u's
 changed since (git log around the va-reserve/page-pool introduction) and
 either move the guest VA map out of the app region or bound the reserve
 below the arena break path.
+
+### Device 0x30 root shape: an unregistered interface, not OOM (PC ring, measured)
+
+The fault PC ring names the exact path (thread 1):
+
+```
+pc=00c91fdd ecx=540fec80 eax=540fecc0   # registry table walk
+pc=00c91ff9 ecx=547dc7c8 eax=00000000   # entry slot reads 0
+pc=00c923bd ecx=00000021 eax=00000000   # "interface type 0x21" lookup -> NULL
+pc=00c7f0fa ecx=00000021 eax=00000000   # f_C7EFE0 passes it on unguarded
+pc=00c8fc90 ecx=00000000                # reads [this+0x30] -> fault 0x30
+```
+
+`alloc_failures=0` and `os_region_free=29.5 MB` at death: no malloc failed and
+the region had room, so the lowmem/arena-ceiling theory above is demoted - the
+NULL object is an **unregistered interface (type 0x21)** in the late-boot
+registry, and `f_C7EFE0`'s NULL-check (visible in the disasm at 0xc7f0ef,
+misaligned view) does not cover this call site. Two candidate fixes:
+(a) find what registers the 0x21 handler on PC and why the device path skips
+it (likely a shim/import the registration depends on returning the wrong
+thing), or (b) guard the call site the way 0xc7f0f2 does elsewhere. Either
+way the search is now a 2-function static read (0xc923bd's table + who fills
+type 0x21), not a 3-hour emulator grind.
+
+Cost of the next device iteration is bounded: the fault fires at ~11 min in
+Azahar deterministically, with full attribution armed (TESV_FAULT_REGS +
+N3DS_PC_RING in the cfg). Host replay hits its own 0xa0 wall at frame 15580
+in ~14 min with the same attribution.
