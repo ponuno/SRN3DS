@@ -110,6 +110,9 @@ static const char *const supported_keys[] = {
     "N3DS_PC_RING",
     "N3DS_PC_HIST",
     "N3DS_IP_WATCH",
+    /* Manager-A registry dump at the first beat with frames (measurement
+     * only; the host/device registry diff for the type-0x21 wall). */
+    "N3DS_MGRA_DUMP",
     /* 804 MHz/L2 speed-up request (default on; 0 skips osSetSpeedupEnable). */
     "N3DS_SPEEDUP",
     /* Text console on the top screen (default off: consoleInit crashes). */

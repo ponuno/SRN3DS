@@ -139,3 +139,9 @@ uint64_t n3ds_lift_container_index_bytes(void);
  * GuestMemory.used/count, never changes execution. */
 void n3ds_mem_guest_sample(size_t used, unsigned regions);
 void n3ds_mem_fault_sample(void);
+
+/* Device wall diagnostics (measurement only): dump the guest's manager-A
+ * registry entries ([0x1ba7490]) as slot/obj/vtable/+0x30 lines. The gen-side
+ * NULL guard calls this at the type-0x21 hit; the beat path calls it once
+ * when N3DS_MGRA_DUMP=1 and frames>0, for the host-vs-device diff. */
+void n3ds_mgr_a_dump(const char *tag);

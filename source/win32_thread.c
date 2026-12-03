@@ -424,6 +424,7 @@ static void device_progress_tick(void) {
     static unsigned smp_n;
     static uint64_t smp_ms;
     static uint64_t started, last_beat, prev_blocks, prev_io;
+    static int mgr_a_dumped;
     static int env_read, beat_ms, dump_ms, dumped;
     if (!env_read) {
         const char *b = getenv("TESV_BEAT_MS");
@@ -458,6 +459,17 @@ static void device_progress_tick(void) {
         memset(&irc, 0, sizeof irc);
         last_beat = now;
         if (d9_com_frame_stats) d9_com_frame_stats(&frames, &draws, &refused);
+        /* Measurement-only host/device diff: dump the guest manager-A
+         * registry once, at the first beat that has frames, so the
+         * registration state that passed the type-0x21 wall on the host can
+         * be compared with the device guard dump. */
+        if (frames && !mgr_a_dumped) {
+            const char *mflag = getenv("N3DS_MGRA_DUMP");
+            if (mflag && *mflag && strcmp(mflag, "0")) {
+                mgr_a_dumped = 1;
+                n3ds_mgr_a_dump("beat");
+            }
+        }
         if (win32_host_call_stats) win32_host_call_stats(&hc);
         /* Container decode cache: hits/misses/evictions decide whether a slow
          * stretch is decode thrash or genuine guest work. */
@@ -614,11 +626,30 @@ static DWORD WINAPI watchdog_proc(LPVOID unused) {
     uint64_t last_trace = start;
     uint64_t last_hist = start;
     N3dsWatchdogSample last_sample = watchdog_sample();
+    /* Host-side counterpart of the device beat's N3DS_MGRA_DUMP hook: dump the
+     * guest manager-A registry once, at the first tick with rendered frames,
+     * so the host registry (which passes the type-0x21 wall) can be diffed
+     * against the device guard dump. */
+    int mgr_a_dumped = 0;
     for (;;) {
         Sleep(50);
         uint64_t now = host_now_ms();
         int64_t gap = (int64_t)(now - g_activity_ms);
         if (gap < 0) gap = 0;
+        if (!mgr_a_dumped) {
+            const char *mflag = getenv("N3DS_MGRA_DUMP");
+            if (mflag && *mflag && strcmp(mflag, "0")) {
+                unsigned frames = 0, draws = 0, refused = 0;
+                if (d9_com_frame_stats)
+                    d9_com_frame_stats(&frames, &draws, &refused);
+                if (frames) {
+                    mgr_a_dumped = 1;
+                    n3ds_mgr_a_dump("host-watchdog");
+                }
+            } else {
+                mgr_a_dumped = 1; /* flag absent/0: never check again */
+            }
+        }
         /* Scheduling events are not the only progress: a lone runnable thread
          * yields to itself and a host-side asset job can run for minutes.  Any
          * completed IR block, moved PC, or new ReadFile byte is progress and

@@ -2175,32 +2175,35 @@ void n3ds_guard_null_interface(unsigned caller, unsigned kind) {
                 "[tesv] GUARD f_C8FC90 this=NULL caller=0x%08x kind=0x%08x "
                 "(unregistered interface; boot continues)\n",
                 caller, kind);
-        /* Dump manager A's entry list ([0x1ba7490] -> {array ptr, count}),
-         * one line per entry: its vtable and +0x30 member, so the missing
-         * registration is visible next to the registered ones. */
-        if (memory) {
-            uint32_t mgr = 0, arr = 0, cnt = 0;
-            if (!guest_read32(memory, 0x1ba7490u, &mgr) && mgr &&
-                !guest_read32(memory, mgr, &arr) &&
-                !guest_read32(memory, mgr + 8u, &cnt) && arr && cnt &&
-                cnt < 4096u) {
-                fprintf(stderr,
-                        "[tesv] mgrA=%08x entries=%u\n", mgr, cnt);
-                for (uint32_t i = 0; i < cnt && i < 64u; ++i) {
-                    uint32_t slot = 0, obj = 0, vt = 0, m30 = 0;
-                    if (guest_read32(memory, arr + 4u * i, &slot) || !slot)
-                        continue;
-                    (void)guest_read32(memory, slot, &obj);
-                    if (obj) {
-                        (void)guest_read32(memory, obj, &vt);
-                        (void)guest_read32(memory, obj + 0x30u, &m30);
-                    }
-                    fprintf(stderr, "[tesv] entry[%2u] slot=%08x obj=%08x "
-                            "vt=%08x +30=%08x\n", i, slot, obj, vt, m30);
-                }
-            } else {
-                fprintf(stderr, "[tesv] mgrA unreadable mgr=%08x\n", mgr);
-            }
+        n3ds_mgr_a_dump("guard");
+    }
+}
+
+/* Dump manager A's entry list ([0x1ba7490] -> {array ptr, count}), one line
+ * per entry: slot/object/vtable/+0x30. Used by the device guard above and,
+ * host-side, by the beat path (N3DS_MGRA_DUMP=1, first beat with frames>0)
+ * so the two registries can be diffed against each other. */
+void n3ds_mgr_a_dump(const char *tag) {
+    if (!memory) return;
+    uint32_t mgr = 0, arr = 0, cnt = 0;
+    if (guest_read32(memory, 0x1ba7490u, &mgr) || !mgr ||
+        guest_read32(memory, mgr, &arr) ||
+        guest_read32(memory, mgr + 8u, &cnt) || !arr || !cnt ||
+        cnt >= 4096u) {
+        fprintf(stderr, "[tesv] mgrA(%s) unreadable mgr=%08x\n", tag, mgr);
+        return;
+    }
+    fprintf(stderr, "[tesv] mgrA(%s)=%08x entries=%u\n", tag, mgr, cnt);
+    for (uint32_t i = 0; i < cnt && i < 64u; ++i) {
+        uint32_t slot = 0, obj = 0, vt = 0, m30 = 0;
+        if (guest_read32(memory, arr + 4u * i, &slot) || !slot)
+            continue;
+        (void)guest_read32(memory, slot, &obj);
+        if (obj) {
+            (void)guest_read32(memory, obj, &vt);
+            (void)guest_read32(memory, obj + 0x30u, &m30);
         }
+        fprintf(stderr, "[tesv] entry[%2u] slot=%08x obj=%08x vt=%08x +30=%08x\n",
+                i, slot, obj, vt, m30);
     }
 }
