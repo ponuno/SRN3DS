@@ -2160,3 +2160,20 @@ int n3ds_ir_invoke(CPU *c,uint32_t address,uint32_t end,const uint32_t *args,siz
     if(!end)return -1;
     return invoke_common(c,address,end,0,args,argc,result);
 }
+
+/* Guard diagnostic called from the lifted f_C8FC90 body: on device the boot
+ * registry's interface-type-0x21 lookup returns NULL (host registers the
+ * handler), and the unguarded call site in f_C7EFE0 (ret 0xc7f105) passed
+ * that NULL straight into f_C8FC90, which read [NULL+0x30] -> fault 0x30.
+ * Log once and let the boot continue; the consumer of [obj+0x8c] names the
+ * next wall. MEASUREMENT ONLY - not a shippable behaviour change. */
+void n3ds_guard_null_interface(unsigned caller, unsigned kind) {
+    static int hit = 0;
+    if (!hit) {
+        hit = 1;
+        fprintf(stderr,
+                "[tesv] GUARD f_C8FC90 this=NULL caller=0x%08x kind=0x%08x "
+                "(unregistered interface; boot continues)\n",
+                caller, kind);
+    }
+}
