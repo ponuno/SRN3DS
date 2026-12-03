@@ -2,15 +2,17 @@
 
 ## Parallelism and throughput
 
-- This workstation (measured 2026-11-30 via `Win32_ComputerSystem`/`Win32_Processor`)
-  is an **AMD Ryzen 7 7700: 8 cores / 16 logical CPUs, 31.1 GiB RAM** (2x16 GB
-  DDR5-6000), **AMD Radeon RX 7900 XTX** + iGPU, MSI B650M GAMING PLUS WIFI
-  (MS-7E24), Windows 11 build 26200. Every new subagent task must explicitly
-  optimise independent work for up to 16 threads and report wall time, not just
-  CPU time. (The 2026-11-29 notes describing an Intel i5-10300H / 8 threads were
-  taken on a different host; this Ryzen box is the current one.)
+- This workstation (measured 2026-12-03 via `Win32_ComputerSystem`/
+  `Win32_Processor`/`Win32_VideoController`/`Win32_LogicalDisk`) is a
+  **Lenovo 81Y4 laptop (IdeaPad Gaming 3 15IMH05): Intel Core i5-10300H,
+  4 cores / 8 logical CPUs, 2.5 GHz base, 15.9 GiB RAM** (2x8 GB DDR4-2933),
+  **NVIDIA GeForce GTX 1650 Ti 4 GB** + Intel UHD iGPU, Windows 11 build
+  26300.9974. The 2026-11-30 AMD Ryzen 7 7700 / 31.1 GiB / RX 7900 XTX notes
+  describe a different machine; measurements taken there keep that attribution.
+  Every new subagent task must explicitly optimise independent work for up to
+  8 threads and report wall time, not just CPU time.
 - Prefer process-level parallelism for independent files/functions:
-  - host C compilation: `HOST_CLANG_JOBS=8` (leaves threads for a concurrent host run and the agents; `4` if several engine slices run at once);
+  - host C compilation: `HOST_CLANG_JOBS=4` (8 logical CPUs; leaves threads for a concurrent host run and the agents); `8` only for a pure compile, `2` if several engine slices run at once;
   - future lift/instrument/slice shards: parallel processes with deterministic
     file partitioning and byte-identical output;
   - independent benchmarks/tests may run concurrently when they use distinct
@@ -18,10 +20,12 @@
 - Do not spawn more workers than logical CPUs. Large generated C files can use
   ~1вЂ“2 GiB each; keep total compile concurrency bounded and monitor memory.
 - Measure before/after wall time for any throughput change. A single-core
-  process on a 16-thread host is a bug in the harness, not a CPU shortage.
-- Host disks (2026-11-30): `C:` 893 GB (18 GB free), `D:` 447 GB (348 GB free),
-  `E:` 953 GB (47 GB free). Prefer `D:`/`E:` for generated output; `C:` is the
-  system/install disk and has repeatedly run out of space.
+  process on an 8-thread host is a bug in the harness, not a CPU shortage.
+- Host disks (2026-12-03): this laptop has a **single `C:` volume**, 446 GB
+  total (165 GB free). There is no `D:`, `E:` or `F:` drive. The build tree is
+  `C:\SkyrimN3DS_build` (`harness_skyrim`, `live_arm_check2\gen`,
+  `ir_container\tesv.irc`), the decrypted exe is `C:\skyr\TESV.exe`. Keep
+  generated output on `C:` but prune it; the volume has run low before.
 
 ## Execution safety
 
@@ -30,9 +34,9 @@
   land at a safe stage boundary.
 - All ARM builds use `tools/build.ps1 -Isolated <name>`; never overwrite shared
   artifacts.
-- Intermediates stay on `C:`/`D:`/`E:`. The console SD card gets only final
-  diagnostic `.3dsx`/CIA files and owner-provided game inputs. This host has no
-  `F:` drive (disks are `C:`, `D:`, `E:`); Azahar's virtual SD is
+- Intermediates stay on `C:`. The console SD card gets only final diagnostic
+  `.3dsx`/CIA files and owner-provided game inputs. This host has no card drive
+  and no `F:` drive (`C:` is the only volume); Azahar's virtual SD is
   `%APPDATA%\Azahar\sdmc`. Never read or write a physical card through the host
   filesystem.
 - Subagents run on `opencode-go/deepseek-v4.1-flash` unless the user explicitly

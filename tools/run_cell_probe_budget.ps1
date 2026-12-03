@@ -38,11 +38,23 @@ param(
     # Empty means "run until exit or MaxSec"; otherwise stop after this regex.
     [string]$StopAfter = '',
     [string]$Log = '',
-    [string]$IrcPath = 'E:\census_ir2\ir_container\tesv.irc',
+    # E: first (the 2026-11-30 Ryzen box), then the C:-only laptop fallback.
+    [string]$IrcPath = '',
     [int]$D3d9BudgetMB = 32,
+    # Fast profile: keep TESV_FAULT_REGS + memprobe (fault attribution), drop
+    # the per-call tracing (menu/ini trace, PC ring/hist, cecdc0 source fill
+    # logging).  Measured on the 4-core laptop: the full devlike probe set is
+    # the dominant per-run cost on deep runs; use it only when the trace itself
+    # is the subject.
+    [switch]$Fast,
     [string[]]$SetEnv = @()
 )
 $ErrorActionPreference = 'Continue'
+if (-not $IrcPath) {
+    $IrcPath = @('E:\census_ir2\ir_container\tesv.irc', 'C:\SkyrimN3DS_build\ir_container\tesv.irc') |
+        Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if (-not $IrcPath) { throw 'no tesv.irc found on E: or C:' }
+}
 
 $exe = Join-Path $RunDir 'tesv_slice.exe'
 if (-not (Test-Path -LiteralPath $exe)) { throw "no tesv_slice.exe in $RunDir" }
@@ -62,10 +74,17 @@ $env:TESV_D3D9_SHADER_SKIP_PROBE = '0'
 $env:TESV_D3D9_BUDGET_MB = "$D3d9BudgetMB"
 $env:TESV_CECDC0_SOURCE_FILL = '1'
 $env:N3DS_D3D9_QUIET = '4'
-$env:TESV_MENU_TRACE = '1'
-$env:TESV_INI_TRACE = '1'
-$env:N3DS_PC_RING = '1'
-$env:N3DS_PC_HIST = '1'
+if ($Fast) {
+    # Fast profile: fault attribution only.  Measured on the 4-core laptop
+    # (2026-12-03): the per-call tracing below is the dominant per-run cost on
+    # deep runs; turn it back on only when the trace itself is the subject.
+    Remove-Item Env:TESV_MENU_TRACE, Env:TESV_INI_TRACE, Env:N3DS_PC_RING, Env:N3DS_PC_HIST -ErrorAction SilentlyContinue
+} else {
+    $env:TESV_MENU_TRACE = '1'
+    $env:TESV_INI_TRACE = '1'
+    $env:N3DS_PC_RING = '1'
+    $env:N3DS_PC_HIST = '1'
+}
 $env:TESV_FAULT_REGS = '1'
 Remove-Item Env:TESV_FORCE_MENU -ErrorAction SilentlyContinue
 Remove-Item Env:TESV_NATIVE_REG_GUARD -ErrorAction SilentlyContinue
@@ -82,6 +101,25 @@ $p = Start-Process -FilePath $exe -WorkingDirectory $RunDir `
 Write-Host "[run] pid=$($p.Id) budget=$Budget out=$out err=$err"
 
 $hit = $null
+# Incremental marker scan: a Select-String over the whole growing log every
+# poll was O(n^2) on hour-long runs; only the new bytes are scanned now.
+$errPos = 0L
+$outPos = 0L
+function Read-LogTail([string]$Path, [long][ref]$Pos) {
+    $new = ''
+    if (-not (Test-Path -LiteralPath $Path)) { return $new }
+    $fs = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+    try {
+        if ($fs.Length -gt $Pos.Value) {
+            $fs.Position = $Pos.Value
+            $reader = New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8, $false, 4096, $true)
+            $new = $reader.ReadToEnd()
+            $Pos.Value = $fs.Length
+            $reader.Dispose()
+        }
+    } finally { $fs.Dispose() }
+    return $new
+}
 while (-not $p.HasExited) {
     if ($sw.Elapsed.TotalSeconds -ge $MaxSec) {
         Write-Host "[run] TIMEOUT after ${MaxSec}s, killing"
@@ -89,10 +127,13 @@ while (-not $p.HasExited) {
         break
     }
     Start-Sleep -Milliseconds 400
-    if ($StopAfter -and -not $hit -and (Test-Path -LiteralPath $err) -and
-        (Select-String -Path $err -Pattern $StopAfter -Quiet -CaseSensitive -ErrorAction SilentlyContinue)) {
-        $hit = Get-Date
-        Write-Host "[run] marker '$StopAfter' seen at $([int]$sw.Elapsed.TotalSeconds)s"
+    if ($StopAfter -and -not $hit) {
+        $newErr = Read-LogTail $err ([ref]$errPos)
+        $newOut = Read-LogTail $out ([ref]$outPos)
+        if (($newErr -match $StopAfter) -or ($newOut -match $StopAfter)) {
+            $hit = Get-Date
+            Write-Host "[run] marker '$StopAfter' seen at $([int]$sw.Elapsed.TotalSeconds)s"
+        }
     }
     if ($hit -and ((Get-Date) - $hit).TotalSeconds -ge $GraceSec) {
         Write-Host "[run] stopping after grace"

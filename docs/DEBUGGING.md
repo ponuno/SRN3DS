@@ -69,14 +69,16 @@ from `Cellenseres/OpenDSP` with `make -C library install` inside the devkitPro
 MSYS2 environment.
 
 TESV host slices compile translation units in parallel (`HOST_CLANG_JOBS`) and
-link once. The current host is an **AMD Ryzen 7 7700, 8 cores / 16 logical CPUs,
-31.1 GiB RAM** (2x16 GB DDR5-6000), **Radeon RX 7900 XTX**, Windows 11 build
-26200 (measured 2026-11-30 via `Win32_ComputerSystem`/`Win32_Processor`). The
-2026-11-29 note describing an Intel i5-10300H (4 cores / 8 threads, 16 GiB) was
-a different machine; measurements in `MEMORY_BUDGET_178.md`/`PARALLEL_LIFT.md`
-were taken on this 16-thread Ryzen. Use `HOST_CLANG_JOBS=8` here, which leaves
-threads for a concurrent engine run and the agents, and never run more than 3-4
-engine slices at once.
+link once. The current host (measured 2026-12-03 via
+`Win32_ComputerSystem`/`Win32_Processor`) is a **Lenovo 81Y4 laptop (IdeaPad
+Gaming 3 15IMH05): Intel Core i5-10300H, 4 cores / 8 logical CPUs, 2.5 GHz,
+15.9 GiB RAM** (2x8 GB DDR4-2933), **GeForce GTX 1650 Ti 4 GB** + Intel UHD,
+Windows 11 build 26300.9974, single `C:` volume (446 GB, 165 GB free). The
+2026-11-30 Ryzen 7 7700 / 31.1 GiB / RX 7900 XTX measurements were taken on a
+different machine; `MEMORY_BUDGET_178.md` and `PARALLEL_LIFT.md` therefore
+belong to that box. Use `HOST_CLANG_JOBS=4` here, which leaves threads for a
+concurrent engine run and the agents (`8` only for a pure compile), and never
+run more than 2-3 engine slices at once.
 Pass `-TesvRoot <game-root>` (or keep a `harness_skyrim` directory at one of the
 auto-detected locations) so the guest can see `Data`, DLLs and profile INIs;
 running with `.` as the root produces harness-only missing-file/NULL faults.

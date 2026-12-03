@@ -5,11 +5,12 @@ what was stale, and what has to be rebuilt. No device run is claimed here; the
 only measured numbers are file sizes, hashes, BSA index bytes and the host
 slice's own logs.
 
-Drive layout corrected 2026-11-30: this host has **no `F:` and no card drive**.
-`Win32_LogicalDisk` lists `C:` (893 GB, system), `D:` (447 GB, `tome`) and `E:`
-(953 GB); the 3DS card is reachable only through Azahar's virtual SD at
-`%APPDATA%\Azahar\sdmc` (`Skyrim` is a junction there). The 2026-11-29 note
-"mounted as `D:`" is obsolete — `D:` now holds the Steam library and backups.
+Drive layout corrected 2026-12-03: this host is a laptop with a **single `C:`
+volume** (446 GB, 165 GB free); there is no `D:`, `E:` or `F:` drive. The
+build tree is `C:\SkyrimN3DS_build`; the 3DS card is reachable only through
+Azahar's virtual SD at `%APPDATA%\Azahar\sdmc` (`Skyrim` is a junction to
+`C:\SkyrimN3DS_build\harness_skyrim`). The 2026-11-30 `C:`/`D:`/`E:` layout
+belongs to the Ryzen desktop, not to this machine.
 
 ## 1. Required layout
 

@@ -101,13 +101,14 @@ The section below describes 2026-11-27 and is kept for history. This one is curr
 - **World**: stream index schema 2 covers exteriors; compressed BSA ranges
   work; Havok gravity runs in a host harness (world/body/context/queue/
   integrate). World shader runtime paths are 18/691 — the honest backlog.
-- **Host (measured 2026-11-30).** AMD Ryzen 7 7700 (8 C / 16 T, 3.8 GHz base),
-  31.1 GiB DDR5-6000 (2x16 GB), AMD Radeon RX 7900 XTX + iGPU, MSI B650M
-  GAMING PLUS WIFI (MS-7E24, BIOS 1.93), Windows 11 build 26200. Disks: `C:`
-  893 GB (18 GB free), `D:` 447 GB (348 GB free), `E:` 953 GB (47 GB free); no
-  `F:` drive, Azahar's SD is `%APPDATA%\Azahar\sdmc`. Use `HOST_CLANG_JOBS=8`;
-  the earlier i5-10300H / 8-thread description in `docs/DEBUGGING.md` and
-  `docs/HANDOFF_NEXT.md` was a different host and is superseded here.
+- **Host (measured 2026-12-03).** Lenovo 81Y4 laptop (IdeaPad Gaming 3
+  15IMH05), Intel Core i5-10300H (4 C / 8 T, 2.5 GHz base), 15.9 GiB DDR4-2933
+  (2x8 GB), GeForce GTX 1650 Ti 4 GB + Intel UHD, Windows 11 build 26300.9974.
+  Single disk `C:` 446 GB (165 GB free), no `D:`/`E:`; build tree at
+  `C:\SkyrimN3DS_build`, decrypted exe at `C:\skyr\TESV.exe`, Azahar's SD is
+  `%APPDATA%\Azahar\sdmc`. Use `HOST_CLANG_JOBS=4` (8 logical CPUs). The
+  2026-11-30 Ryzen 7 7700 / 31.1 GiB / RX 7900 XTX description was a different
+  machine; measurements taken there keep that attribution.
 
 ## Older state (2026-11-27, `main`)
 

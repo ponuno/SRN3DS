@@ -3,6 +3,95 @@
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
 
+## Continuation 2026-12-03 (evening): the host debug loop is fast again
+
+The 2026-12-03 morning inventory listed the C: artifacts but the local gen was
+still the Nov-28 one (`live_arm_check2\gen`, one AOT entry), so every host
+slice run died early:
+
+* `Guest fault at 009a4af0: unknown function/import` (~28 s in), then, after
+  that address was lifted, `Guest fault at 00a7dce0: unknown function/import`
+  after ~1 s -- the documented tail-call-entry class.  Root cause on this
+  machine: **the host slice build never bound `g_fns`**.  `n3ds_ir_bind()`
+  only runs when the gen defines the strong `g_ir_table` symbol; a plain
+  `lift.py` gen does not, so `n3ds_ir_end()` was 0 for every non-AOT address,
+  the slice IR tier and the `N3DS_IR_GAP_MAX` tail-call fallback were inert,
+  and only the IRC + the compiled AOT bodies were reachable.
+
+The fix is the same table the hybrid flow already emits:
+
+```
+python tools/emit_slice_ir_table.py     C:/SkyrimN3DS_build/analysis/slice_dec03/slice_functions.json     C:/SkyrimN3DS_build/analysis/slice_dec03/gen
+HOST_CLANG_JOBS=4 powershell -File tools/run_host_tests.ps1 -Only tesv_slice     -SkipPython -BuildOnly -TesvSliceGen C:\SkyrimN3DS_buildnalysis\slice_dec03\gen     -TesvIrc C:\SkyrimN3DS_build\ir_container	esv.irc -OutDir C:\SkyrimN3DS_build\speed_dec03
+```
+
+`tools/emit_slice_ir_table.py` (new) writes `gen/tesv_ir_table.c` (27 180
+IrFnEntry rows, extent = max block end, sorted-unique checked) from
+`slice_functions.json`; it matches the `tesv_*.c` glob so `run_host_tests`
+links it without script changes, and the strong symbol overrides the weak
+extern in `n3ds_lift_runtime.c`.
+
+Measured on this laptop (i5-10300H, 4C/8T, `HOST_CLANG_JOBS=4`):
+
+* slice regen: `slice_pe --root entry --max-functions 30000 --max-insns
+  4000000 --extra-root 0x9a4af0 --extra-root 0xa90d10 --extra-root 0xcd7120
+  --extra-root 0xce45d0` -> 2m39s; `staged/lift.py` 4m06s (27 179 lifted,
+  1 rejected `junk int1`); cold rebuild of the 247 MB gen ~9 min; warm
+  rebuild after the ir-table edit 23 s; a table-only rebuild 2 s.
+* run (devlike probe set, guest+D3D9 512 MiB, 3e9 steps): startup completes
+  with **no guest fault in ~6 s** and reaches the engine's own
+  "Failed to initialize renderer." branch when the caps/SM3 probes are off;
+  with the full devlike set it runs to `Present: frame=3900 draws=7832
+  refused=0` in 182 s and `frame=4200 draws=12305` in 194 s, then faults at
+  `000000a0` unmapped (the known stream/accessor wall, not a harness issue).
+* Dropping `TESV_MENU_TRACE`/`TESV_INI_TRACE`/`N3DS_PC_RING`/`N3DS_PC_HIST`
+  changed the time-to-wall by <10 % (182 s -> 194 s, different frame count);
+  the interpretation itself, not the tracing, dominates here.  The caps and
+  SM3-gate probes are **required** for device creation (without them the
+  engine cleanly exits with "Failed to initialize renderer." after 5 s).
+* `tools/run_cell_probe_budget.ps1` now falls back to the C: irc path when
+  `E:` is absent and has a `-Fast` switch (keeps fault regs + memprobe, drops
+  the per-call tracing); its marker polling scans only new log bytes instead
+  of a full `Select-String` every 400 ms.
+
+One-command loop verified: `tools/fast_slice.ps1 -OutDir
+C:\SkyrimN3DS_build\slice_fast_dec03 -Gen
+C:\SkyrimN3DS_buildnalysis\slice_dec03\gen -Irc
+C:\SkyrimN3DS_build\ir_container	esv.irc` -> build 2 s, then a 280 s run
+with zero guest faults (its default budget is 160 MiB + shader-skip probe, so
+draws are refused by design there; use `run_cell_probe_budget.ps1 -D3d9BudgetMB 512`
+for the budget-isolated configuration above).
+
+`tools/grow_tesv_slice.ps1` was started and then stopped during this work
+(it duplicates the manual ir-table fix; iteration 1 of
+`C:\SkyrimN3DS_buildnalysis\growth_dec03` lifted 27 179 / rejected 1
+before the stop).  Its per-iteration cost here is slice ~2.6 min + lift
+~4 min + compile ~9 min; the `emit_slice_ir_table.py` route needs none of
+that unless a *new* root must be lifted.
+
+## Continuation 2026-12-03: host is the 4-core laptop again
+
+Measured 2026-12-03 via `Win32_ComputerSystem`/`Win32_Processor`/
+`Win32_VideoController`/`Win32_LogicalDisk`: **Lenovo 81Y4 (IdeaPad Gaming 3
+15IMH05), Intel Core i5-10300H 4 C / 8 T @ 2.5 GHz, 15.9 GiB DDR4-2933
+(2x8 GB), GeForce GTX 1650 Ti 4 GB + Intel UHD, Windows 11 build 26300.9974**.
+Only `C:` exists (446 GB total, 165 GB free). Present locally:
+`C:\SkyrimN3DS_build\harness_skyrim` (with the retail BSAs and ESMs),
+`C:\SkyrimN3DS_build\live_arm_check2\gen`, `C:\SkyrimN3DS_build\ir_container\
+tesv.irc` (62.7 MB), `C:\skyr\TESV.exe`, and Azahar's virtual SD at
+`%APPDATA%\Azahar\sdmc` (`Skyrim` -> `C:\SkyrimN3DS_build\harness_skyrim`).
+Toolchains present: `C:\msys64\opt\devkitpro` (devkitARM 16.1.0, libctru,
+tex3ds), `C:\llvm-mingw` (clang 23.1.6), `C:\OpenDSP`, repo `.venv` (Python
+3.14.2). Azahar is **2126.1.2** in `C:\Program Files\Azahar`. No physical New
+3DS run is claimed; the 3DS evidence in this file remains Azahar-only.
+
+Use `HOST_CLANG_JOBS=4` (8 logical CPUs; `8` only for a pure compile). Do not
+run a host cell replay and an Azahar boot concurrently on 4 cores. The
+2026-11-30 Ryzen 7 7700 / 31.1 GiB / RX 7900 XTX numbers and the `D:`/`E:`
+paths in older entries were measured on a different machine and keep that
+attribution. `AGENTS.md`, `docs/DEBUGGING.md`, `docs/HANDOFF.md` and
+`docs/DEVICE_TEST_CHECKLIST.md` now carry this host.
+
 ## Continuation 2026-12-02: wide TEXCOORD1 FLOAT1 is valid D3D9 input
 
 The remaining device refusal class is:
@@ -3305,6 +3394,8 @@ Two older expectations encoded the refusal and were updated
   CPUs, 31.1 GiB DDR5-6000, Radeon RX 7900 XTX, MSI B650M, Windows 11 26200)**;
   use `HOST_CLANG_JOBS=8`. `AGENTS.md` and `docs/DEBUGGING.md` carry the updated
   text. The 16-thread numbers above therefore still apply to this box.
+  **Superseded 2026-12-03:** the active host is the i5-10300H laptop again;
+  see the top section "Continuation 2026-12-03" and use `HOST_CLANG_JOBS=4`.
 
 ### Negative results (measured, do not repeat)
 
