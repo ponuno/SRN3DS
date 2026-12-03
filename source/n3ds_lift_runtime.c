@@ -1143,16 +1143,36 @@ void *n3ds_guest_ptr(uint32_t addr,size_t bytes) {
                                        *dump_p == '\t') ++dump_p;
                                 if (!*dump_p) break;
                                 char *dump_end = NULL;
+                                /* "p0x..." dereferences one pointer first;
+                                 * each extra 'p' dereferences again
+                                 * (pp0x... follows two pointers), so a
+                                 * runtime heap string behind a global is
+                                 * dumpable in one run. */
+                                int dump_deref = 0;
+                                while (*dump_p == 'p' || *dump_p == 'P') {
+                                    ++dump_deref;
+                                    ++dump_p;
+                                }
                                 unsigned long dump_addr = strtoul(dump_p, &dump_end, 0);
                                 if (!dump_end || dump_end == dump_p ||
                                     (dump_end && *dump_end && *dump_end != ',' &&
                                      *dump_end != ' ' && *dump_end != '\t') ||
                                     dump_addr > 0xfffffffful) break;
+                                uint32_t dump_target = (uint32_t)dump_addr;
+                                if (dump_deref && memory) {
+                                    for (int di = 0; di < dump_deref; ++di) {
+                                        uint32_t next = 0;
+                                        if (guest_read32(memory, dump_target,
+                                                         &next)) break;
+                                        dump_target = next;
+                                    }
+                                }
                                 const uint8_t *dump = guest_ptr(memory,
-                                    (uint32_t)dump_addr, 16u * 4u);
+                                    dump_target, 16u * 4u);
                                 if (dump) {
-                                    fprintf(stderr, "[guest] dump@%08lx:",
-                                            (unsigned long)dump_addr);
+                                    fprintf(stderr, "[guest] dump@%08lx%s:",
+                                            (unsigned long)dump_target,
+                                            dump_deref ? " (deref)" : "");
                                     for (unsigned k = 0; k < 16; ++k) {
                                         uint32_t value;
                                         memcpy(&value, dump + 4u * k, 4);
