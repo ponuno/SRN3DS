@@ -5039,3 +5039,37 @@ explicitly to the cfg; compare `irc_bytes` in the first `mem tag=`.
   `42a7f0c4` carrying "Male"/".hkx" (skeleton path holder). The earlier
   "timing-dependent" note was wrong: the no-fault 16,500 run was killed
   before the wall.
+
+### Device 0x30 fault: full attribution captured (TESV_FAULT_REGS on device)
+
+Added `TESV_FAULT_REGS=1` + `N3DS_PC_RING=1` to `sdmc:/Skyrim_N3DS.cfg`
+(all three keys are in the `n3ds_env_cfg` allowlist; no rebuild needed). The
+11:44 dec03c rerun reproduced the same device death at ~11 min and printed:
+
+```
+[guest] unmapped addr=00000030 bytes=4 last_call=00c8fc90
+        irc_fn=00fb5f30 irc_block=00fb5f4c ir_ip=00c7f0fa
+[guest] fault thread=1
+[guest] stack code words: +000=00c7f105 +01c=00c7f387 +024=00c74bd8
+        +078/+08c/+0c0=00a4ec70 +0ac=00a4edf3 +0f4=00a48e1e ...
+```
+
+Return chain (owners via tools/cell_dis.py against the mapped image):
+`f_C8FC90(this=NULL)` reads `[this+0x30]` -> fault 0x30; called from
+`f_C7EFE0` (ret 0xc7f105) <- `f_C7F2D0` (ret 0xc7f387) <- `f_C6D380`
+(ret 0xc74bd8) <- `f_A4EAC0` <- `f_A48D60` — **the heap allocator**
+(the same wrapper that allocated the TESNPC in the 0x164 factory).
+
+Context at the fault (`mem tag=exit`): `newlib_used=49,341,376` of
+`newlib_arena=49,426,432` (free 83 KiB, keepcost 2.4 KiB, largest 82 KiB),
+`guest_used=30.6 MB / 96.5 MB`, `linear_free=0`, `swap out=2821 in=805
+incompressible=137 unsafe=372`, `frames=0`.
+
+Reading: the device boot grinds ~135M blocks (~11 min in Azahar) and
+exhausts its newlib arena; the crash is inside the allocation path walking
+a NULL descriptor. **Anomaly to chase next: `newlib_arena=49.4 MB` while the
+build is 96x48** (dec02u measured `arena=100,528,128` at 96x48) — half the
+expected heap. Candidates: the 32 MiB guest page pool carving the OS heap
+area, the IRC/index mappings, or the 96x48 define not reaching the device
+allocator init. Check `[mem] guest page pool`/arena init lines in the next
+run's stderr before the boot loop starts.
