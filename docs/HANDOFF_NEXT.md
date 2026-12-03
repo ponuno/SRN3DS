@@ -5016,3 +5016,26 @@ container (md5 `bd12c39a...`). The host beats of the same build show
 shape, not a missing file. Next device experiment: rerun with the 27k-AOT
 gen (`speed_dec03` line, no IR dependency) or add `N3DS_IRC_ENABLE=1`
 explicitly to the cfg; compare `irc_bytes` in the first `mem tag=`.
+
+### dec03c: device-hot AOT + deterministic 15580 repro (measured)
+
+* The dec03b Azahar `irc=0/0/0` was an artifact of the broken first install
+  (bad NCCH extraction); with the corrected install the device IRC loads
+  (`irc=330444/12268/10220`, matching the host shape).
+* Device wd-profile of dec03b (free `ip=` samples over the whole run):
+  `00f5372d` 225, `006ebdfe` 165, `00aff168` 29, `004202b9` 20. `f_F5372D`
+  is a byte-wise CRT string loop; owners of the other two hot blocks are
+  `0xaff120` and `0x4202a0` (tiny leaf functions, absent from the host
+  top-400).
+* `dec03c` = sel_dec03b (AOT 86 = previous 81 + forced
+  F5372D/F53EBD/C8FC90/6EBC10/A4A070), same slice, `TESV_ARM_STEPS=0`,
+  96x48. CIA `C:\SkyrimN3DS_build\cia\dec03c\...` (1,503,680 B, id
+  603b2957, TMD hash verified). Boot pace unchanged in Azahar
+  (blocks/second ~equal to dec03b) — the emulated ARM boot loop itself is
+  the cost, not the byte-loop alone.
+* Host side: **two independent full runs faulted at exactly frame=15580**
+  (`cell_hybrid5.err.log` twice, 0xa0, after the `004352d0` gate) — the
+  repro is now deterministic; the fault dump shows the saved `this` at
+  `42a7f0c4` carrying "Male"/".hkx" (skeleton path holder). The earlier
+  "timing-dependent" note was wrong: the no-fault 16,500 run was killed
+  before the wall.
