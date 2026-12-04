@@ -2,10 +2,11 @@
  *
  * Input is the winning Interface/StartMenu.swf from sdmc:/Skyrim/Data/Update.bsa.
  * The CPU pipeline is the same bounded display-list/tessellation/solid-fill/A8
- * path used by menu_pipeline_e2e.  Imported font ids 34/41 are deliberately not
- * substituted: retail text stays empty.  One local Font3 '!' remains the A8
- * sampling control.  The combined 57,484-vertex / 86,160-index batch is sent as
- * one 16-bit indexed COM draw through the real Citro3D backend and Presented.
+ * path used by menu_pipeline_e2e.  Imported font ids 34/41 are resolved through
+ * fonts_en.swf + fontconfig.txt and the 3 authored labels are rasterised into a
+ * 256x256 A8 atlas; their quads share the indexed batch.  One local Font3 '!'
+ * remains the A8 sampling control.  The combined batch is sent as one 16-bit
+ * indexed COM draw through the real Citro3D backend and Presented.
  *
  * This file includes the production Citro3D adapter only to count the real
  * C3D_TexBind/TEV/C3D_DrawElements calls.  Every wrapper calls the production
@@ -29,6 +30,7 @@
 #include "menu_swf_batch.h"
 #include "menu_swf_display.h"
 #include "menu_swf_display_list.h"
+#include "menu_swf_font.h"
 #include "menu_swf_raster.h"
 #include "menu_swf_shape.h"
 #include "menu_swf_tess.h"
@@ -72,11 +74,13 @@ static void stage(const char *name) {
 
 #define BATCH_VERTEX_CAP 160000u
 #define BATCH_INDEX_CAP 100000u
-#define TEXT_VERTEX_CAP 4096u
-#define TEXT_INDEX_CAP 12288u
-#define ATLAS_SIZE 64u
+#define TEXT_VERTEX_CAP 32768u
+#define TEXT_INDEX_CAP 98304u
+#define ATLAS_SIZE 256u
 #define RASTER_SIZE 64u
+#define GLYPH_CELL_CAP 128u
 #define CONTROL_CODE 33u
+#define CONTROL_KEY 0xffffffffu
 #define WHITE_GLYPH 0xffffu
 #define SCRATCH_ADDR 0x10100000u
 #define SCRATCH_BYTES 0x300000u
@@ -177,13 +181,28 @@ static uint32_t g_batch_indices[BATCH_INDEX_CAP];
 static MenuSwfDisplayListRecord g_records[256];
 static MenuSwfEditText g_edits[MENU_SWF_DISPLAY_MAX_EDIT_TEXTS];
 static MenuSwfImportAssets g_imports[4];
-static uint8_t g_raster[RASTER_SIZE * RASTER_SIZE];
+static MenuSwfFontSummary g_font_items[32];
+static uint8_t g_control_raster[RASTER_SIZE * RASTER_SIZE];
+static uint8_t g_glyph_cells[GLYPH_CELL_CAP][RASTER_SIZE * RASTER_SIZE];
 static uint8_t g_atlas_pixels[ATLAS_SIZE * ATLAS_SIZE];
+static MenuSwfAtlasEntry g_unique_entries[GLYPH_CELL_CAP + 1];
+static MenuSwfAtlasEntry g_place_entries[MENU_SWF_TEXT_MAX_GLYPHS];
+
+typedef struct {
+    uint32_t key;
+    uint16_t font_id;
+    uint16_t glyph_index;
+    const uint8_t *pixels;
+    uint32_t width, height;
+} UniqueGlyph;
 
 typedef struct {
     uint32_t records, sprites, sprite_records, shape_records, text_records;
     uint32_t mask_records, unsupported_records, text_nonempty;
     uint32_t text_refused, text_font_mask;
+    uint32_t text_resolved, text_layouts, text_glyphs, text_quads;
+    uint32_t text_batch_vertices, text_batch_indices;
+    uint32_t unique_glyphs, atlas_glyphs;
     uint32_t tess_vertices, tess_triangles, strokes;
     uint32_t shape_vertices, shape_indices;
     uint32_t batch_vertices, batch_indices, batch_triangles;
@@ -266,16 +285,18 @@ static int append_shape(const MenuSwfDisplayListRecord *record,
     return 0;
 }
 
-static uint8_t *load_startmenu(size_t *out_size, uint32_t *out_crc,
-                               char *reason, size_t reason_cap) {
+static uint8_t *load_bsa_entry(const char *relative, size_t *out_size,
+                               uint32_t *out_crc, char *reason,
+                               size_t reason_cap) {
     const char *path = "sdmc:/Skyrim/Data/Update.bsa";
     BsaArchive *archive = NULL;
     BsaStatus status = bsa_open_path(path, NULL, &archive, reason, reason_cap);
     if (status != BSA_OK) return NULL;
     BsaMatch match;
-    status = bsa_find(archive, "interface/startmenu.swf", &match);
+    status = bsa_find(archive, relative, &match);
     if (status != BSA_OK) {
-        snprintf(reason, reason_cap, "%s: %s", path, bsa_status_name(status));
+        snprintf(reason, reason_cap, "%s!%s: %s", path, relative,
+                 bsa_status_name(status));
         bsa_close(archive);
         return NULL;
     }
@@ -283,15 +304,15 @@ static uint8_t *load_startmenu(size_t *out_size, uint32_t *out_crc,
     status = bsa_unpacked_size(archive, &match.entry, &size, reason, reason_cap);
     if (status != BSA_OK || !size || size > MENU_SWF_MAX_DECLARED) {
         if (status == BSA_OK)
-            snprintf(reason, reason_cap, "StartMenu size %lu is outside the SWF bound",
-                     (unsigned long)size);
+            snprintf(reason, reason_cap, "%s size %lu is outside the SWF bound",
+                     relative, (unsigned long)size);
         bsa_close(archive);
         return NULL;
     }
     uint8_t *bytes = malloc(size);
     size_t got = 0;
     if (!bytes) {
-        snprintf(reason, reason_cap, "StartMenu allocation failed");
+        snprintf(reason, reason_cap, "%s allocation failed", relative);
         bsa_close(archive);
         return NULL;
     }
@@ -302,9 +323,133 @@ static uint8_t *load_startmenu(size_t *out_size, uint32_t *out_crc,
         return NULL;
     }
     *out_size = size;
-    *out_crc = bsa_crc32(bytes, size);
+    if (out_crc) *out_crc = bsa_crc32(bytes, size);
     return bytes;
 }
+
+static uint8_t *load_startmenu(size_t *out_size, uint32_t *out_crc,
+                               char *reason, size_t reason_cap) {
+    return load_bsa_entry("interface/startmenu.swf", out_size, out_crc, reason,
+                          reason_cap);
+}
+
+/* Resolve an edit's imported font (34/41) through fonts_en.swf + fontconfig,
+ * then lay out its authored text with the real glyph geometry.  `run_fonts` is
+ * filled for every HTML run so callers can pick the right DefineFont for each
+ * glyph placement. */
+static MenuSwfStatus layout_record_text(
+    const MenuSwfEditText *edit, const MenuSwfFontList *fonts,
+    const MenuSwfFontConfig *config, const MenuSwfImportList *imports,
+    const uint8_t *font_source, size_t font_size, MenuSwfTextMesh *out,
+    const MenuSwfFontSummary *run_fonts[MENU_SWF_TEXT_MAX_RUNS],
+    MenuSwfFontResolution *resolution_out, char *reason, size_t reason_cap) {
+    memset(run_fonts, 0, MENU_SWF_TEXT_MAX_RUNS * sizeof *run_fonts);
+    MenuSwfFontResolution resolution;
+    MenuSwfStatus st = menu_swf_font_resolve(
+        imports, config, fonts, edit->font_id, "fonts_en.swf", &resolution,
+        reason, reason_cap);
+    if (st != MENU_SWF_OK) return st;
+    if (!resolution.font) {
+        snprintf(reason, reason_cap, "edit %u font %u did not resolve",
+                 edit->character_id, edit->font_id);
+        return MENU_SWF_ERR_NOTIMPL;
+    }
+    if (resolution_out) *resolution_out = resolution;
+
+    MenuSwfTextRun run_buf[MENU_SWF_TEXT_MAX_RUNS];
+    static char html_text[MENU_SWF_TEXT_MAX_CHARS + 1];
+    MenuSwfTextHtmlSummary html;
+    size_t html_len = 0;
+    uint32_t run_count = 0;
+    html_text[0] = 0;
+    st = menu_swf_text_edit_runs(edit, html_text, sizeof html_text, &html_len,
+                                 run_buf, MENU_SWF_TEXT_MAX_RUNS, &run_count,
+                                 &html, reason, reason_cap);
+    if (st != MENU_SWF_OK) return st;
+    for (uint32_t r = 0; r < run_count; ++r) {
+        if (!run_buf[r].has_face) continue;
+        MenuSwfFontResolution run_res;
+        st = menu_swf_font_resolve_face(
+            config, fonts, run_buf[r].face, run_buf[r].bold, run_buf[r].italic,
+            "fonts_en.swf", &run_res, reason, reason_cap);
+        if (st != MENU_SWF_OK) return st;
+        run_fonts[r] = run_res.font;
+    }
+
+    MenuSwfTextStyle style;
+    memset(&style, 0, sizeof style);
+    int64_t scale;
+    if (edit->has_font && edit->font_height) {
+        int64_t denom = 20LL * resolution.font->em_square *
+                        resolution.font->shape_scale;
+        scale = ((int64_t)edit->font_height * 65536LL + denom / 2) / denom;
+    } else {
+        scale = 65536LL / resolution.font->shape_scale;
+    }
+    style.m00 = style.m11 = (int32_t)scale;
+    if (edit->has_text_color) {
+        style.color = ((uint32_t)edit->color[3] << 24) |
+                      ((uint32_t)edit->color[0] << 16) |
+                      ((uint32_t)edit->color[1] << 8) | edit->color[2];
+    } else {
+        style.color = 0xffffffffu;
+    }
+    return menu_swf_text_layout_edit_resolved(
+        font_source, font_size, resolution.font, run_fonts, edit, &style, out,
+        reason, reason_cap);
+}
+
+/* Rasterise one placed glyph into its own RASTER_SIZE cell.  The layout already
+ * gave us the pixel bounds, so the coverage is drawn at (clamped) native size
+ * and the atlas quad maps the used rect back onto those bounds. */
+static int raster_glyph(const uint8_t *font_source, size_t font_size,
+                        const MenuSwfFontSummary *font,
+                        const MenuSwfTextGlyph *glyph, uint8_t *cell,
+                        MenuSwfTessMesh *scratch, const uint8_t **pixels,
+                        uint32_t *out_w, uint32_t *out_h, char *reason,
+                        size_t reason_cap) {
+    MenuSwfStatus st = menu_swf_tess_glyph(
+        font_source, font_size, font->font_id, glyph->code,
+        MENU_SWF_TESS_NON_ZERO, scratch, reason, reason_cap);
+    if (st != MENU_SWF_OK) return 0;
+    const MenuSwfTessMesh *mesh = scratch;
+    if (!mesh->vertex_count) return 0;
+    double raw_xmin = mesh->vertices[0].x, raw_xmax = mesh->vertices[0].x;
+    double raw_ymin = mesh->vertices[0].y, raw_ymax = mesh->vertices[0].y;
+    for (uint32_t v = 1; v < mesh->vertex_count; ++v) {
+        double x = mesh->vertices[v].x, y = mesh->vertices[v].y;
+        if (x < raw_xmin) raw_xmin = x;
+        if (x > raw_xmax) raw_xmax = x;
+        if (y < raw_ymin) raw_ymin = y;
+        if (y > raw_ymax) raw_ymax = y;
+    }
+    double raw_w = raw_xmax - raw_xmin;
+    double raw_h = raw_ymax - raw_ymin;
+    double wpx = (double)glyph->bounds.xmax - glyph->bounds.xmin;
+    double hpx = (double)glyph->bounds.ymax - glyph->bounds.ymin;
+    if (!(raw_w > 0.0) || !(raw_h > 0.0) || !(wpx > 0.0) || !(hpx > 0.0))
+        return 0;
+    double fit = 1.0;
+    if (wpx > RASTER_SIZE - 2.0) fit = (RASTER_SIZE - 2.0) / wpx;
+    if (hpx * fit > RASTER_SIZE - 2.0) fit = (RASTER_SIZE - 2.0) / hpx;
+    double scale = (wpx / raw_w) * fit;
+    MenuSwfRasterTransform transform;
+    memset(&transform, 0, sizeof transform);
+    transform.m00 = transform.m11 = scale;
+    transform.tx = (RASTER_SIZE - wpx * fit) / 2.0 - raw_xmin * scale;
+    transform.ty = (RASTER_SIZE - hpx * fit) / 2.0 - raw_ymin * scale;
+    MenuSwfRasterTarget target = {
+        RASTER_SIZE, RASTER_SIZE, RASTER_SIZE, cell, 0, 0};
+    MenuSwfRasterResult result;
+    MenuSwfRasterStatus rs = menu_swf_raster_mesh(mesh, &transform, &target,
+                                                  &result, reason, reason_cap);
+    if (rs != MENU_SWF_RASTER_OK || !result.has_coverage) return 0;
+    *pixels = cell + result.y0 * RASTER_SIZE + result.x0;
+    *out_w = result.x1 - result.x0;
+    *out_h = result.y1 - result.y0;
+    return 1;
+}
+
 
 static int build_menu(const uint8_t *swf, size_t swf_size, MenuSwfAtlasTarget *atlas,
                       uint32_t *out_vertices, uint32_t *out_indices,
@@ -411,8 +556,6 @@ static int build_menu(const uint8_t *swf, size_t swf_size, MenuSwfAtlasTarget *a
                 free(shapes); free(display); return -1;
             }
             if (len) ++stats->text_nonempty;
-            ++stats->text_refused;
-            stats->text_font_mask |= 1u << (edit->font_id & 31u);
         } else {
             ++stats->unsupported_records;
         }
@@ -420,19 +563,96 @@ static int build_menu(const uint8_t *swf, size_t swf_size, MenuSwfAtlasTarget *a
     CHECK(stats->records == 216 && stats->sprites == 71 &&
               stats->sprite_records == 106 && stats->shape_records == 53 &&
               stats->text_records == 57 && stats->text_nonempty == 3 &&
-              stats->text_refused == 57 && stats->mask_records == 0,
+              stats->text_refused == 0 && stats->mask_records == 0,
           "real display-list census is unchanged");
     CHECK(stats->tess_vertices == 57480 && stats->tess_triangles == 28718 &&
               stats->shape_vertices == 57480 && stats->shape_indices == 86154,
           "real shape tessellation/batch counts are unchanged");
     PHASE("shape_loop_done");
 
+    /* The font resolver assets ship in the same Update.bsa as StartMenu. */
+    PHASE("font_load");
+    size_t font_size = 0, config_size = 0;
+    uint8_t *font_source = load_bsa_entry("interface/fonts_en.swf", &font_size,
+                                          NULL, reason, reason_cap);
+    uint8_t *config_source = load_bsa_entry("interface/fontconfig.txt",
+                                            &config_size, NULL, reason,
+                                            reason_cap);
+    CHECK(font_source != NULL && config_source != NULL,
+          "fonts_en.swf and fontconfig.txt load from Update.bsa");
+    if (!font_source || !config_source) {
+        free(font_source);
+        free(config_source);
+        free(shapes);
+        free(display);
+        return -1;
+    }
+    MenuSwfFontList font_list = {g_font_items, 32, 0, 0, 0};
+    status = menu_swf_display_collect_fonts(font_source, font_size, &font_list,
+                                            reason, reason_cap);
+    CHECK(status == MENU_SWF_OK && font_list.count == 10 &&
+              font_list.skipped == 2,
+          "fonts_en yields 10 candidate fonts with 2 oversized skipped");
+    MenuSwfFontConfig font_config;
+    memset(&font_config, 0, sizeof font_config);
+    status = menu_swf_fontconfig_parse((const char *)config_source, config_size,
+                                       &font_config, reason, reason_cap);
+    CHECK(status == MENU_SWF_OK && font_config.count == 16,
+          "shipped fontconfig aliases parse");
+    if (status != MENU_SWF_OK) {
+        free(font_source);
+        free(config_source);
+        free(shapes);
+        free(display);
+        return -1;
+    }
+    PHASE("font_load_done");
+
+    /* Every imported edit field must resolve; the authored ones then get real
+     * glyph layouts. */
+    for (uint32_t i = 0; i < list.record_count; ++i) {
+        const MenuSwfEditText *edit =
+            menu_swf_display_find_edit_text(&edits, g_records[i].character_id);
+        if (!edit) continue;
+        MenuSwfFontResolution res;
+        MenuSwfStatus rs = menu_swf_font_resolve(
+            &imports, &font_config, &font_list, edit->font_id, "fonts_en.swf",
+            &res, reason, reason_cap);
+        if (rs == MENU_SWF_OK) {
+            ++stats->text_resolved;
+            fprintf(stderr,
+                    "TEXTFONT edit=%u requested=%u kind=%s resolved=%u "
+                    "face='%s' glyphs=%u\n",
+                    edit->character_id, edit->font_id,
+                    res.kind == MENU_SWF_FONT_MATCH_EXACT_ID ? "exact"
+                                                             : "fontconfig",
+                    res.resolved_id, res.face, res.font->glyph_count);
+        } else {
+            ++stats->text_refused;
+            stats->text_font_mask |= 1u << (edit->font_id & 31u);
+            fprintf(stderr, "TEXTFONT edit=%u id=%u refused: %s (%s)\n",
+                    edit->character_id, edit->font_id,
+                    menu_swf_status_name(rs), reason);
+        }
+    }
+    CHECK(stats->text_resolved == 57 && stats->text_refused == 0 &&
+              stats->text_font_mask == 0,
+          "all 57 imported edit fields resolve to real DefineFont3 faces");
+    PHASE("text_resolve_done");
+
     const MenuSwfFontSummary *font = NULL;
     for (uint32_t i = 0; i < display->stored_fonts; ++i)
         if (display->fonts[i].glyph_count == 243) { font = &display->fonts[i]; break; }
     CHECK(font != NULL, "local 243-glyph Font3 control is present");
-    if (!font) { free(shapes); free(display); return -1; }
+    if (!font) {
+        free(font_source);
+        free(config_source);
+        free(shapes);
+        free(display);
+        return -1;
+    }
 
+    /* Local '!' stays the known A8/atlas sampling control. */
     MenuSwfTextMesh text;
     text_init(&text);
     MenuSwfTextStyle text_style;
@@ -446,66 +666,149 @@ static int build_menu(const uint8_t *swf, size_t swf_size, MenuSwfAtlasTarget *a
           "local '!' control lays out with 159 triangles");
     PHASE("text_done");
     if (status != MENU_SWF_OK || text.glyph_count != 1 || text.missing_glyphs ||
-        text.triangle_count != 159) { free(shapes); free(display); return -1; }
+        text.triangle_count != 159) {
+        free(font_source);
+        free(config_source);
+        free(shapes);
+        free(display);
+        return -1;
+    }
     stats->glyph_tess_vertices = text.glyph_tess.vertex_count;
     stats->glyph_tess_triangles = text.glyph_tess.triangle_count;
-
-    double width = (double)text.glyphs[0].bounds.xmax - text.glyphs[0].bounds.xmin;
-    double height = (double)text.glyphs[0].bounds.ymax - text.glyphs[0].bounds.ymin;
-    double scale = (RASTER_SIZE - 2.0) / width;
-    double scale_y = (RASTER_SIZE - 2.0) / height;
-    if (scale_y < scale) scale = scale_y;
-    CHECK(scale > 0.0, "control glyph has a positive raster scale");
-    if (!(scale > 0.0)) { free(shapes); free(display); return -1; }
-
-    MenuSwfRasterTransform raster_transform;
-    memset(&raster_transform, 0, sizeof raster_transform);
-    raster_transform.m00 = raster_transform.m11 = scale;
-    raster_transform.tx = (RASTER_SIZE - width * scale) / 2.0 -
-                          text.glyphs[0].bounds.xmin * scale;
-    raster_transform.ty = (RASTER_SIZE - height * scale) / 2.0 -
-                          text.glyphs[0].bounds.ymin * scale;
-    MenuSwfRasterTarget raster_target = {
-        RASTER_SIZE, RASTER_SIZE, RASTER_SIZE, g_raster, 0, 0};
-    MenuSwfRasterResult raster_result;
-    MenuSwfRasterStatus raster_status = menu_swf_raster_mesh(
-        &text.glyph_tess, &raster_transform, &raster_target, &raster_result,
-        reason, reason_cap);
-    CHECK(raster_status == MENU_SWF_RASTER_OK && raster_result.has_coverage,
-          "local '!' control rasterises to A8");
+    const uint8_t *control_pixels = NULL;
+    uint32_t control_w = 0, control_h = 0;
+    int control_ok = raster_glyph(swf, swf_size, font, &text.glyphs[0],
+                                  g_control_raster, &text.glyph_tess,
+                                  &control_pixels,
+                                  &control_w, &control_h, reason, reason_cap);
+    CHECK(control_ok, "local '!' control rasterises to A8");
     PHASE("raster_done");
-    if (raster_status != MENU_SWF_RASTER_OK || !raster_result.has_coverage) {
-        free(shapes); free(display); return -1;
+    if (!control_ok) {
+        free(font_source);
+        free(config_source);
+        free(shapes);
+        free(display);
+        return -1;
     }
+
+    UniqueGlyph unique[GLYPH_CELL_CAP];
+    uint32_t unique_count = 0;
+    unique[unique_count].key = CONTROL_KEY;
+    unique[unique_count].font_id = font->font_id;
+    unique[unique_count].glyph_index = CONTROL_CODE;
+    unique[unique_count].pixels = control_pixels;
+    unique[unique_count].width = control_w;
+    unique[unique_count].height = control_h;
+    ++unique_count;
+
+    /* Pass 1: lay out each authored label and rasterise every distinct glyph
+     * once into its own cell. */
+    PHASE("text_raster");
+    for (uint32_t i = 0; i < list.record_count; ++i) {
+        const MenuSwfDisplayListRecord *record = &g_records[i];
+        if (record->is_sprite || record->has_clip_depth) continue;
+        const MenuSwfEditText *edit =
+            menu_swf_display_find_edit_text(&edits, record->character_id);
+        if (!edit) continue;
+        size_t len = 0;
+        status = menu_swf_text_edit_plain(edit, plain, sizeof plain, &len,
+                                          reason, reason_cap);
+        if (status != MENU_SWF_OK || !len) continue;
+        MenuSwfFontResolution resolution;
+        const MenuSwfFontSummary *run_fonts[MENU_SWF_TEXT_MAX_RUNS];
+        status = layout_record_text(edit, &font_list, &font_config, &imports,
+                                    font_source, font_size, &text, run_fonts,
+                                    &resolution, reason, reason_cap);
+        if (status != MENU_SWF_OK) {
+            ++stats->text_refused;
+            fprintf(stderr, "TEXTLAYOUT edit=%u refused: %s (%s)\n",
+                    edit->character_id, menu_swf_status_name(status), reason);
+            continue;
+        }
+        ++stats->text_layouts;
+        for (uint32_t g = 0; g < text.glyph_count; ++g) {
+            const MenuSwfTextGlyph *glyph = &text.glyphs[g];
+            if (!glyph->has_geometry || glyph->missing) continue;
+            const MenuSwfFontSummary *gf = resolution.font;
+            if (glyph->run_index < MENU_SWF_TEXT_MAX_RUNS &&
+                run_fonts[glyph->run_index])
+                gf = run_fonts[glyph->run_index];
+            uint32_t key = ((uint32_t)gf->font_id << 16) | glyph->glyph_index;
+            int found = -1;
+            for (uint32_t u = 0; u < unique_count; ++u)
+                if (unique[u].key == key) { found = (int)u; break; }
+            if (found < 0) {
+                if (unique_count >= GLYPH_CELL_CAP) {
+                    snprintf(reason, reason_cap,
+                             "more than %u distinct text glyphs", GLYPH_CELL_CAP);
+                    free(font_source);
+                    free(config_source);
+                    free(shapes);
+                    free(display);
+                    return -1;
+                }
+                const uint8_t *pixels = NULL;
+                uint32_t w = 0, h = 0;
+                if (!raster_glyph(font_source, font_size, gf, glyph,
+                                  g_glyph_cells[unique_count], &text.glyph_tess,
+                                  &pixels, &w, &h,
+                                  reason, reason_cap)) {
+                    fprintf(stderr, "TEXTRASTER edit=%u glyph=%u skipped\n",
+                            edit->character_id, glyph->code);
+                    continue;
+                }
+                unique[unique_count].key = key;
+                unique[unique_count].font_id = gf->font_id;
+                unique[unique_count].glyph_index = glyph->glyph_index;
+                unique[unique_count].pixels = pixels;
+                unique[unique_count].width = w;
+                unique[unique_count].height = h;
+                ++unique_count;
+            }
+            ++stats->text_glyphs;
+        }
+    }
+    stats->unique_glyphs = unique_count;
+    CHECK(stats->text_layouts == 3 && stats->text_glyphs > 0 &&
+              stats->unique_glyphs > 1,
+          "authored StartMenu labels yield real rasterised glyphs");
+    PHASE("text_raster_done");
 
     /* A 4x4 marker: a single texel is too easy to lose to point-sampling
      * rounding and the 1px shelf padding. */
     static uint8_t white_block[16];
     memset(white_block, 0xFF, sizeof white_block);
-    MenuSwfAtlasGlyph atlas_glyphs[2];
+    MenuSwfAtlasGlyph atlas_glyphs[GLYPH_CELL_CAP + 1];
     memset(atlas_glyphs, 0, sizeof atlas_glyphs);
-    atlas_glyphs[0].pixels = g_raster + raster_result.y0 * RASTER_SIZE + raster_result.x0;
-    atlas_glyphs[0].stride = RASTER_SIZE;
-    atlas_glyphs[0].width = raster_result.x1 - raster_result.x0;
-    atlas_glyphs[0].height = raster_result.y1 - raster_result.y0;
-    atlas_glyphs[0].glyph_index = CONTROL_CODE;
-    atlas_glyphs[1].pixels = white_block;
-    atlas_glyphs[1].stride = 4;
-    atlas_glyphs[1].width = atlas_glyphs[1].height = 4;
-    atlas_glyphs[1].glyph_index = WHITE_GLYPH;
+    for (uint32_t u = 0; u < unique_count; ++u) {
+        atlas_glyphs[u].pixels = unique[u].pixels;
+        atlas_glyphs[u].stride = RASTER_SIZE;
+        atlas_glyphs[u].width = unique[u].width;
+        atlas_glyphs[u].height = unique[u].height;
+        atlas_glyphs[u].glyph_index = (uint16_t)(u & 0xffffu);
+    }
+    atlas_glyphs[unique_count].pixels = white_block;
+    atlas_glyphs[unique_count].stride = 4;
+    atlas_glyphs[unique_count].width = atlas_glyphs[unique_count].height = 4;
+    atlas_glyphs[unique_count].glyph_index = WHITE_GLYPH;
     *atlas = (MenuSwfAtlasTarget){ATLAS_SIZE, ATLAS_SIZE, ATLAS_SIZE, g_atlas_pixels};
-    MenuSwfAtlasEntry entries[2];
     MenuSwfAtlasResult atlas_result;
     MenuSwfAtlasStatus atlas_status = menu_swf_atlas_pack(
-        atlas_glyphs, 2, atlas, entries, 2, &atlas_result, reason, reason_cap);
-    CHECK(atlas_status == MENU_SWF_ATLAS_OK && atlas_result.placed_glyphs == 2,
-          "control glyph and white texel pack into 64x64 A8");
+        atlas_glyphs, unique_count + 1, atlas, g_unique_entries,
+        GLYPH_CELL_CAP + 1, &atlas_result, reason, reason_cap);
+    CHECK(atlas_status == MENU_SWF_ATLAS_OK &&
+              atlas_result.placed_glyphs == unique_count + 1,
+          "real text glyphs and the white marker pack into a 256x256 A8 atlas");
     PHASE("atlas_done");
-    if (atlas_status != MENU_SWF_ATLAS_OK) { free(shapes); free(display); return -1; }
-    const MenuSwfAtlasEntry *white = NULL;
-    for (unsigned i = 0; i < 2; ++i)
-        if (entries[i].glyph_index == WHITE_GLYPH) white = &entries[i];
-    if (!white || !white->has_rect) { free(shapes); free(display); return -1; }
+    if (atlas_status != MENU_SWF_ATLAS_OK) {
+        free(font_source);
+        free(config_source);
+        free(shapes);
+        free(display);
+        return -1;
+    }
+    stats->atlas_glyphs = atlas_result.placed_glyphs;
+    const MenuSwfAtlasEntry *white = &g_unique_entries[unique_count];
     /* 4x4 marker: sample its centre, well away from the shelf padding. */
     uint32_t white_u = white->u + white->uw / 2u;
     uint32_t white_v = white->v + white->vh / 2u;
@@ -514,51 +817,163 @@ static int build_menu(const uint8_t *swf, size_t swf_size, MenuSwfAtlasTarget *a
         g_batch_vertices[i].v = white_v;
     }
 
-    MenuSwfBatchStyle batch_style;
-    memset(&batch_style, 0, sizeof batch_style);
-    batch_style.m00 = batch_style.m11 = scale;
-    batch_style.tx = 300.0 - text.glyphs[0].bounds.xmin * scale;
-    batch_style.ty = 200.0 - text.glyphs[0].bounds.ymin * scale;
-    batch_style.color = 0xffffffffu;
-    MenuSwfBatchVertex text_vertices[4];
-    uint32_t text_indices[6];
-    MenuSwfBatchResult text_result;
+    /* Pass 2: lay each label out again and emit one atlas quad per glyph at
+     * the record's flattened stage transform. */
+    PHASE("text_batch");
+    for (uint32_t i = 0; i < list.record_count; ++i) {
+        const MenuSwfDisplayListRecord *record = &g_records[i];
+        if (record->is_sprite || record->has_clip_depth) continue;
+        const MenuSwfEditText *edit =
+            menu_swf_display_find_edit_text(&edits, record->character_id);
+        if (!edit) continue;
+        size_t len = 0;
+        status = menu_swf_text_edit_plain(edit, plain, sizeof plain, &len,
+                                          reason, reason_cap);
+        if (status != MENU_SWF_OK || !len) continue;
+        MenuSwfFontResolution resolution;
+        const MenuSwfFontSummary *run_fonts[MENU_SWF_TEXT_MAX_RUNS];
+        status = layout_record_text(edit, &font_list, &font_config, &imports,
+                                    font_source, font_size, &text, run_fonts,
+                                    &resolution, reason, reason_cap);
+        if (status != MENU_SWF_OK) continue;
+        for (uint32_t g = 0; g < text.glyph_count; ++g) {
+            const MenuSwfTextGlyph *glyph = &text.glyphs[g];
+            memset(&g_place_entries[g], 0, sizeof g_place_entries[g]);
+            if (!glyph->has_geometry || glyph->missing) continue;
+            const MenuSwfFontSummary *gf = resolution.font;
+            if (glyph->run_index < MENU_SWF_TEXT_MAX_RUNS &&
+                run_fonts[glyph->run_index])
+                gf = run_fonts[glyph->run_index];
+            uint32_t key = ((uint32_t)gf->font_id << 16) | glyph->glyph_index;
+            for (uint32_t u = 0; u < unique_count; ++u)
+                if (unique[u].key == key) {
+                    g_place_entries[g] = g_unique_entries[u];
+                    break;
+                }
+        }
+        MenuSwfBatchStyle batch_style;
+        memset(&batch_style, 0, sizeof batch_style);
+        batch_style.m00 = (double)record->matrix.m00 / 65536.0;
+        batch_style.m01 = (double)record->matrix.m01 / 65536.0;
+        batch_style.m10 = (double)record->matrix.m10 / 65536.0;
+        batch_style.m11 = (double)record->matrix.m11 / 65536.0;
+        batch_style.tx = (double)record->matrix.tx / 20.0;
+        batch_style.ty = (double)record->matrix.ty / 20.0;
+        batch_style.color = 0xffffffffu;
+        MenuSwfBatchResult text_result;
+        MenuSwfBatchStatus batch_status = menu_swf_batch_text(
+            &text, g_place_entries, text.glyph_count, &batch_style, NULL,
+            g_batch_vertices + vertex_count,
+            BATCH_VERTEX_CAP - vertex_count,
+            g_batch_indices + index_count, BATCH_INDEX_CAP - index_count,
+            &text_result, reason, reason_cap);
+        if (batch_status != MENU_SWF_BATCH_OK) {
+            fprintf(stderr, "TEXTBATCH edit=%u refused: %s (%s)\n",
+                    edit->character_id, menu_swf_batch_status_name(batch_status),
+                    reason);
+            free(font_source);
+            free(config_source);
+            free(shapes);
+            free(display);
+            return -1;
+        }
+        uint32_t base = vertex_count;
+        for (uint32_t k = 0; k < text_result.index_count; ++k)
+            g_batch_indices[index_count + k] += base;
+        vertex_count += text_result.vertex_count;
+        index_count += text_result.index_count;
+        stats->text_quads += text_result.quad_count;
+        stats->text_batch_vertices += text_result.vertex_count;
+        stats->text_batch_indices += text_result.index_count;
+        fprintf(stderr,
+                "TEXTDRAW edit=%u id=%u record=%u glyphs=%u quads=%u "
+                "verts=%u indices=%u tx=%.1f ty=%.1f\n",
+                edit->character_id, record->character_id, i,
+                text.glyph_count, text_result.quad_count,
+                text_result.vertex_count, text_result.index_count,
+                batch_style.tx, batch_style.ty);
+    }
+
+    /* Control '!' one-quad draw at its historical stage position. */
+    MenuSwfBatchStyle control_style;
+    memset(&control_style, 0, sizeof control_style);
+    status = menu_swf_text_layout(swf, swf_size, font, "!", 1, &text_style,
+                                  &text, reason, reason_cap);
+    double width = status == MENU_SWF_OK && text.glyph_count
+                       ? (double)text.glyphs[0].bounds.xmax -
+                             text.glyphs[0].bounds.xmin
+                       : 0.0;
+    if (!control_ok || !(width > 0.0)) {
+        free(font_source);
+        free(config_source);
+        free(shapes);
+        free(display);
+        return -1;
+    }
+    double control_scale = (RASTER_SIZE - 2.0) / width;
+    double control_scale_y = (RASTER_SIZE - 2.0) /
+                             ((double)text.glyphs[0].bounds.ymax -
+                              text.glyphs[0].bounds.ymin);
+    if (control_scale_y < control_scale) control_scale = control_scale_y;
+    control_style.m00 = control_style.m11 = control_scale;
+    control_style.tx = 300.0 - text.glyphs[0].bounds.xmin * control_scale;
+    control_style.ty = 200.0 - text.glyphs[0].bounds.ymin * control_scale;
+    control_style.color = 0xffffffffu;
+    MenuSwfBatchResult control_result;
     MenuSwfBatchStatus batch_status = menu_swf_batch_text(
-        &text, entries, 1, &batch_style, NULL, text_vertices, 4,
-        text_indices, 6, &text_result, reason, reason_cap);
-    CHECK(batch_status == MENU_SWF_BATCH_OK && text_result.vertex_count == 4 &&
-              text_result.index_count == 6,
+        &text, g_unique_entries, 1, &control_style, NULL,
+        g_batch_vertices + vertex_count, BATCH_VERTEX_CAP - vertex_count,
+        g_batch_indices + index_count, BATCH_INDEX_CAP - index_count,
+        &control_result, reason, reason_cap);
+    CHECK(batch_status == MENU_SWF_BATCH_OK &&
+              control_result.vertex_count == 4 &&
+              control_result.index_count == 6,
           "control glyph becomes one atlas quad");
-    if (batch_status != MENU_SWF_BATCH_OK || text_result.vertex_count != 4 ||
-        text_result.index_count != 6) { free(shapes); free(display); return -1; }
-    if (vertex_count + 4 > BATCH_VERTEX_CAP || index_count + 6 > BATCH_INDEX_CAP) {
-        free(shapes); free(display); return -1;
+    if (batch_status != MENU_SWF_BATCH_OK) {
+        free(font_source);
+        free(config_source);
+        free(shapes);
+        free(display);
+        return -1;
     }
     uint32_t base = vertex_count;
-    memcpy(g_batch_vertices + vertex_count, text_vertices, sizeof text_vertices);
     for (unsigned i = 0; i < 6; ++i)
-        g_batch_indices[index_count + i] = base + text_indices[i];
+        g_batch_indices[index_count + i] = base + g_batch_indices[index_count + i];
     vertex_count += 4;
     index_count += 6;
+
     stats->batch_vertices = vertex_count;
     stats->batch_indices = index_count;
     stats->batch_triangles = index_count / 3u;
-    CHECK(vertex_count == 57484 && index_count == 86160 && stats->batch_triangles == 28720,
-          "combined real batch is 57,484 vertices / 86,160 indices / 28,720 triangles");
+    uint32_t expected_vertices =
+        57484u + stats->text_batch_vertices;
+    uint32_t expected_indices = 86160u + stats->text_batch_indices;
+    CHECK(vertex_count == expected_vertices && index_count == expected_indices,
+          "shape + real text + control batch counts agree");
+    CHECK(vertex_count <= 65536u,
+          "combined text/shape batch stays inside the 16-bit index range");
     *out_vertices = vertex_count;
     *out_indices = index_count;
     PHASE("build_menu_done");
-    fprintf(stderr, "MENU_CPU records=%u sprites=%u shapes=%u text=%u text_glyphs=0 "
-                    "tess_vertices=%u triangles=%u shape_batch=%u/%u control=%u/%u "
-                    "batch=%u/%u/%u atlas=%ux%u tags=%u\n",
+    fprintf(stderr, "MENU_CPU records=%u sprites=%u shapes=%u text=%u "
+                    "text_resolved=%u layouts=%u text_glyphs=%u quads=%u "
+                    "tess_vertices=%u triangles=%u shape_batch=%u/%u "
+                    "control=%u/%u text_batch=%u/%u batch=%u/%u/%u "
+                    "atlas=%ux%u unique=%u tags=%u\n",
             (unsigned)stats->records, (unsigned)stats->sprites,
             (unsigned)stats->shape_records, (unsigned)stats->text_records,
+            (unsigned)stats->text_resolved, (unsigned)stats->text_layouts,
+            (unsigned)stats->text_glyphs, (unsigned)stats->text_quads,
             (unsigned)stats->tess_vertices, (unsigned)stats->tess_triangles,
             (unsigned)stats->shape_vertices, (unsigned)stats->shape_indices,
             (unsigned)stats->glyph_tess_vertices, (unsigned)stats->glyph_tess_triangles,
+            (unsigned)stats->text_batch_vertices, (unsigned)stats->text_batch_indices,
             (unsigned)stats->batch_vertices, (unsigned)stats->batch_indices,
             (unsigned)stats->batch_triangles, (unsigned)ATLAS_SIZE,
-            (unsigned)ATLAS_SIZE, (unsigned)summary.tag_count);
+            (unsigned)ATLAS_SIZE, (unsigned)stats->unique_glyphs,
+            (unsigned)summary.tag_count);
+    free(font_source);
+    free(config_source);
     free(shapes);
     free(display);
     return g_errors ? -1 : 0;
@@ -794,11 +1209,11 @@ int main(void) {
         CHECK(g_apply_calls == 1, "one real PICA TEV apply");
         CHECK(g_draw_calls == 1, "one real C3D_DrawElements");
         CHECK(g_bind_calls >= 1 && g_last_bound != NULL, "A8 texture reaches C3D_TexBind(0)");
-        CHECK(g_draw_index_count == 86160 && g_draw_index_type == C3D_UNSIGNED_SHORT,
-              "PICA receives 86,160 unsigned-short indices");
+        CHECK(g_draw_index_count == index_count && g_draw_index_type == C3D_UNSIGNED_SHORT,
+              "PICA receives the unsigned-short combined index stream");
         CHECK(g_draw_index_hash == expected_index_hash, "PICA index stream hash matches CPU batch");
-        CHECK(gpu && gpu->cursor_color == 57484 && gpu->cursor_index == 86160,
-              "PICA keeps 57,484 compact vertices and 86,160 indices");
+        CHECK(gpu && gpu->cursor_color == vertex_count && gpu->cursor_index == index_count,
+              "PICA keeps the combined compact vertices and indices");
         CHECK(g_last_program_valid && g_last_program.stages == 1 &&
                   g_last_program.textures == 1 &&
                   (g_last_program.backend_flags & D9TEV_PLAN_MENU_TEXT) &&
@@ -818,9 +1233,10 @@ int main(void) {
                             "(not instrumented in this runner)\n");
         }
         CHECK(g_last_bound && g_last_bound->fmt == GPU_A8 &&
-                  g_last_bound->width == 64 && g_last_bound->height == 64 &&
+                  g_last_bound->width == ATLAS_SIZE &&
+                  g_last_bound->height == ATLAS_SIZE &&
                   C3D_TexGetType(g_last_bound) == GPU_TEX_2D,
-              "bound PICA texture is the 64x64 GPU_A8 atlas");
+              "bound PICA texture is the 256x256 GPU_A8 atlas");
         fprintf(stderr, "PICA_DRAW apply=%u draw_elements=%u bind=%u indices=%u type=%u "
                         "index_hash=%08lx expected_hash=%08lx vertices=%u cursor_indices=%u "
                         "plan=menu_text stages=1 textures=1 env_rgb=%u env_a=%u "
@@ -840,7 +1256,7 @@ int main(void) {
     fprintf(stderr, "MENU_FRAME_STATUS=%s cpu=%d submitted=%d present=%d checks=%d errors=%d\n",
             g_errors ? "FAIL" : presented ? "SUBMISSION_PASS_FRAME_NOT_CLAIMED" : "BUILD_ONLY",
             cpu_ok, submitted, presented, g_checks, g_errors);
-    fprintf(stderr, "scope=real StartMenu shapes + local '!' A8 control; imported text glyphs=0; "
+    fprintf(stderr, "scope=real StartMenu shapes + real resolved text glyphs + local '!' A8 control; "
                     "no visual/frame claim without an archived Azahar screenshot\n");
     fflush(stderr);
     stage("waiting_start");

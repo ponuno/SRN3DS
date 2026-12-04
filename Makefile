@@ -165,7 +165,7 @@ endif
 ifneq ($(strip $(MENU_FRAME)),)
 # menu_frame_main.c includes the production Citro3D adapter to count the real
 # bind/TEV/DrawElements calls, so d3d9_citro3d.o is deliberately not linked twice.
-export OFILES := menu_frame_main.o d3d9_core.o d3d9_texcache.o d3d9_texture_data.o d3d9_bc.o d3d9_vertex.o d3d9_adapter.o d3d9_null.o d3d9_shader.o d3d9_tev.o d3d9_menu_closure.o d3d9_menu_shader_runtime.o d3d9_pica_tev.o d3d9_pica_citro3d.o d3d9_cube_coords.o d3d9_menu_light.o d3d9_color_tev.o d3d9_demo_scene.o d3d9_com.o d3d9_com_demo.o d3d9_menu_text.o d3d9_capture.o bsa_reader.o menu_swf.o menu_swf_display.o menu_swf_display_list.o menu_swf_clip.o menu_swf_shape.o menu_swf_tess.o menu_swf_text.o menu_swf_raster.o menu_swf_atlas.o menu_swf_batch.o guest.o guest_heap.o pe_imports.o d9shader.shbin.o d9shader_color.shbin.o d9shader_cube.shbin.o
+export OFILES := menu_frame_main.o d3d9_core.o d3d9_texcache.o d3d9_texture_data.o d3d9_bc.o d3d9_vertex.o d3d9_adapter.o d3d9_null.o d3d9_shader.o d3d9_tev.o d3d9_menu_closure.o d3d9_menu_shader_runtime.o d3d9_pica_tev.o d3d9_pica_citro3d.o d3d9_cube_coords.o d3d9_menu_light.o d3d9_color_tev.o d3d9_demo_scene.o d3d9_com.o d3d9_com_demo.o d3d9_menu_text.o d3d9_capture.o bsa_reader.o menu_swf.o menu_swf_display.o menu_swf_display_list.o menu_swf_font.o menu_swf_clip.o menu_swf_shape.o menu_swf_tess.o menu_swf_text.o menu_swf_raster.o menu_swf_atlas.o menu_swf_batch.o guest.o guest_heap.o pe_imports.o d9shader.shbin.o d9shader_color.shbin.o d9shader_cube.shbin.o
 export INCLUDE += -I$(CURDIR)/$(BUILD)
 endif
 ifneq ($(strip $(AUDIO)),)
