@@ -1,7 +1,98 @@
-﻿# Next-session handoff вЂ” 2026-11-29
+# Next-session handoff вЂ” 2026-11-29
 
 Read this first, then `docs/HANDOFF.md` (current-state section),
 `docs/CIA_INSTALL.md`, `docs/AZAHAR_MENU.md` and `docs/VRAM_BUDGET.md`.
+
+## Continuation 2026-12-04 (evening): load chain reached 00690f90 on device; load task never dispatches
+
+Goal: cell != 0 + Present with draws in Azahar (device).  Present with draws is
+long done (frame=6400 draws=12800, long runs 38k+ frames, zero faults).
+Remaining: the cell load itself.
+
+**Chain progress (FIRST time on device, run dec03t_aot877 = 877 AOT, untrimmed
+ini):** `enter 0078a0a0` (t=3422) -> `006dc680` (3428.1) -> `00690f90`
+(3428.2) - then the log stops: no `00a4b5c0` (load start), ldreq=5485fea0
+pending, ldctx=0, cell=0, inload=1 forever, while Present continues
+(frame=37200 draws=74400, run killed at TimeoutSec=7200).
+
+**Host reference (cell_hybrid1.err.log 9541-9567):** `enter 00690f90
+from=0069dcd5` (t=199.9) -> ~50ms of frames + one `[file] A ...pex` -> `enter
+00a4b5c0 from=00691008` (t=250.2).  So the load start runs on a loader WORKER
+via the task queue, ~50ms after 00690f90 on the host.
+
+**Disassembly facts (TESV.exe, capstone):**
+- `00690f90`: `ecx=[0x1b2e868]` (load ctx global); if 0 -> return true
+  instantly; if `[ecx+0x2c]!=0` -> **spin `Sleep(0)` until cleared**
+  (0x690fa0-0x690fb5); then `ctx->vt[0](1)`, `[0x1b2e868]=0`.
+- `00691000`: thin thunk - `push esi; mov esi,ecx; call 0xa4b5c0` - 0xa4b5c0
+  IS the load start (host `from=00691008` = return addr of that call).
+- Task model: static descriptors (0x10cdd60, 0x10cdd6c) hold fn pointers;
+  workers (body 0x00a4b4a0, threads 9-12 = h=607-60a, created by 0xa4b53b in
+  0x00a4b500) dispatch via 0xa4bb00.  Only 4 code refs to 0x1b2e868:
+  0x690f92/0x690fad/0x690fc2 (00690f90) and 0x6982a5 (the creator: ctx ctor
+  0xa4b470, `[ctx]=0x10cdd60`, then post via 0xa4b500).  Task B (0x10cdd6c)
+  posted at 0x69dd68; a DIRECT `call 0xa4b5c0` sits at 0x69dd80 (host second
+  00a4b5c0, from=0069dd85, t=286).
+- Device worker thread 9 picks task this=010cdd60 (disp=006965b0), creates
+  h=507 (0xa5b26b), then logs NOTHING - never reaches the h=504 release
+  (0xa59840; host thread 9 creates h=543 **initial=1** max=1 @0xaf90dd +
+  h=545/547 events, then releases h=504 at 0xa59851 and wakes thread 8).
+
+**Sync handshake divergence (device-only):** 2641 `[sync] release REFUSED
+count=1 max=1` from threads 11/12 (caller 00a4e2ee = ReleaseSemaphore
+([ecx+0x34],1,0)); host: 0 REFUSED, 21 ok releases, 2 sems created with
+initial=1 (device: 0).  Tokens h=536/538 posted on device are never consumed
+(nobody even waits on them).
+
+**Sleep(0) logging trap:** `s_Sleep` (win32_shims.c ~947) logs `Sleep(0) from
+...` ONLY when `N3DS_FRAME_TRACE` is set (not in the cfg allowlist yet), so the
+00690f90 spin is INVISIBLE in device logs.  `[sync] Sleep 1 ms` lines are
+capped at 400.  Do not conclude "no spin" from missing Sleep lines.
+
+**ini trim REGRESSION (reverted):** trimming harness
+`Documents/My Games/Skyrim/Skyrim.ini` [Archive] to
+Shaders/Interface/Textures/Meshes caused a per-script probe storm: 1889+
+individual `.pex` reads at ~0.63 reads/s (each ~1.6s through Azahar+shim) in
+phase 0x644e50, vs 2 pex reads total with the full list.  Entry into 0x644e50
+was ~1600s in BOTH - the trim saved nothing.  Full list restored verbatim from
+`harness_skyrim/Skyrim.ini` (List: Update, Misc, Shaders, Interface, Textures,
+Meshes, Animations; List2: Voices, VoicesExtra).  Loose DATA/SCRIPTS holds only
+4 files; the pex reads come out of Interface.bsa.
+
+**New probes (committed, in source/n3ds_lift_runtime.c):** 0x00691000 added to
+the [menu] va[] table; 00690f90 entry now prints
+`[menu] loadwait g=%08x flag2c=%02x vt0=%08x` (ctx global, its busy flag, the
+dispatch target).  This is decisive on the spin-vs-task question.
+
+**dec03u build (installed, content 0955e3b3):** sel_dec03i = 1505 AOT
+(sel_dec03h 816 + 689), ARM built via build_dec03u.sh (MAKE_RC=0), CIA
+installed+verified.  Hot owners measured in the device stall that are STILL
+NOT in sel_dec03i (batch8 TODO): 0x402290 0x409080 0x454020 0x4e9940 0x642f30
+0x646773 0x646c72 0x687e10 0x86a3a0 0x91d870 0x9241a0 0x9258a0 0x9278e0
+0x93f050 0x9e24e0 0xa49c60 0xb083e0 0xba0cb0 0xbc3a20 0xbe5130 0xc3e3a0
+(0x401710 = lift overhead, 0x690f90 = the spin itself - not useful to AOT).
+
+**Last run:** dec03u_cell (dec03u + full ini) ended cleanly (rc=0, no fault)
+at beat t=1511s - closed by hand during machine switch.  Needs a restart.
+
+**Next steps:**
+1. Restart the run (see PORT_LOG entry dec03v for the exact command):
+   tools/run_azahar_engine.ps1 with App = content\0955e3b3.app, Name
+   dec03u_cell, TimeoutSec 7200, cwd=SRN3DS.  Full ini must stay.  Chain
+   expected ~t=3400; watch for `[menu] loadwait` and `enter 00691000`:
+   - `flag2c=1` -> the main thread IS spinning in 00690f90; then xref who
+     clears `[ctx+0x2c]` (load-engine region 0x42xxxx/0x435xxx; ctx created in
+     0x698280's caller) or repair the flag.
+   - `enter 00691000` fires but no `00a4b5c0` -> impossible by construction
+     (thunk) - recheck the probe order.
+   - neither -> add probes at 0x006965b0 (first task disp) and 0x69dd68
+     (task B post) and rerun.
+2. Consider `N3DS_FRAME_TRACE` in the cfg allowlist (n3ds_env_cfg.c) to make
+   Sleep(0) spins visible.
+3. batch8 (the 21 owners above) via tools/ir_make_hybrid.py with
+   --functions C:/SkyrimN3DS_build/analysis/tesv/functions.json + sel_dec03i ->
+   gen_dec03j -> ARM build -> CIA -> install.
+4. On cell != 0: confirm Present with draws>0 on the cell, then close the goal.
 
 ## Continuation 2026-12-03 (evening): the host debug loop is fast again
 
