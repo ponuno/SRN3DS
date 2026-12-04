@@ -1,0 +1,10 @@
+﻿CIA: C:/SkyrimN3DS_build/cia/dec03h/Skyrim_N3DS_tesv_dec03h.cia
+bytes: 1503680
+sha256: 1a8a58af2a4913aa158b0949383897d00c87f163ee0a860850f1c4ecede3091f
+title_id: 000400000F0D5900
+ncch_offset: 0x3900
+content_bytes: 1474048
+smdh: present
+sections: cert=2560 ticket=848 tmd=2868 meta=15040
+rsf: C:\Users\vasya\Documents\SkyrimN3DS\SRN3DS\tools\cia\template.rsf
+exheader: SystemModeExt=178MB CpuSpeed=804MHz EnableL2Cache=true SystemMode=96MB

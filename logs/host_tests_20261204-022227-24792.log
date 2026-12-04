@@ -1,0 +1,15 @@
+[02:22:27] menu_closure: tests/fixtures/menu_closure_real_shaders.h is absent; run tools/extract_closure_fixtures.py with your Shaders.bsa to enable this test
+[02:22:27] Pilot test uses C:\Users\vasya\Documents\SkyrimN3DS\SRN3DS\pilot_out_mult\D3DXMatrixMultiply\gen
+[02:22:27] Transpose pilot test uses C:\Users\vasya\Documents\SkyrimN3DS\SRN3DS\pilot_out_mult\D3DXMatrixTranspose\gen
+[02:22:27] MultiplyTranspose pilot test uses C:\Users\vasya\Documents\SkyrimN3DS\SRN3DS\pilot_out_mult\D3DXMatrixMultiplyTranspose\gen
+[02:22:27] PlaneTransform pilot test uses C:\Users\vasya\Documents\SkyrimN3DS\SRN3DS\pilot_out_mult\D3DXPlaneTransform\gen
+[02:22:27] Vec3TransformCoord pilot test uses C:\Users\vasya\Documents\SkyrimN3DS\SRN3DS\pilot_out_mult\D3DXVec3TransformCoord\gen
+[02:22:27] Vec3TransformNormal pilot test uses C:\Users\vasya\Documents\SkyrimN3DS\SRN3DS\pilot_out_mult\D3DXVec3TransformNormal\gen
+[02:22:27] Vec3Normalize pilot test uses C:\Users\vasya\Documents\SkyrimN3DS\SRN3DS\pilot_out_mult\D3DXVec3Normalize\gen
+[02:22:27] PlaneNormalize pilot test uses C:\Users\vasya\Documents\SkyrimN3DS\SRN3DS\pilot_out_mult\D3DXPlaneNormalize\gen
+[02:22:27] MatrixInverse pilot test uses C:\Users\vasya\Documents\SkyrimN3DS\SRN3DS\pilot_out_mult\D3DXMatrixInverse\gen
+[02:22:45] BUILD tesv_slice (clang jobs=2, object cache C:\Users\vasya\Documents\SkyrimN3DS\SRN3DS\build_host_objcache)
+[02:37:43] COMPILE FAIL: tesv_slice (see C:\Users\vasya\Documents\SkyrimN3DS\SRN3DS\logs\20261204-022227-24792_tesv_slice.build.log)
+[02:37:43] PYTHON tests
+[02:37:43] Summary: 0 passed, 0 diagnostic, 1 failed
+[02:37:43] Failed: tesv_slice

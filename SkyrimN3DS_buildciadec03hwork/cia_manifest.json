@@ -1,0 +1,24 @@
+﻿{
+    "created_at":  "2026-12-03T15:33:06.5697253+03:00",
+    "elf":  "dist/Skyrim_N3DS_tesv_dec03h/Skyrim_N3DS_tesv_dec03h.elf",
+    "elf_sha256":  "33b4da89ae9978ce1609108b8675890700d1a264f23b79871357b3498a436b4f",
+    "rsf":  "C:\\Users\\vasya\\Documents\\SkyrimN3DS\\SRN3DS\\tools\\cia\\template.rsf",
+    "rsf_sha256":  "d69ee26aa2b91f807e002e1e3753afa872cd694077ab30db87ed14331c675ef3",
+    "cia":  "C:/SkyrimN3DS_build/cia/dec03h/Skyrim_N3DS_tesv_dec03h.cia",
+    "cia_bytes":  1503680,
+    "cia_sha256":  "1a8a58af2a4913aa158b0949383897d00c87f163ee0a860850f1c4ecede3091f",
+    "title_id":  "000400000F0D5900",
+    "content_bytes":  1474048,
+    "smdh":  true,
+    "exheader":  {
+                     "l2_cache":  "true",
+                     "cpu_speed":  "804MHz",
+                     "system_mode":  "96MB",
+                     "system_mode_ext":  "178MB"
+                 },
+    "tools":  {
+                  "bannertool":  "C:\\msys64\\opt\\devkitpro\\tools\\bin\\bannertool.exe",
+                  "makerom":  "C:\\msys64\\opt\\devkitpro\\tools\\bin\\makerom.exe"
+              },
+    "note":  "Local build only. Contains generated code derived from the owner\u0027s game files; do not distribute."
+}
