@@ -65,6 +65,7 @@ static const char *const supported_keys[] = {
     /* Diagnostic startup switches used by the menu investigation; all are
      * measurement-only and never change DevCaps. */
     "TESV_FORCE_MENU",
+    "TESV_INIT_VTABLE",
     "TESV_NATIVE_REG_GUARD",
     "TESV_BINK_NO_DECODER",
     /* Device log volume: the boot loop repeats the same D3D9 refusal ~10^5

@@ -337,6 +337,43 @@ static int force_menu_patch(GuestMemory *m) {
  * on this port) the helpers dereference [ecx+0x30]/[ecx+0x38] and fault at
  * 0x30/0x38.  Replacing the three calls with `xor eax,eax` is exactly what a
  * null-safe helper returns (0) and lets the cell load continue.  Not a fix. */
+/* TESV_INIT_VTABLE=1: measurement-only vtable-slot patch.
+ *
+ * The loader-thread body (0xa4bad0) dispatches the init callback through
+ * [vtable+4] of its `this` (call at 0xa4bb00).  On the host the call for the
+ * 0xb9f650-class object lands in 0x699960 (the callback that creates the load
+ * context 0x1b2e864 and posts the first pool task).  The raw mapped image
+ * holds 0x8b573446 in [0xb9f654] (unrelocated); the host ends up calling
+ * 0x699960 anyway while the device dispatches elsewhere (0x699960 is never
+ * entered; the flow diverts to 0x649820 and stalls).  Writing the host's
+ * resolved target into the slot makes the device take the host's path.
+ * Measurement only; not a fix. */
+static int init_vtable_patch(GuestMemory *m) {
+    const char *e = getenv("TESV_INIT_VTABLE");
+    if (!e || !*e || !strcmp(e, "0")) return 0;
+    uint8_t cur[4] = {0, 0, 0, 0};
+    if (!m || guest_read(m, 0x00b9f654u, cur, 4)) {
+        fprintf(stderr, "[init-vtable] REFUSED: cannot read 0x00b9f654\n");
+        return -1;
+    }
+    if (cur[0] != 0x46u || cur[1] != 0x34u || cur[2] != 0x57u ||
+        cur[3] != 0x8bu) {
+        fprintf(stderr,
+                "[init-vtable] REFUSED: 0x00b9f654 is %02X %02X %02X %02X; "
+                "expected 46 34 57 8B\n", cur[0], cur[1], cur[2], cur[3]);
+        return -1;
+    }
+    const uint8_t target[4] = {0x60u, 0x99u, 0x69u, 0x00u}; /* 0x00699960 */
+    if (guest_write(m, 0x00b9f654u, target, 4)) {
+        fprintf(stderr, "[init-vtable] REFUSED: write failed\n");
+        return -1;
+    }
+    fprintf(stderr,
+            "[init-vtable] MEASUREMENT ONLY: [0x00b9f654] := 0x00699960 "
+            "(the host's init-callback target)\n");
+    return 0;
+}
+
 static int msgbox_guard_patch(GuestMemory *m) {
     const char *e = getenv("TESV_MSGBOX_GUARD");
     if (!e || !*e || !strcmp(e, "0")) return 0;
@@ -659,6 +696,10 @@ static int run(const char *exe, const char *root, uint64_t steps, size_t budget,
     }
     if (force_menu_patch(&b.memory)) {
         printf("force-menu patch: refused; guest run not started\n");
+        goto out;
+    }
+    if (init_vtable_patch(&b.memory)) {
+        printf("init-vtable patch: refused; guest run not started\n");
         goto out;
     }
     if (msgbox_guard_patch(&b.memory)) {
