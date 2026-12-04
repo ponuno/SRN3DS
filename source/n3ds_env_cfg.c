@@ -24,6 +24,7 @@ static const char *const supported_keys[] = {
     "N3DS_TARGET_VRAM_LIMIT",
     "N3DS_STREAM",
     "N3DS_STREAM_INDEX",
+    "N3DS_IO_TRACE",
     "N3DS_STREAM_DATA",
     "N3DS_IRC_PATH",
     "N3DS_IRC_ENABLE",
