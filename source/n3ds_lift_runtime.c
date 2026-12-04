@@ -914,9 +914,20 @@ int n3ds_lift_bind_modules(GuestMemory *m,const FnModule *list,unsigned n) {
     if(!m || (!list && n) || ever_bound)return -1;
     for(unsigned k=0;k<n;++k){
         const FnEntry *table=list[k].table;unsigned count=list[k].count;
-        if(!count || !table)return -1;
-        for(unsigned i=0;i<count;++i)if(!table[i].fn || table[i].addr>=WIN32_THUNK_BASE || (i && table[i-1].addr>=table[i].addr))return -1;
-        for(unsigned j=0;j<k;++j)if(table[0].addr<=list[j].table[list[j].count-1].addr && list[j].table[0].addr<=table[count-1].addr)return -1;
+        if(!count || !table){fprintf(stderr,"[bind] module %u '%s': empty\n",k,list[k].name?list[k].name:"?");return -1;}
+        for(unsigned i=0;i<count;++i)if(!table[i].fn || table[i].addr>=WIN32_THUNK_BASE || (i && table[i-1].addr>=table[i].addr)){
+            fprintf(stderr,"[bind] module %u '%s' REJECT at i=%u/%u: fn=%p addr=%08x prev=%08x\n",
+                    k,list[k].name?list[k].name:"?",i,count,(void*)table[i].fn,
+                    (unsigned)table[i].addr,(unsigned)(i?table[i-1].addr:0));
+            return -1;
+        }
+        for(unsigned j=0;j<k;++j)if(table[0].addr<=list[j].table[list[j].count-1].addr && list[j].table[0].addr<=table[count-1].addr){
+            fprintf(stderr,"[bind] module %u '%s' [%08x..%08x] overlaps module %u '%s' [%08x..%08x]\n",
+                    k,list[k].name?list[k].name:"?",(unsigned)table[0].addr,(unsigned)table[count-1].addr,
+                    j,list[j].name?list[j].name:"?",
+                    (unsigned)list[j].table[0].addr,(unsigned)list[j].table[list[j].count-1].addr);
+            return -1;
+        }
     }
     memory=m;modules=list;module_count=n;ever_bound=1;
 #if defined(__ELF__) || defined(__3DS__) || defined(_WIN32)
