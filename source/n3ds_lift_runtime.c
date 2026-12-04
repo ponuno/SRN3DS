@@ -253,7 +253,7 @@ menu_trace(CPU *c,uint32_t addr){
         0x00649820u,0x00644e50u,0x006470d0u,0x0064b720u,0x0064b640u,
         0x0064f0c0u,0x00bbaa90u,0x0064e9d0u,0x00ba7b40u,0x00bbedc0u,
         0x00bbb1d0u,0x00649520u,0x00648f20u,0x00648f70u,
-        0x00690f90u,0x008e1950u,0x00431b00u,0x00a4b470u,0x00a4b500u,0x00a4b5c0u,
+        0x00690f90u,0x00691000u,0x008e1950u,0x00431b00u,0x00a4b470u,0x00a4b500u,0x00a4b5c0u,
         0x00876f60u,0x00876fc0u,0x00876b90u,0x00a60c80u,0x00a60c10u,
         0x00a5eaa0u,0x00a5ed20u,0x008779d0u,0x00877a50u,0x008765f0u,0x00876bf0u,
         0x00876a50u,0x00a64ba0u,0x00a64940u,0x00401710u,0x006f3f9du,0x006f3fd8u,
@@ -298,6 +298,16 @@ menu_trace(CPU *c,uint32_t addr){
             (unsigned)sing,(unsigned)(flag94&0xffu),
             (unsigned)a0,(unsigned)a1,(unsigned)c->r[1]);
     if(addr==0x006982c0u)menu_gate_trace();
+    if(addr==0x00690f90u){
+        /* 0x690f90 waits for [ctx+0x2c]==0 (ctx=[0x1b2e868]) and then calls
+         * ctx->vt[0](1); on the device the chain stalled here for hours with
+         * [ctx+0x2c] never cleared.  Print the wait state at every entry. */
+        uint32_t lc=menu_rd32(0x1b2e868u);
+        uint32_t f2c=lc?menu_rd32(lc+0x2cu):0;
+        uint32_t v0=lc?menu_rd32(lc):0;
+        fprintf(stderr,"[menu]   loadwait g=%08x flag2c=%02x vt0=%08x\n",
+                (unsigned)lc,(unsigned)(f2c&0xffu),(unsigned)v0);
+    }
     if(addr==0x00a4bad0u){
         /* Virtual init callback: print object/vtable/slot 1 so we can see which
          * method the device actually calls (the host calls 0x699960).
