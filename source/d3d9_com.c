@@ -44,6 +44,10 @@ void stream_host_frame_tick(GuestMemory *mem);
 #define LOCK_BASE 0x31000000u
 #define LOCK_STRIDE 0x00400000u
 #define MAX_OBJECTS 8192u
+/* Deferred COM objects are released at Present today.  A cell load can run for
+ * minutes without Present, so flush them when the list reaches this bound (or
+ * the table fills) instead of spending all 8192 slots on dead objects. */
+#define DEFERRED_FLUSH 1024u
 /* Guest lock windows.  A per-object address (LOCK_BASE + object_index *
  * LOCK_STRIDE) wraps after 1024 objects and, at index 60..123, lands inside the
  * 0x40000000 guest heap slab; a large texture lock there shadows live heap
@@ -156,6 +160,7 @@ _Static_assert(sizeof(Obj) <= 256, "COM object slot exceeds its memory budget");
 static struct {
     GuestMemory *mem;D9Device *device;const D9Backend *backend;void *backend_ctx;size_t backend_limit;int owns_device;
     Obj *o;unsigned next;unsigned object_table_logged;
+    unsigned *free_slots,free_n,deferred_n;
     Obj *factory,*dev,*back,*rt,*depth,*streams[D9_MAX_STREAMS],*ib,*tex,*tex1,*cube,*cube1,*volume,*volume1,*vs,*ps,*declaration,*recording_block,*swapchain;
     unsigned offsets[D9_MAX_STREAMS],strides[D9_MAX_STREAMS],phase,fvf,constants_mask,clear_pending,frame_clear;
     /* Frame accounting: a successful BeginScene/Present logs nothing, so a log
@@ -322,7 +327,15 @@ static void object_table_exhausted(void){
     snprintf(g.last_diagnostic,sizeof g.last_diagnostic,"D3D9 %s",why);
     if(!g.object_table_logged){g.object_table_logged=1;d3d_log("D3D9",why);}
 }
-#define OBJ_LIMIT_HIT() (g.next>=MAX_OBJECTS?(object_table_exhausted(),1):0)
+static void collect(void); /* destroy deferred releases at Present or pressure */
+static int object_capacity(void){
+    if(g.free_n||g.next<MAX_OBJECTS)return 1;
+    /* The table is full of deferred (refs==0) objects.  They are safe to
+     * destroy outside the BeginScene phase: a retained reference would keep
+     * refs>0 and never be on the deferred list. */
+    return g.deferred_n&&g.phase!=1;
+}
+#define OBJ_LIMIT_HIT() (!object_capacity()?(object_table_exhausted(),1):0)
 static uint32_t stretch_reject(uint32_t result,const char *reason){
     snprintf(g.last_stretch_rejection,sizeof g.last_stretch_rejection,"%s",reason);
     d3d_log("StretchRect",reason);return result;
@@ -373,9 +386,26 @@ static Obj *obj(uint32_t addr,unsigned kind){
     return o->refs&&(!kind||o->kind==kind)?o:NULL;
 }
 static uint32_t table_addr(unsigned kind){return BASE+kind*0x200;}
+static Obj *take_slot(void){
+    while(g.free_n){
+        unsigned i=g.free_slots[--g.free_n];
+        Obj *o=&g.o[i];
+        if(!o->refs&&!o->deferred)return o;
+    }
+    if(g.next<MAX_OBJECTS)return &g.o[g.next++];
+    return NULL;
+}
 static Obj *new_obj(unsigned kind){
-    if(OBJ_LIMIT_HIT())return NULL;
-    unsigned i=g.next++;Obj *o=&g.o[i];memset(o,0,sizeof *o);o->kind=kind;o->refs=1;o->guest=OBJ_BASE+i*16;
+    /* A long no-Present load leaves released objects deferred.  Flush at a
+     * bounded high-water (or when the table fills) outside BeginScene; a live
+     * draw/plan holds a ref, so a deferred object is safe by construction. */
+    if(g.free_n==0&&g.deferred_n&&g.phase!=1&&
+       (g.deferred_n>=DEFERRED_FLUSH||g.next>=MAX_OBJECTS))
+        collect();
+    Obj *o=take_slot();
+    if(!o){object_table_exhausted();return NULL;}
+    unsigned i=(unsigned)(o-g.o);
+    memset(o,0,sizeof *o);o->kind=kind;o->refs=1;o->guest=OBJ_BASE+i*16;
     guest_write32(g.mem,o->guest,table_addr(kind));return o;
 }
 /* Guest lock windows: a free list below the 0x40000000 guest heap.  The old
@@ -433,25 +463,36 @@ static void private_data_clear(Obj *o){
     free(o->private_data);o->private_data=NULL;
     o->private_data_count=0;
 }
+static void defer_retry(Obj *o){
+    o->refs=1;
+    if(!o->deferred){o->deferred=1;++g.deferred_n;}
+}
+static void free_slot(Obj *o){
+    unsigned i=(unsigned)(o-g.o);
+    if(i<MAX_OBJECTS&&g.free_n<MAX_OBJECTS)g.free_slots[g.free_n++]=i;
+}
 static void destroy_obj(Obj *o){
     Obj *parent=NULL;
     lock_unmap(o);
     private_data_clear(o);
-    if(o->kind==VB||o->kind==IB){d9_release_buffer(g.device,o->handle);parent=g.dev;}
+    if(o->kind==VB||o->kind==IB){
+        if(o->handle&&d9_release_buffer(g.device,o->handle)!=D9_OK){defer_retry(o);return;}
+        parent=g.dev;
+    }
     else if(o->kind==TEX){
         ++tex_destroy_seen;
         int rc=d9_release_texture(g.device,o->handle);
-        if(rc==D9_RELEASE_FAILED){o->refs=1;o->deferred=1;return;}
+        if(rc==D9_RELEASE_FAILED){defer_retry(o);return;}
         parent=g.dev;
     }
     else if(o->kind==CUBE){
         int rc=d9_release_cube_texture(g.device,o->handle);
-        if(rc==D9_RELEASE_FAILED){o->refs=1;o->deferred=1;return;}
+        if(rc==D9_RELEASE_FAILED){defer_retry(o);return;}
         parent=g.dev;
     }
     else if(o->kind==VOLUME){
         int rc=d9_release_volume_texture(g.device,o->handle);
-        if(rc==D9_RELEASE_FAILED){o->refs=1;o->deferred=1;return;}
+        if(rc==D9_RELEASE_FAILED){defer_retry(o);return;}
         parent=g.dev;
     }
     else if(o->kind==VS||o->kind==PS){free(o->code);o->code=NULL;free(o->shader);o->shader=NULL;parent=g.dev;}
@@ -461,7 +502,7 @@ static void destroy_obj(Obj *o){
     else if(o->kind==SURFACE){
         if(o->is_depth){
             if(g.depth==o){g.depth=NULL;if(g.device)(void)d9_set_depth_surface(g.device,0);}
-            if(d9_release_depth_surface(g.device,o->depth)!=D9_OK){o->refs=1;o->deferred=1;return;}
+            if(d9_release_depth_surface(g.device,o->depth)!=D9_OK){defer_retry(o);return;}
             free(o->pixels);o->pixels=NULL;g.surface_bytes-=o->bytes;o->bytes=0;
             o->depth=0;o->is_depth=0;parent=g.dev;
         }
@@ -477,7 +518,7 @@ static void destroy_obj(Obj *o){
         }
         else if(o->handle){
             if(g.rt==o)g.rt=g.back;
-            if(d9_release_render_target(g.device,o->handle)!=D9_OK){o->refs=1;o->deferred=1;return;}
+            if(d9_release_render_target(g.device,o->handle)!=D9_OK){defer_retry(o);return;}
             parent=g.dev;
         }else{free(o->pixels);o->pixels=NULL;g.surface_bytes-=o->bytes;parent=g.dev;}
     }
@@ -496,7 +537,7 @@ static void destroy_obj(Obj *o){
         capture_stop();
         if(g.device)d9_set_pixel_shader(g.device,NULL);
         if(g.owns_device&&g.device){
-            if(d9_destroy_device_ex(g.device)==D9_RELEASE_FAILED){o->refs=1;o->deferred=1;return;}
+            if(d9_destroy_device_ex(g.device)==D9_RELEASE_FAILED){defer_retry(o);return;}
             g.device=NULL;g.owns_device=0;
         }
         Obj *back=g.back;g.back=NULL;g.rt=NULL;
@@ -505,9 +546,21 @@ static void destroy_obj(Obj *o){
         g.dev=NULL;release(back);parent=g.factory;
     }
     else if(o->kind==FACTORY)g.factory=NULL;
-    o->deferred=0;guest_write32(g.mem,o->guest,0);if(parent)release(parent);
+    if(o->deferred){o->deferred=0;if(g.deferred_n)--g.deferred_n;}
+    o->refs=0;
+    guest_write32(g.mem,o->guest,0);
+    free_slot(o);
+    if(parent)release(parent);
 }
-static void release(Obj *o){if(!o||!o->refs)return;if(--o->refs)return;if(g.phase){o->deferred=1;return;}destroy_obj(o);}
+static void release(Obj *o){
+    if(!o||!o->refs)return;
+    if(--o->refs)return;
+    if(g.phase){
+        if(!o->deferred){o->deferred=1;++g.deferred_n;}
+        return;
+    }
+    destroy_obj(o);
+}
 static void rt_leak_probe(const char *where){
     unsigned live_tex=0,live_rt=0,live_views=0,surface_targets=0;
     unsigned hist[8]={0},stateblock_tex=0,bound_tex=0,view_parents=0,state_blocks=0;
@@ -564,7 +617,13 @@ static void rt_leak_probe(const char *where){
             ref3_bits[0],ref3_bits[1],ref3_bits[2],ref3_bits[3],
             ref3_bits[4],ref3_bits[5],ref3_bits[6],ref3_bits[7]);
     fflush(stderr);
-}static void collect(void){for(unsigned i=0;i<g.next;++i)if(g.o[i].deferred)destroy_obj(&g.o[i]);}
+}static void collect(void){
+    /* Destroying a backend object inside BeginScene is refused by the device
+     * (d9_release_*), which would just defer it again; the documented boundary
+     * is Present (phase 0) or EndScene (phase 2). */
+    if(g.phase==1)return;
+    for(unsigned i=0;i<g.next;++i)if(g.o[i].deferred)destroy_obj(&g.o[i]);
+}
 static void bind(Obj **slot,Obj *o){if(*slot==o)return;retain_site(o,1);Obj *old=*slot;*slot=o;release(old);}
 /* IDirect3DResource9 private data.  Only the six resource kinds that really
  * inherit IDirect3DResource9 expose slots 4..6; shader/state-block/query and
@@ -2382,7 +2441,12 @@ size_t d9_com_object_table_bytes(void){
     return g.o?(size_t)MAX_OBJECTS*sizeof(Obj):0;
 }
 size_t d9_com_object_slot_bytes(void){return sizeof(Obj);}
-size_t d9_com_object_live(void){return (size_t)g.next;}
+size_t d9_com_object_live(void){
+    size_t n=0;
+    for(unsigned i=0;i<g.next;++i)if(g.o[i].refs)++n;
+    return n;
+}
+size_t d9_com_object_slots(void){return (size_t)g.next;}
 size_t d9_com_surface_bytes(void){return g.surface_bytes;}
 int d9_com_surface_info(uint32_t surface,D9ComSurfaceInfo *out){
     Obj *o=obj(surface,SURFACE);
@@ -5003,7 +5067,8 @@ static int d9_com_start(GuestMemory *m,D9Device *d,const D9Backend *ops,void *ct
     if(!m||g.mem||guest_map(m,BASE,OBJ_MAP_BYTES))return -1;
     memset(&g,0,sizeof g);
     g.o=calloc(MAX_OBJECTS,sizeof *g.o);
-    if(!g.o){guest_unmap(m,BASE);return -1;}
+    g.free_slots=calloc(MAX_OBJECTS,sizeof *g.free_slots);
+    if(!g.o||!g.free_slots){free(g.o);free(g.free_slots);g.o=NULL;g.free_slots=NULL;guest_unmap(m,BASE);return -1;}
     g.mem=m;g.device=d;g.backend=ops;g.backend_ctx=ctx;g.backend_limit=limit;g.clear=0xff000000u;g.clear_flags=1;
     const char *pair=getenv("TESV_D3D9_DEPTH_PAIR_PROBE");
     g.depth_pair_probe=pair&&!strcmp(pair,"1");
@@ -5070,6 +5135,7 @@ void d9_com_shutdown(void){if(!g.mem)return;capture_stop();win32_set_external_re
      * D9Device belongs to the caller. */
     if(g.owns_device&&g.device){d9_destroy_device(g.device);g.device=NULL;g.owns_device=0;}
     free(g.o);g.o=NULL;
+    free(g.free_slots);g.free_slots=NULL;
     guest_unmap(g.mem,BASE);memset(&g,0,sizeof g);}
 int d9_com_pixel_shader_tev(uint32_t address,D9TevProgram *out){
     Obj *o=obj(address,PS);

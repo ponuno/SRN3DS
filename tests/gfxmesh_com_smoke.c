@@ -157,6 +157,51 @@ int main(void){
         assert(call(&s,lvb,2,NULL,0).hr==0);
     }
 
+    /* --- object-slot reuse: 20k create/release without Present ---------- */
+    size_t base_live=d9_com_object_live(),base_slots=d9_com_object_slots();
+    uint32_t small[]={0x100u,0x208u,0u,0u,OUT,0u};
+    assert(call(&s,s.device,26,small,6).hr==0);
+    uint32_t dead=rd(&s,OUT);assert(dead);
+    assert(call(&s,dead,2,NULL,0).hr==0);
+    assert(rd(&s,dead)==0);                  /* dead guest handle */
+    assert(call(&s,s.device,26,small,6).hr==0);
+    uint32_t reused=rd(&s,OUT);assert(reused);
+    assert(reused==dead);                    /* LIFO free-list reuse */
+    assert(rd(&s,reused)!=0);                /* now a live vtable */
+    assert(call(&s,reused,2,NULL,0).hr==0);
+    assert(d9_com_object_live()==base_live);
+    assert(d9_com_object_slots()<=base_slots+2);
+
+    /* Immediate (phase 0) reuse: slots must not grow with 20k releases. */
+    for(unsigned i=0;i<20000u;++i){
+        assert(call(&s,s.device,26,small,6).hr==0);
+        uint32_t vb=rd(&s,OUT);assert(vb);
+        assert(call(&s,vb,2,NULL,0).hr==0);
+    }
+    assert(d9_com_object_live()==base_live);
+    assert(d9_com_object_slots()<=base_slots+2);
+
+    /* Deferred releases (phase 2, no Present): the table must stay well below
+     * 8192 and flush dead objects at the documented EndScene/Present boundary. */
+    assert(call(&s,s.device,41,NULL,0).hr==0);
+    assert(call(&s,s.device,42,NULL,0).hr==0);
+    size_t peak_slots=d9_com_object_slots();
+    for(unsigned i=0;i<20000u;++i){
+        assert(call(&s,s.device,26,small,6).hr==0);
+        uint32_t vb=rd(&s,OUT);assert(vb);
+        assert(call(&s,vb,2,NULL,0).hr==0);
+        size_t now=d9_com_object_slots();
+        if(now>peak_slots)peak_slots=now;
+    }
+    assert(peak_slots<2048u);                /* bounded deferred list */
+    assert(d9_com_object_slots()<2048u);
+    assert(d9_com_object_live()==base_live);
+    assert(call(&s,s.device,17,(uint32_t[]){0,0,0,0},4).hr==0);
+    assert(d9_com_object_live()==base_live);
+    printf("gfxmesh COM smoke: object slots base=%llu peak=%llu live=%llu\n",
+           (unsigned long long)base_slots,(unsigned long long)peak_slots,
+           (unsigned long long)d9_com_object_live());
+
     d9_com_demo_destroy(&s);
     d9_destroy_device(d);
     puts("gfxmesh COM smoke: PASS");

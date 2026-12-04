@@ -154,8 +154,8 @@ void mem_stats_set_os_region(uint64_t size, uint64_t used, uint64_t free_bytes);
  * D9Device struct allocation and the CPU surface shadows.  Diagnostic only;
  * all values are measured by d3d9_com.c / d3d9_core.c. */
 void mem_stats_set_d3d9_host(uint64_t object_table_bytes, uint64_t object_slot_bytes,
-                             uint64_t objects_live, uint64_t device_bytes,
-                             uint64_t surface_bytes);
+                             uint64_t objects_live, uint64_t objects_slots,
+                             uint64_t device_bytes, uint64_t surface_bytes);
 /* Authoritative global VRAM accounting (backend's own reservations).  Peak and
  * free are derived here so the periodic line cannot drift with suspend/resume. */
 void mem_stats_set_vram(size_t live, size_t peak, size_t limit);

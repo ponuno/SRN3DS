@@ -233,6 +233,7 @@ static void mem_refresh(void *ctx) {
     mem_stats_set_d3d9_host(d9_com_object_table_bytes(),
                             d9_com_object_slot_bytes(),
                             d9_com_object_live(),
+                            d9_com_object_slots(),
                             d9_device_host_bytes(),
                             d9_com_surface_bytes());
     /* Measured resident bytes of the archives that are actually open, plus

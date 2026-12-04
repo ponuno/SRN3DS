@@ -75,6 +75,7 @@ GuestMemory *d9_com_memory(void);
 size_t d9_com_object_table_bytes(void);
 size_t d9_com_object_slot_bytes(void);
 size_t d9_com_object_live(void);
+size_t d9_com_object_slots(void);
 size_t d9_com_surface_bytes(void);
 D9Device *d9_com_device(void);
 uint32_t d9_com_resolve(const PeImport *entry,void *ctx);
