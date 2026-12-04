@@ -2559,13 +2559,16 @@ static void present_cell_probe(unsigned frame){
     if(sing)(void)guest_read32(g.mem,sing+8u,&view);
     (void)guest_read32(g.mem,0x12e3561u,&inload);
     (void)guest_read32(g.mem,0x12e3560u,&latch);
+    uint32_t ldctx=0,ldreq=0;
+    (void)guest_read32(g.mem,0x1b2e864u,&ldctx);
+    (void)guest_read32(g.mem,0x1b2e8bcu,&ldreq);
     if(cell!=last_cell||(sing!=0)!=(last_sing!=0)||(frame%500u)==0u){
         last_cell=cell;last_sing=sing;
         fprintf(stderr,"[cellprobe] frame=%u holder=%08x cell=%08x ws=%08x grid=%08x "
-                "singleton=%08x view=%08x inload=%u latch=%u\n",
+                "singleton=%08x view=%08x inload=%u latch=%u ldctx=%08x ldreq=%08x\n",
                 frame,(unsigned)holder,(unsigned)cell,(unsigned)ws,(unsigned)grid,
                 (unsigned)sing,(unsigned)view,(unsigned)(inload&0xffu),
-                (unsigned)(latch&0xffu));
+                (unsigned)(latch&0xffu),(unsigned)ldctx,(unsigned)ldreq);
         fflush(stderr);
     }
 }
