@@ -2797,6 +2797,10 @@ static void s_ReadFile(CPU *c){
         if(ov)M32(ov+4)=(uint32_t)got;
         recwatch_note(file_path[h-0x100],(int64_t)wstart,n,(uint32_t)got,c);
         io_note(h,file_path[h-0x100],n,(uint32_t)got,file_caller(c));
+        if(n&&!got){static unsigned zr;if(zr<40u){++zr;
+            fprintf(stderr,"[filezero] bsa h=%03x n=%lu caller=%08x path=%s\n",
+                    (unsigned)h,(unsigned long)n,file_caller(c),
+                    (h-0x100)<MAX_FILES&&file_path[h-0x100]?file_path[h-0x100]:"-");}}
         if(n>=65536u){static unsigned io;if(io<80u){++io;fprintf(stderr,"[io] bsa read %lu bytes -> %d\n",(unsigned long)n,got);}}
         if(file_trace_on() && file_trace_path(file_path[h-0x100])){
             static unsigned logged;
@@ -2818,6 +2822,10 @@ static void s_ReadFile(CPU *c){
     { uint32_t hi=A(0)-0x100;
       io_note(A(0),hi<MAX_FILES?file_path[hi]:NULL,n,(uint32_t)read,file_caller(c)); }
     if(n>=65536u){static unsigned io;if(io<80u){++io;fprintf(stderr,"[io] read %lu bytes -> %lu\n",(unsigned long)n,(unsigned long)read);}}
+    if(n&&!read){static unsigned zr;if(zr<40u){++zr;
+        fprintf(stderr,"[filezero] h=%03x n=%lu caller=%08x path=%s\n",
+                (unsigned)A(0),(unsigned long)n,file_caller(c),
+                (A(0)-0x100)<MAX_FILES&&file_path[A(0)-0x100]?file_path[A(0)-0x100]:"-");}}
     if(file_trace_on()){
         uint32_t hi=A(0)-0x100;
         if(hi<MAX_FILES && file_trace_path(file_path[hi])){
