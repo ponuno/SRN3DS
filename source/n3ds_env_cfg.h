@@ -9,9 +9,9 @@
 /* One cfg file can carry at most this many distinct supported keys.  Measured
  * on the device: the file reached 16 entries and the next allowlisted key
  * (TESV_INI_TRACE=1) was dropped silently with only "ignored 1 line" to show
- * for it.  The allowlist is 43 keys long, so the budget must cover all of them;
- * the static assertion in n3ds_env_cfg.c keeps the two in step. */
-#define N3DS_ENV_CFG_MAX_ENTRIES 56
+ * for it.  The allowlist is 59 keys long, so the budget must cover all of
+ * them; the static assertion in n3ds_env_cfg.c keeps the two in step. */
+#define N3DS_ENV_CFG_MAX_ENTRIES 64
 
 typedef struct {
     char key[N3DS_ENV_CFG_KEY_CAP];

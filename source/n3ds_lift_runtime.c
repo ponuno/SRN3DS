@@ -1,4 +1,5 @@
 #include "n3ds_lift_runtime.h"
+#include <stdarg.h>
 /* Lowest address that is a host thunk rather than guest code:
  * the D3D9 bridge sits at 0xfe000000, the shim windows at
  * 0xff000000 (WIN32_THUNK_BASE).  The host-call watchdog must
@@ -2206,4 +2207,13 @@ void n3ds_mgr_a_dump(const char *tag) {
         fprintf(stderr, "[tesv] entry[%2u] slot=%08x obj=%08x vt=%08x +30=%08x\n",
                 i, slot, obj, vt, m30);
     }
+}
+
+void n3ds_slice_trace(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fputc('\n', stderr);
+    fflush(stderr);
 }

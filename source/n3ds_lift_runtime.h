@@ -145,3 +145,7 @@ void n3ds_mem_fault_sample(void);
  * NULL guard calls this at the type-0x21 hit; the beat path calls it once
  * when N3DS_MGRA_DUMP=1 and frames>0, for the host-vs-device diff. */
 void n3ds_mgr_a_dump(const char *tag);
+
+/* Slice-side one-line trace (measurement only): generated code has no stdio,
+ * so printf-style diagnostics go through this wrapper. */
+void n3ds_slice_trace(const char *fmt, ...);
