@@ -300,12 +300,36 @@ menu_trace(CPU *c,uint32_t addr){
     if(addr==0x006982c0u)menu_gate_trace();
     if(addr==0x00a4bad0u){
         /* Virtual init callback: print object/vtable/slot 1 so we can see which
-         * method the device actually calls (the host calls 0x699960). */
+         * method the device actually calls (the host calls 0x699960).
+         * The dispatch at 0xa4bb00 is `mov edx,[esi]; mov eax,[edx+4]; call eax`
+         * with esi=ecx: it reads [obj+4] of the struct pointer stored at [ecx],
+         * NOT [vtable+4].  `disp` below is the value the call actually uses;
+         * slot1 ([[obj]]+4) is kept only to match the older traces. */
         uint32_t obj=menu_rd32(c->r[1]);      /* ecx = this at entry */
         uint32_t vt=obj?menu_rd32(obj):0;
         uint32_t target=vt?menu_rd32(vt+4u):0;
-        fprintf(stderr,"[menu]   init-helper this=%08x vtable=%08x slot1=%08x esi=%08x\n",
-                (unsigned)obj,(unsigned)vt,(unsigned)target,(unsigned)menu_rd32(c->r[6]));
+        uint32_t disp=obj?menu_rd32(obj+4u):0;
+        fprintf(stderr,"[menu]   init-helper this=%08x vtable=%08x slot1=%08x esi=%08x disp=%08x\n",
+                (unsigned)obj,(unsigned)vt,(unsigned)target,(unsigned)menu_rd32(c->r[6]),
+                (unsigned)disp);
+        /* TESV_INIT_VTABLE: measurement-only dispatch repair.  The load-phase
+         * call (inload=1) on the device holds an unrelocated value in [obj+4]
+         * (measured 0xe8404e8d-class garbage outside the image), so the call at
+         * 0xa4bb00 never reaches the host's callback 0x699960.  Rewriting the
+         * garbage target with the host's resolved callback lets the load
+         * context be created.  Legit in-image targets are left untouched. */
+        {
+            const char *e=getenv("TESV_INIT_VTABLE");
+            if(e&&*e&&strcmp(e,"0")&&(inload&1u)&&obj&&
+               (disp==0u||disp>0x106944au)){
+                if(!guest_write32(memory,obj+4u,0x00699960u))
+                    fprintf(stderr,"[menu]   init-dispatch REPAIR: [obj+4] %08x -> 00699960\n",
+                            (unsigned)disp);
+                else
+                    fprintf(stderr,"[menu]   init-dispatch REPAIR FAILED: [obj+4]=%08x\n",
+                            (unsigned)disp);
+            }
+        }
     }
     if(addr==0x00f500f0u||addr==0x0069db7cu){
         /* The conditional renderer spawn: the string at 0x1272b38 decides

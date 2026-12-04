@@ -337,40 +337,21 @@ static int force_menu_patch(GuestMemory *m) {
  * on this port) the helpers dereference [ecx+0x30]/[ecx+0x38] and fault at
  * 0x30/0x38.  Replacing the three calls with `xor eax,eax` is exactly what a
  * null-safe helper returns (0) and lets the cell load continue.  Not a fix. */
-/* TESV_INIT_VTABLE=1: measurement-only vtable-slot patch.
- *
- * The loader-thread body (0xa4bad0) dispatches the init callback through
- * [vtable+4] of its `this` (call at 0xa4bb00).  On the host the call for the
- * 0xb9f650-class object lands in 0x699960 (the callback that creates the load
- * context 0x1b2e864 and posts the first pool task).  The raw mapped image
- * holds 0x8b573446 in [0xb9f654] (unrelocated); the host ends up calling
- * 0x699960 anyway while the device dispatches elsewhere (0x699960 is never
- * entered; the flow diverts to 0x649820 and stalls).  Writing the host's
- * resolved target into the slot makes the device take the host's path.
- * Measurement only; not a fix. */
+/* TESV_INIT_VTABLE: the dispatch repair now happens at runtime in the
+ * 0xa4bad0 probe (n3ds_lift_runtime.c): the call at 0xa4bb00 reads [obj+4]
+ * of a heap struct, so a boot-time write to a fixed address cannot reach it.
+ * The earlier boot write to [0xb9f654] was removed: 0xb9f650 is code (the
+ * first function pointer of the table), so patching [0xb9f654] corrupted
+ * instructions instead of the dispatch slot.  Kept as a no-op so the config
+ * key stays allowlisted and the boot log keeps explaining the mechanism. */
 static int init_vtable_patch(GuestMemory *m) {
     const char *e = getenv("TESV_INIT_VTABLE");
+    (void)m;
     if (!e || !*e || !strcmp(e, "0")) return 0;
-    uint8_t cur[4] = {0, 0, 0, 0};
-    if (!m || guest_read(m, 0x00b9f654u, cur, 4)) {
-        fprintf(stderr, "[init-vtable] REFUSED: cannot read 0x00b9f654\n");
-        return -1;
-    }
-    if (cur[0] != 0x46u || cur[1] != 0x34u || cur[2] != 0x57u ||
-        cur[3] != 0x8bu) {
-        fprintf(stderr,
-                "[init-vtable] REFUSED: 0x00b9f654 is %02X %02X %02X %02X; "
-                "expected 46 34 57 8B\n", cur[0], cur[1], cur[2], cur[3]);
-        return -1;
-    }
-    const uint8_t target[4] = {0x60u, 0x99u, 0x69u, 0x00u}; /* 0x00699960 */
-    if (guest_write(m, 0x00b9f654u, target, 4)) {
-        fprintf(stderr, "[init-vtable] REFUSED: write failed\n");
-        return -1;
-    }
     fprintf(stderr,
-            "[init-vtable] MEASUREMENT ONLY: [0x00b9f654] := 0x00699960 "
-            "(the host's init-callback target)\n");
+            "[init-vtable] MEASUREMENT ONLY: dispatch repair moved to the "
+            "0xa4bad0 probe (rewrites [obj+4] -> 0x00699960 when inload and "
+            "the target is outside the image)\n");
     return 0;
 }
 
